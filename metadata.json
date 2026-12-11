@@ -1,0 +1,6 @@
+{
+  "name": "Mera Sukoon - Chat & Dost",
+  "description": "Real-time Hindi/Hinglish social time-pass chat app with Firestore, Auth, Gemini AI, and Ads",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

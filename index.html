@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mera Sukoon - Chat & Dost</title>
+<link href="https://jsdelivr.net" rel="stylesheet">
+</head>
+<body class="bg-slate-200 flex justify-center items-center min-h-screen font-sans">
+<div class="w-full max-w-md h-screen sm:h-[800px] bg-white sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col relative">
+
+  <div id="login-screen" class="flex-1 flex flex-col justify-between p-8 bg-gradient-to-br from-teal-700 via-teal-600 to-rose-400 text-white">
+    <div class="mt-10 text-center">
+      <div class="w-20 h-20 mx-auto bg-white/20 rounded-3xl flex items-center justify-center text-4xl mb-3">💬💖</div>
+      <h1 class="text-3xl font-bold">Mera Sukoon</h1>
+      <p class="text-teal-100 text-sm">Chat & Dost • Dil Se Dil Tak</p>
+    </div>
+    <div class="bg-white/15 p-4 rounded-2xl text-xs space-y-1.5">
+      <p class="font-bold text-sm">✨ 100% Privacy & Apnapan:</p>
+      <p>• Email hamesha chhipa rahega.</p>
+      <p>• Nickname & DP optional hai.</p>
+      <p>• Purani chats save aur delete kar sakte hain.</p>
+    </div>
+    <div class="space-y-2 mb-4">
+      <button id="google-login-btn" class="w-full bg-white text-slate-800 font-bold py-3.5 rounded-xl shadow flex items-center justify-center gap-2">
+        <span>Continue with Google</span>
+      </button>
+      <p id="login-status" class="text-center text-xs text-teal-100"></p>
+    </div>
+  </div>
+
+  <div id="profile-screen" class="hidden flex-1 flex flex-col justify-between p-6 bg-slate-50">
+    <div>
+      <h2 class="text-xl font-bold text-slate-800 mt-4">Apni Pehchan (Optional)</h2>
+      <input id="input-nickname" type="text" placeholder="Nickname likhein..." class="w-full mt-4 p-3 rounded-xl border text-sm">
+      <div class="grid grid-cols-6 gap-2 mt-4">
+        <button type="button" data-emoji="😊" class="av-btn text-2xl p-2 bg-white rounded-xl border-2 border-teal-500">😊</button>
+        <button type="button" data-emoji="🌸" class="av-btn text-2xl p-2 bg-white rounded-xl border">🌸</button>
+        <button type="button" data-emoji="☕" class="av-btn text-2xl p-2 bg-white rounded-xl border">☕</button>
+        <button type="button" data-emoji="🦋" class="av-btn text-2xl p-2 bg-white rounded-xl border">🦋</button>
+        <button type="button" data-emoji="🌙" class="av-btn text-2xl p-2 bg-white rounded-xl border">🌙</button>
+        <button type="button" data-emoji="🎧" class="av-btn text-2xl p-2 bg-white rounded-xl border">🎧</button>
+      </div>
+    </div>
+    <div class="space-y-2">
+      <button id="save-prof" class="w-full bg-teal-600 text-white font-bold py-3 rounded-xl">Save & Aage Badhein</button>
+      <button id="skip-prof" class="w-full bg-slate-200 text-slate-700 py-2.5 rounded-xl text-xs">Skip Karein</button>
+    </div>
+  </div>
+
+  <div id="home-screen" class="hidden flex-1 flex flex-col overflow-hidden">
+    <div class="bg-teal-700 text-white p-4 flex justify-between items-center">
+      <div>
+        <h1 class="font-bold text-base">Mera Sukoon</h1>
+        <p class="text-[11px] text-teal-100" id="user-badge"></p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="host-btn" class="hidden bg-rose-500 text-white text-xs font-bold px-3 py-1.5 rounded-full">👑 Host</button>
+        <button id="edit-prof-btn" class="w-8 h-8 bg-white/20 rounded-full text-base">😊</button>
+      </div>
+    </div>
+
+    <div class="flex bg-teal-800 text-teal-100 text-xs font-bold">
+      <button data-tab="rooms" class="tab-btn flex-1 py-3 border-b-4 border-white text-white">Rooms</button>
+      <button data-tab="mychats" class="tab-btn flex-1 py-3 border-b-4 border-transparent">Meri Chats</button>
+      <button data-tab="dilse" class="tab-btn flex-1 py-3 border-b-4 border-transparent">💖 Dil Se</button>
+    </div>
+
+    <div id="tab-rooms" class="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
+      <div data-room="Chai Pe GupShup" class="room-item bg-white p-4 rounded-2xl shadow-sm flex justify-between items-center cursor-pointer">
+        <span class="font-bold text-sm">☕ Chai Pe GupShup</span><span class="text-xs text-green-600">● Live</span>
+      </div>
+      <div data-room="Shayari & Dil Ki Baat" class="room-item bg-white p-4 rounded-2xl shadow-sm flex justify-between items-center cursor-pointer">
+        <span class="font-bold text-sm">✍️ Shayari & Dil Ki Baat</span><span class="text-xs text-green-600">● Live</span>
+      </div>
+      <div data-room="Filmy Baatein" class="room-item bg-white p-4 rounded-2xl shadow-sm flex justify-between items-center cursor-pointer">
+        <span class="font-bold text-sm">🎬 Filmy Baatein & Gaane</span><span class="text-xs text-green-600">● Live</span>
+      </div>
+      <div data-room="Cricket Adda" class="room-item bg-white p-4 rounded-2xl shadow-sm flex justify-between items-center cursor-pointer">
+        <span class="font-bold text-sm">🏏 Cricket Ka Adda</span><span class="text-xs text-green-600">● Live</span>
+      </div>
+    </div>
+
+    <div id="tab-mychats" class="hidden flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
+      <div class="flex gap-2">
+        <input id="friend-id-in" type="text" placeholder="Friend ID (#SUK...)" class="flex-1 p-2 text-xs rounded-xl border bg-white">
+        <button id="add-id-btn" class="bg-teal-600 text-white text-xs font-bold px-3 rounded-xl">Add</button>
+      </div>
+      <div id="friends-box" class="space-y-2"></div>
+    </div>
+
+    <div id="tab-dilse" class="hidden flex-1 flex flex-col bg-rose-50/40 overflow-hidden">
+      <div class="p-2 bg-white border-b flex gap-1.5 text-xs overflow-x-auto">
+        <button data-mood="friendly" class="mood-btn px-3 py-1 rounded-full bg-teal-600 text-white">🤗 Friendly</button>
+        <button data-mood="comedy" class="mood-btn px-3 py-1 rounded-full bg-slate-100">😂 Comedy</button>
+        <button data-mood="dilse" class="mood-btn px-3 py-1 rounded-full bg-rose-100 text-rose-700">💖 Dil Se</button>
+      </div>
+      <div id="dilse-box" class="flex-1 overflow-y-auto p-3 space-y-2 text-sm"></div>
+      <div class="p-2.5 bg-white border-t flex gap-2">
+        <input id="dilse-in" type="text" placeholder="Dil ki baat likhein..." class="flex-1 bg-slate-100 rounded-full px-4 py-2 text-sm">
+        <button id="dilse-send" class="bg-teal-600 text-white px-4 rounded-full text-xs font-bold">Send</button>
+      </div>
+    </div>
+
+    <div class="bg-slate-800 text-slate-300 text-[10px] py-1.5 text-center">📢 Google AdMob Banner Space</div>
+  </div>
+
+  <div id="chat-screen" class="hidden flex-1 flex flex-col bg-slate-100 overflow-hidden">
+    <div class="bg-teal-700 text-white p-3 flex justify-between items-center">
+      <div class="flex items-center gap-2">
+        <button id="chat-back" class="text-lg font-bold">←</button>
+        <h3 id="chat-head" class="font-bold text-sm">Chat</h3>
+      </div>
+      <button id="chat-del" class="text-xs bg-red-500 px-2.5 py-1 rounded-lg">🗑️ Delete Chat</button>
+    </div>
+    <div id="msg-box" class="flex-1 overflow-y-auto p-3 space-y-2 text-sm"></div>
+    <div class="p-2.5 bg-white border-t flex gap-2">
+      <input id="msg-in" type="text" placeholder="Message likhein..." class="flex-1 bg-slate-100 rounded-full px-4 py-2 text-sm">
+      <button id="msg-send" class="bg-teal-600 text-white px-4 rounded-full text-xs font-bold">Send</button>
+    </div>
+    <div class="bg-slate-800 text-slate-300 text-[10px] py-1.5 text-center">📢 Google AdMob Banner Space</div>
+  </div>
+
+  <div id="host-screen" class="hidden flex-1 flex flex-col bg-slate-900 text-white overflow-hidden">
+    <div class="p-3.5 bg-rose-700 flex justify-between items-center">
+      <h2 class="font-bold text-sm">👑 Host Control Panel</h2>
+      <button id="host-close" class="bg-white/20 px-2.5 py-1 rounded text-xs">Close</button>
+    </div>
+    <div id="host-list" class="flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+  </div>
+
+</div>
+  <script type="module">
+import { initializeApp } from "https://gstatic.com";
+import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from "https://gstatic.com";
+import { getFirestore, doc, setDoc, getDoc, collection, addDoc, onSnapshot, query, orderBy, getDocs, deleteDoc, where } from "https://gstatic.com";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDwZrmp2p7cPytUDq_vIVbubNecNPh1Kt4",
+  authDomain: "://firebaseapp.com",
+  projectId: "mera-sukun-d88b9",
+  storageBucket: "mera-sukun-d88b9.firebasestorage.app",
+  messagingSenderId: "473859081830",
+  appId: "1:473859081830:web:4eb90e3d02ffd2612dcfa7",
+  measurementId: "G-GYFG4W3ESR"
+};
+
+const OWNER_EMAIL = "arpichouhan106@gmail.com";
+const HOST_PIN = "2026";
+const GEMINI_API_KEY = "APNI_GEMINI_API_KEY";
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+let me = null, selAv = "😊", mood = "friendly", chatPath = "", unsub = null;
+
+document.getElementById("google-login-btn").onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => alert(e.message));
+
+onAuthStateChanged(auth, async (u) => {
+  if (!u) return;
+  const ref = doc(db, "users", u.uid);
+  const snap = await getDoc(ref);
+  if (snap.exists()) { me = snap.data(); showHome(); }
+  else {
+    me = { uid: u.uid, email: u.email, chatId: "#SUK" + Math.floor(1000 + Math.random() * 9000), nickname: "Dost_" + Math.floor(100 + Math.random() * 899), avatar: "😊" };
+    await setDoc(ref, me);
+    document.getElementById("login-screen").classList.add("hidden");
+    document.getElementById("profile-screen").classList.remove("hidden");
+  }
+});
+
+document.querySelectorAll(".av-btn").forEach(b => b.onclick = () => { selAv = b.dataset.emoji; document.querySelectorAll(".av-btn").forEach(x => x.classList.remove("border-teal-500","border-2")); b.classList.add("border-teal-500","border-2"); });
+const saveP = async (skip) => {
+  const n = document.getElementById("input-nickname").value.trim();
+  if (!skip && n) me.nickname = n;
+  if (!skip) me.avatar = selAv;
+  await setDoc(doc(db, "users", me.uid), me, { merge: true });
+  showHome();
+};
+document.getElementById("save-prof").onclick = () => saveP(false);
+document.getElementById("skip-prof").onclick = () => saveP(true);
+document.getElementById("edit-prof-btn").onclick = () => { document.getElementById("home-screen").classList.add("hidden"); document.getElementById("profile-screen").classList.remove("hidden"); };
+
+function showHome() {
+  ["login-screen","profile-screen"].forEach(id => document.getElementById(id).classList.add("hidden"));
+  document.getElementById("home-screen").classList.remove("hidden");
+  document.getElementById("user-badge").innerText = `${me.nickname} • ${me.chatId}`;
+  document.getElementById("edit-prof-btn").innerText = me.avatar;
+  if (me.email === OWNER_EMAIL) document.getElementById("host-btn").classList.remove("hidden");
+  loadFriends(); loadDilSe();
+}
+
+document.querySelectorAll(".tab-btn").forEach(b => b.onclick = () => {
+  ["rooms","mychats","dilse"].forEach(t => document.getElementById("tab-"+t).classList.add("hidden"));
+  document.querySelectorAll(".tab-btn").forEach(x => x.classList.remove("border-white","text-white"));
+  document.getElementById("tab-"+b.dataset.tab).classList.remove("hidden");
+  b.classList.add("border-white","text-white");
+});
+
+document.querySelectorAll(".room-item").forEach(r => r.onclick = () => openChat(`rooms/${r.dataset.room}/messages`, r.dataset.room));
+    function openChat(path, title) {
+  chatPath = path;
+  document.getElementById("chat-head").innerText = title;
+  document.getElementById("home-screen").classList.add("hidden");
+  document.getElementById("chat-screen").classList.remove("hidden");
+  if (unsub) unsub();
+  unsub = onSnapshot(query(collection(db, path), orderBy("ts", "asc")), s => {
+    const box = document.getElementById("msg-box"); box.innerHTML = "";
+    s.forEach(d => {
+      const m = d.data(), isMe = m.uid === me.uid;
+      const div = document.createElement("div");
+      div.className = `${isMe ? 'bg-teal-600 text-white ml-auto' : 'bg-white text-slate-800'} p-2.5 rounded-2xl max-w-[80%] shadow-sm`;
+      div.innerHTML = `${!isMe ? `<p class="text-[11px] font-bold text-teal-700 underline cursor-pointer">${m.av} ${m.name} (${m.cid})</p>` : ''}<p>${m.text}</p>`;
+      if (!isMe) div.querySelector("p").onclick = () => addFriend(m.uid, m.name, m.cid, m.av);
+      box.appendChild(div);
+    });
+    box.scrollTop = box.scrollHeight;
+  });
+}
+
+document.getElementById("msg-send").onclick = async () => {
+  const inp = document.getElementById("msg-in"), t = inp.value.trim();
+  if (!t) return; inp.value = "";
+  await addDoc(collection(db, chatPath), { text: t, uid: me.uid, name: me.nickname, cid: me.chatId, av: me.avatar, ts: Date.now() });
+};
+document.getElementById("chat-back").onclick = () => { document.getElementById("chat-screen").classList.add("hidden"); document.getElementById("home-screen").classList.remove("hidden"); };
+document.getElementById("chat-del").onclick = async () => {
+  if (!confirm("Kya aap yeh puri chat delete karna chahti hain?")) return;
+  const s = await getDocs(collection(db, chatPath));
+  s.forEach(d => deleteDoc(d.ref));
+};
+
+async function addFriend(uid, name, cid, av) {
+  if (!confirm(`${name} (${cid}) ko dost banayein aur private chat karein?`)) return;
+  const pair = [me.uid, uid].sort().join("_");
+  await setDoc(doc(db, "users", me.uid, "friends", uid), { uid, name, cid, av, pair });
+  await setDoc(doc(db, "users", uid, "friends", me.uid), { uid: me.uid, name: me.nickname, cid: me.chatId, av: me.avatar, pair });
+  openChat(`private/${pair}/messages`, `${name} (${cid})`);
+}
+
+function loadFriends() {
+  onSnapshot(collection(db, "users", me.uid, "friends"), s => {
+    const box = document.getElementById("friends-box"); box.innerHTML = "";
+    s.forEach(d => {
+      const f = d.data(), div = document.createElement("div");
+      div.className = "bg-white p-3 rounded-xl shadow-sm flex justify-between items-center cursor-pointer";
+      div.innerHTML = `<span class="font-bold text-sm">${f.av} ${f.name} (${f.cid})</span><span class="text-xs text-teal-600">Chat →</span>`;
+      div.onclick = () => openChat(`private/${f.pair}/messages`, `${f.name} (${f.cid})`);
+      box.appendChild(div);
+    });
+  });
+}
+
+document.getElementById("add-id-btn").onclick = async () => {
+  const id = document.getElementById("friend-id-in").value.trim().toUpperCase();
+  const s = await getDocs(query(collection(db, "users"), where("chatId", "==", id)));
+  if (s.empty) return alert("ID nahi mili!");
+  const u = s.docs[0].data(); addFriend(u.uid, u.nickname, u.chatId, u.avatar);
+};
+
+document.querySelectorAll(".mood-btn").forEach(b => b.onclick = () => {
+  mood = b.dataset.mood;
+  document.querySelectorAll(".mood-btn").forEach(x => x.className = "mood-btn px-3 py-1 rounded-full bg-slate-100");
+  b.className = "mood-btn px-3 py-1 rounded-full bg-teal-600 text-white";
+});
+
+function loadDilSe() {
+  onSnapshot(query(collection(db, "dilse", me.uid, "messages"), orderBy("ts", "asc")), s => {
+    const box = document.getElementById("dilse-box");
+    box.innerHTML = `<div class="bg-white p-3 rounded-2xl max-w-[80%] shadow-sm">Namaste! Dil ki baat karein... 💖</div>`;
+    s.forEach(d => {
+      const m = d.data();
+      box.innerHTML += `<div class="${m.from==='user'?'bg-teal-600 text-white ml-auto':'bg-white'} p-3 rounded-2xl max-w-[80%] shadow-sm">${m.text}</div>`;
+    });
+    box.scrollTop = box.scrollHeight;
+  });
+}
+
+document.getElementById("dilse-send").onclick = async () => {
+  const inp = document.getElementById("dilse-in"), t = inp.value.trim();
+  if (!t) return; inp.value = "";
+  await addDoc(collection(db, "dilse", me.uid, "messages"), { text: t, from: "user", ts: Date.now() });
+  await setDoc(doc(db, "inbox", me.uid), { uid: me.uid, name: me.nickname, cid: me.chatId, last: t, mode: "ai" }, { merge: true });
+  const snap = await getDoc(doc(db, "inbox", me.uid));
+  if (snap.data()?.mode === "ai") {
+    let rep = "💖 Main aapke saath hoon dost, dil halka kijiye!";
+    if (GEMINI_API_KEY !== "APNI_GEMINI_API_KEY") {
+      const r = await fetch(`https://googleapis.com{GEMINI_API_KEY}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: `Hindi mein ${mood} andaaz mein dil chhoone wala jawab do: ${t}` }] }] })
+      });
+      const j = await r.json(); rep = j.candidates?.[0]?.content?.parts?.[0]?.text || rep;
+    }
+    await addDoc(collection(db, "dilse", me.uid, "messages"), { text: rep, from: "host", ts: Date.now() });
+  }
+};
+
+document.getElementById("host-btn").onclick = () => {
+  if (prompt("Host PIN daalein:") !== HOST_PIN) return alert("Galat PIN!");
+  document.getElementById("home-screen").classList.add("hidden");
+  document.getElementById("host-screen").classList.remove("hidden");
+  onSnapshot(collection(db, "inbox"), s => {
+    const list = document.getElementById("host-list"); list.innerHTML = "";
+    s.forEach(d => {
+      const u = d.data(), hum = u.mode === "human";
+      const card = document.createElement("div");
+      card.className = "bg-slate-800 p-3 rounded-xl space-y-2";
+      card.innerHTML = `
+        <div class="flex justify-between items-center">
+          <span class="font-bold text-xs text-rose-300">${u.name} (${u.cid})</span>
+          <button class="tog px-2.5 py-1 rounded-full text-[11px] font-bold ${hum?'bg-green-500 text-black':'bg-indigo-500'}">${hum?'👩 Main Baat Karungi':'🤖 AI Sambhale'}</button>
+        </div>
+        <p class="text-xs text-slate-300">"${u.last}"</p>
+        ${hum ? `<div class="flex gap-1"><input class="rep flex-1 bg-slate-700 text-xs px-2 py-1.5 rounded" placeholder="Jawab likhein..."><button class="snd bg-rose-600 px-3 rounded text-xs">Send</button></div>` : ''}
+      `;
+      card.querySelector(".tog").onclick = () => setDoc(doc(db, "inbox", u.uid), { mode: hum ? "ai" : "human" }, { merge: true });
+      if (hum) card.querySelector(".snd").onclick = async () => {
+        const val = card.querySelector(".rep").value.trim(); if (!val) return;
+        await addDoc(collection(db, "dilse", u.uid, "messages"), { text: val, from: "host", ts: Date.now() });
+        card.querySelector(".rep").value = "";
+      };
+      list.appendChild(card);
+    });
+  });
+};
+document.getElementById("host-close").onclick = () => { document.getElementById("host-screen").classList.add("hidden"); document.getElementById("home-screen").classList.remove("hidden"); };
+</script>
+</body>
+</html>

@@ -1,0 +1,691 @@
+package com.example.ui.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.data.ConnectionStatus
+import com.example.data.RoomMessage
+import com.example.data.UiState
+import com.example.data.UserPublicProfile
+import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.BannerAdView
+import com.example.ui.ads.InterstitialAdDialog
+import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CommunityRulesDialog
+import com.example.ui.components.GuestGoogleGateDialog
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatRoomScreen(
+    viewModel: MeraSukoonViewModel,
+    roomId: String,
+    roomTitle: String,
+    onBack: () -> Unit,
+    onOpenAiChat: () -> Unit,
+    onStartPrivateChat: (String, String, String, Long, String) -> Unit
+) {
+    LaunchedEffect(roomId) {
+        viewModel.setActiveRoom(roomId)
+    }
+    DisposableEffect(roomId) {
+        onDispose { viewModel.setActiveRoom(null) }
+    }
+
+    val roomMessagesState by viewModel.activeRoomMessages.collectAsState()
+    val privateInfoState by viewModel.myPrivateInfo.collectAsState()
+    val chatRequestsState by viewModel.chatRequests.collectAsState()
+    val clearedTimestamps by viewModel.clearedTimestamps.collectAsState()
+    val locallyDeletedIds by viewModel.locallyDeletedMessageIds.collectAsState()
+    val migratedGuestIds by viewModel.migratedGuestIds.collectAsState()
+    val statusBanner by viewModel.statusBannerMessage.collectAsState()
+
+    val blockedIds = (privateInfoState as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+    val clearedAfter = clearedTimestamps[roomId] ?: 0L
+
+    var inputText by remember { mutableStateOf("") }
+    var showMenu by remember { mutableStateOf(false) }
+    var showRulesDialog by remember { mutableStateOf(false) }
+    var selectedMessageForProfile by remember { mutableStateOf<RoomMessage?>(null) }
+    var selectedMessageForOptions by remember { mutableStateOf<RoomMessage?>(null) }
+    var showReportDialogFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reportReason by remember { mutableStateOf("Abusive or spam messages") }
+    var pendingPrivateNav by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showGuestGoogleGate by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusBanner) {
+        statusBanner?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearBannerMessage()
+        }
+    }
+
+    if (showGuestGoogleGate) {
+        GuestGoogleGateDialog(onDismiss = { showGuestGoogleGate = false })
+    }
+
+    if (showRulesDialog) {
+        CommunityRulesDialog(onDismiss = { showRulesDialog = false })
+    }
+
+    if (pendingPrivateNav != null) {
+        InterstitialAdDialog(
+            onDismiss = {
+                val action = pendingPrivateNav
+                pendingPrivateNav = null
+                action?.invoke()
+            }
+        )
+    }
+
+    // Mini-Profile Card (ONLY Nickname, DP, Unique ID — Instagram Follow/Request gated)
+    selectedMessageForProfile?.let { msg ->
+        // Re-read chatRequestsState so button reflects live request state
+        @Suppress("UNUSED_VARIABLE")
+        val requests = (chatRequestsState as? UiState.Success)?.data.orEmpty()
+        val (connStatus, connReq) = viewModel.connectionStateFor(msg.senderId)
+
+        Dialog(onDismissRequest = { selectedMessageForProfile = null }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AvatarBadge(
+                        avatarIndex = msg.senderAvatarIndex,
+                        avatarBase64 = msg.senderAvatarBase64,
+                        size = 76.dp,
+                        showOnlineDot = true,
+                        isOnline = true
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = msg.senderName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = msg.senderUniqueId,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    val friendProfile = UserPublicProfile(
+                        userId = msg.senderId,
+                        nickname = msg.senderName,
+                        uniqueId = msg.senderUniqueId,
+                        avatarIndex = msg.senderAvatarIndex,
+                        avatarBase64 = msg.senderAvatarBase64
+                    )
+
+                    when (connStatus) {
+                        ConnectionStatus.ACCEPTED -> {
+                            Button(
+                                onClick = {
+                                    selectedMessageForProfile = null
+                                    viewModel.startPrivateChatWith(friendProfile) { chatId ->
+                                        pendingPrivateNav = {
+                                            onStartPrivateChat(
+                                                chatId,
+                                                msg.senderId,
+                                                msg.senderName,
+                                                msg.senderAvatarIndex,
+                                                msg.senderUniqueId
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("mini_profile_private_chat_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Open Private Chat 💬")
+                            }
+                        }
+                        ConnectionStatus.PENDING_SENT -> {
+                            Text(
+                                text = "Follow / Chat Request Pending...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (connReq != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.declineOrCancelRequest(connReq.id)
+                                        selectedMessageForProfile = null
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Cancel Request")
+                                }
+                            }
+                        }
+                        ConnectionStatus.PENDING_RECEIVED -> {
+                            Button(
+                                onClick = {
+                                    selectedMessageForProfile = null
+                                    if (connReq != null) {
+                                        viewModel.acceptFollowRequest(connReq) { chatId ->
+                                            pendingPrivateNav = {
+                                                onStartPrivateChat(
+                                                    chatId,
+                                                    msg.senderId,
+                                                    msg.senderName,
+                                                    msg.senderAvatarIndex,
+                                                    msg.senderUniqueId
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("mini_profile_accept_request_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Accept Request & Chat 🤝")
+                            }
+                        }
+                        ConnectionStatus.NONE -> {
+                            Button(
+                                onClick = {
+                                    selectedMessageForProfile = null
+                                    if (viewModel.isGuestMode) {
+                                        showGuestGoogleGate = true
+                                    } else {
+                                        viewModel.sendFollowRequest(friendProfile)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("mini_profile_private_chat_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(if (viewModel.isGuestMode) "Follow" else "Follow / Chat Request Bhejein 🤝")
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        TextButton(onClick = {
+                            val target = msg.senderId to msg.senderName
+                            selectedMessageForProfile = null
+                            showReportDialogFor = target
+                        }) {
+                            Text("Report", color = MaterialTheme.colorScheme.error)
+                        }
+                        TextButton(onClick = {
+                            viewModel.blockUser(msg.senderId)
+                            selectedMessageForProfile = null
+                        }) {
+                            Text("Block", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { selectedMessageForProfile = null }) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+    }
+
+    showReportDialogFor?.let { (targetUid, targetName) ->
+        AlertDialog(
+            onDismissRequest = { showReportDialogFor = null },
+            title = { Text("Report $targetName") },
+            text = {
+                Column {
+                    Text("Kripya report ka kaaran likhein:", style = MaterialTheme.typography.bodySmall)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = reportReason,
+                        onValueChange = { reportReason = it },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.reportUser(targetUid, targetName, "PUBLIC_ROOM", roomId, reportReason)
+                    showReportDialogFor = null
+                }) {
+                    Text("Submit Report")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReportDialogFor = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    selectedMessageForOptions?.let { msg ->
+        val isMyMessage = msg.senderId == viewModel.currentUserId || msg.senderId in migratedGuestIds
+        AlertDialog(
+            onDismissRequest = { selectedMessageForOptions = null },
+            title = { Text("Message Options") },
+            text = { Text("\"${msg.text.take(60)}\"") },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isMyMessage) {
+                        TextButton(
+                            onClick = {
+                                viewModel.deleteMessageForEveryone(roomId, msg.id, isRoom = true)
+                                selectedMessageForOptions = null
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("delete_for_everyone_button")
+                        ) {
+                            Text(
+                                "Unsend / Delete for Everyone",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteMessageForMe(msg.id)
+                            selectedMessageForOptions = null
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("delete_for_me_button")
+                    ) {
+                        Text("Delete for Me")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedMessageForOptions = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(roomTitle, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(
+                            text = "Live Public Room • Tap user to Follow",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("room_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showRulesDialog = true },
+                        modifier = Modifier.testTag("community_rules_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = "Community Rules"
+                        )
+                    }
+                    IconButton(onClick = { showMenu = true }, modifier = Modifier.testTag("room_more_menu")) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        val lastOtherSender = (roomMessagesState as? UiState.Success)?.data
+                            ?.lastOrNull { it.senderId != viewModel.currentUserId }
+                        DropdownMenuItem(
+                            text = { Text("Community Rules (Suraksha Niyam)") },
+                            onClick = {
+                                showMenu = false
+                                showRulesDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear Chat") },
+                            onClick = {
+                                showMenu = false
+                                viewModel.clearChatLocally(roomId)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Report User") },
+                            onClick = {
+                                showMenu = false
+                                if (lastOtherSender != null) {
+                                    showReportDialogFor = lastOtherSender.senderId to lastOtherSender.senderName
+                                } else {
+                                    showReportDialogFor = "room_general" to roomTitle
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block User", color = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                showMenu = false
+                                if (lastOtherSender != null) {
+                                    viewModel.blockUser(lastOtherSender.senderId)
+                                }
+                            }
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            )
+        },
+        bottomBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            ) {
+                BannerAdView()
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = { Text("Hindi ya Hinglish mein likhein...") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("room_message_input"),
+                        shape = RoundedCornerShape(24.dp),
+                        maxLines = 3,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Send
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSend = {
+                                val msg = inputText
+                                if (msg.isNotBlank()) {
+                                    viewModel.sendRoomMessage(roomId, msg) {
+                                        inputText = ""
+                                    }
+                                }
+                            }
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = {
+                            val msg = inputText
+                            if (msg.isNotBlank()) {
+                                viewModel.sendRoomMessage(roomId, msg) {
+                                    inputText = ""
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .testTag("room_send_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            // Clean Community Rules banner at top of GupShup Room
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clickable { showRulesDialog = true }
+                    .testTag("gupshup_rules_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Suraksha Niyam: Gali-galoch aur personal number share karna mana hai.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    Text(
+                        text = "Rules",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+
+            when (val state = roomMessagesState) {
+                is UiState.Loading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                is UiState.Error -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(state.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                    }
+                }
+                is UiState.Success -> {
+                    val visibleMessages = state.data.filter { msg ->
+                        msg.id !in locallyDeletedIds &&
+                            msg.senderId !in blockedIds &&
+                            (msg.createdAt?.toDate()?.time ?: System.currentTimeMillis()) >= clearedAfter
+                    }
+
+                    val hasOtherOnline = visibleMessages.any { it.senderId != viewModel.currentUserId }
+                    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+
+                    LaunchedEffect(visibleMessages.size, imeBottom) {
+                        if (visibleMessages.isNotEmpty()) {
+                            listState.animateScrollToItem(visibleMessages.size - 1)
+                        }
+                    }
+
+                    if (!hasOtherOnline) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .testTag("empty_room_saathi_banner")
+                                .clickable(onClick = onOpenAiChat)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Abhi koi user online nahi hai? Dil Se Sukoon se dil ki baat karein! ✨",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    if (visibleMessages.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Is room mein pehla message bhejein aur GupShup shuru karein! ☕",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(24.dp)
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 10.dp)
+                        ) {
+                            items(visibleMessages, key = { it.id }) { msg ->
+                                val isMe = msg.senderId == viewModel.currentUserId || msg.senderId in migratedGuestIds
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    if (!isMe) {
+                                        AvatarBadge(
+                                            avatarIndex = msg.senderAvatarIndex,
+                                            avatarBase64 = msg.senderAvatarBase64,
+                                            size = 32.dp,
+                                            modifier = Modifier
+                                                .padding(end = 6.dp)
+                                                .clickable { selectedMessageForProfile = msg }
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(
+                                            topStart = 16.dp,
+                                            topEnd = 16.dp,
+                                            bottomStart = if (isMe) 16.dp else 4.dp,
+                                            bottomEnd = if (isMe) 4.dp else 16.dp
+                                        ),
+                                        color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 1.dp,
+                                        modifier = Modifier
+                                            .widthIn(max = 280.dp)
+                                            .pointerInput(msg.id) {
+                                                detectTapGestures(
+                                                    onLongPress = { selectedMessageForOptions = msg }
+                                                )
+                                            }
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                            if (!isMe) {
+                                                Text(
+                                                    text = "${msg.senderName} (${msg.senderUniqueId})",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.clickable {
+                                                        selectedMessageForProfile = msg
+                                                    }
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                            }
+                                            Text(
+                                                text = msg.text,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

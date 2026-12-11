@@ -1,0 +1,184 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+const val OWNER_EMAIL = "arpichouhan106@gmail.com"
+const val OWNER_HOST_PIN = "2026"
+const val FREE_DAILY_AI_LIMIT = 5
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class ConnectionStatus {
+    NONE,
+    PENDING_SENT,
+    PENDING_RECEIVED,
+    ACCEPTED
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserPublicProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val nickname: String = "",
+    val uniqueId: String = "",
+    val avatarIndex: Long = 0L,
+    val avatarBase64: String? = null,
+    val online: Boolean = true,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserPrivateInfo(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val googleName: String = "",
+    val blockedUserIds: List<String> = emptyList(),
+    val sukoonUnlocked: Boolean = false,
+    val extraMessagesUnlocked: Boolean = false,
+    val dailyAiCount: Long = 0L,
+    val dailyAiDate: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UniqueIdEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val uniqueId: String = "",
+    val nickname: String = "",
+    val avatarIndex: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomMessage(
+    @DocumentId val id: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderUniqueId: String = "",
+    val senderAvatarIndex: Long = 0L,
+    val senderAvatarBase64: String? = null,
+    val text: String = "",
+    val roomId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatRequest(
+    @DocumentId val id: String = "",
+    val participantIds: List<String> = emptyList(),
+    val requesterId: String = "",
+    val requesterName: String = "",
+    val requesterUniqueId: String = "",
+    val requesterAvatarIndex: Long = 0L,
+    val receiverId: String = "",
+    val receiverName: String = "",
+    val receiverUniqueId: String = "",
+    val receiverAvatarIndex: Long = 0L,
+    val status: String = "PENDING", // "PENDING" or "ACCEPTED"
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PrivateChat(
+    @DocumentId val id: String = "",
+    val participantIds: List<String> = emptyList(),
+    val user1Id: String = "",
+    val user1Name: String = "",
+    val user1UniqueId: String = "",
+    val user1AvatarIndex: Long = 0L,
+    val user2Id: String = "",
+    val user2Name: String = "",
+    val user2UniqueId: String = "",
+    val user2AvatarIndex: Long = 0L,
+    val status: String = "ACCEPTED",
+    val lastMessage: String = "",
+    val lastSenderId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PrivateMessage(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val participantIds: List<String> = emptyList(),
+    val senderId: String = "",
+    val senderName: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HostChatThread(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userUniqueId: String = "",
+    val userAvatarIndex: Long = 0L,
+    val mode: String = "AI", // "AI" or "HUMAN"
+    val aiStyle: String = "Dil Se Sukoon",
+    val lastMessage: String = "",
+    val lastMessageBy: String = "USER", // "USER", "AI", "OWNER"
+    @ServerTimestamp val lastUserMessageAt: Timestamp? = null,
+    @ServerTimestamp val lastReplyAt: Timestamp? = null,
+    val unreadForOwner: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HostChatMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderRole: String = "USER", // "USER", "AI", "OWNER"
+    val style: String? = null,
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class ChatRoomInfo(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val emoji: String
+)
+
+const val GUPSHUP_ROOM_ID = "room_gupshup"
+const val GUPSHUP_ROOM_TITLE = "GupShup Room"
+
+val PUBLIC_CHAT_ROOMS = listOf(
+    ChatRoomInfo(
+        id = GUPSHUP_ROOM_ID,
+        title = GUPSHUP_ROOM_TITLE,
+        subtitle = "Sabhi doston ka ek live adda — chai, shayari, filmy baatein aur dil se gupshup!",
+        badge = "Live",
+        emoji = "💬"
+    )
+)

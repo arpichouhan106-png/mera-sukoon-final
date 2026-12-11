@@ -1,0 +1,849 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AiChatHelper
+import com.example.data.ChatRequest
+import com.example.data.ConnectionStatus
+import com.example.data.FREE_DAILY_AI_LIMIT
+import com.example.data.GuestSessionStore
+import com.example.data.HostChatMessage
+import com.example.data.HostChatThread
+import com.example.data.MeraSukoonRepository
+import com.example.data.OWNER_EMAIL
+import com.example.data.PrivateChat
+import com.example.data.PrivateMessage
+import com.example.data.RoomMessage
+import com.example.data.UiState
+import com.example.data.UserPrivateInfo
+import com.example.data.UserPublicProfile
+import com.example.data.ProfanityFilter
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+private const val TAG = "MeraSukoonVM"
+private const val STOP_TIMEOUT_MS = 5000L
+
+data class FollowConnectionItem(
+    val pairId: String,
+    val userId: String,
+    val nickname: String,
+    val uniqueId: String,
+    val avatarIndex: Long,
+    val isPending: Boolean = false,
+    val request: ChatRequest? = null
+)
+
+class MeraSukoonViewModel(
+    private val repository: MeraSukoonRepository,
+    private val aiHelper: AiChatHelper,
+    val currentUserId: String,
+    val currentUserEmail: String,
+    private val currentUserGoogleName: String,
+    private val guestStore: GuestSessionStore? = null
+) : ViewModel() {
+
+    val isGuestMode: Boolean = repository.isGuestMode
+    val isOwner: Boolean = !isGuestMode && currentUserEmail.equals(OWNER_EMAIL, ignoreCase = true)
+
+    private val _migratedGuestIds = MutableStateFlow(guestStore?.getMigratedGuestIds().orEmpty())
+    val migratedGuestIds: StateFlow<Set<String>> = _migratedGuestIds.asStateFlow()
+
+    private val _showInitialProfileSetup = MutableStateFlow(false)
+    val showInitialProfileSetup: StateFlow<Boolean> = _showInitialProfileSetup.asStateFlow()
+
+    private val _bootstrapError = MutableStateFlow<String?>(null)
+    val bootstrapError: StateFlow<String?> = _bootstrapError.asStateFlow()
+
+    private val _statusBannerMessage = MutableStateFlow<String?>(null)
+    val statusBannerMessage: StateFlow<String?> = _statusBannerMessage.asStateFlow()
+
+    private val _streamingAiText = MutableStateFlow<String?>(null)
+    val streamingAiText: StateFlow<String?> = _streamingAiText.asStateFlow()
+
+    private val _isAiGenerating = MutableStateFlow(false)
+    val isAiGenerating: StateFlow<Boolean> = _isAiGenerating.asStateFlow()
+
+    private val _aiErrorMessage = MutableStateFlow<String?>(null)
+    val aiErrorMessage: StateFlow<String?> = _aiErrorMessage.asStateFlow()
+
+    private val _clearedTimestamps = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val clearedTimestamps: StateFlow<Map<String, Long>> = _clearedTimestamps.asStateFlow()
+
+    private val _locallyDeletedMessageIds = MutableStateFlow<Set<String>>(emptySet())
+    val locallyDeletedMessageIds: StateFlow<Set<String>> = _locallyDeletedMessageIds.asStateFlow()
+
+    private val _isDeletingAccount = MutableStateFlow(false)
+    val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
+
+    fun deleteMessageForMe(messageId: String) {
+        _locallyDeletedMessageIds.value = _locallyDeletedMessageIds.value + messageId
+        _statusBannerMessage.value = "Message aapke liye delete ho gaya."
+    }
+
+    fun deleteMessageForEveryone(
+        roomIdOrChatId: String,
+        messageId: String,
+        isRoom: Boolean,
+        isHostChat: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val res = when {
+                isHostChat -> repository.deleteHostMessage(currentUserId, messageId)
+                isRoom -> repository.deleteRoomMessage(roomIdOrChatId, messageId)
+                else -> repository.deletePrivateMessage(roomIdOrChatId, messageId)
+            }
+            res.onSuccess {
+                when {
+                    isHostChat -> {
+                        _optimisticHostMessages.value = _optimisticHostMessages.value.filter { it.id != messageId }
+                    }
+                    isRoom -> {
+                        val copy = _optimisticRoomMessages.value.toMutableMap()
+                        copy[roomIdOrChatId] = copy[roomIdOrChatId].orEmpty().filter { it.id != messageId }
+                        _optimisticRoomMessages.value = copy
+                    }
+                    else -> {
+                        val copy = _optimisticPrivateMessages.value.toMutableMap()
+                        copy[roomIdOrChatId] = copy[roomIdOrChatId].orEmpty().filter { it.id != messageId }
+                        _optimisticPrivateMessages.value = copy
+                    }
+                }
+                _statusBannerMessage.value = "Message sabke liye unsend / delete ho gaya."
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Message delete nahi ho saka."
+            }
+        }
+    }
+
+    private var humanFallbackJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            repository.ensureUserBootstrapped(
+                email = currentUserEmail,
+                googleName = currentUserGoogleName
+            ).onSuccess { isNewUser ->
+                var showProfileSetup = isNewUser
+                if (!isGuestMode) {
+                    repository.migrateGuestDataToGoogleUser(isNewGoogleUser = isNewUser)
+                        .onSuccess { migrated ->
+                            _migratedGuestIds.value = guestStore?.getMigratedGuestIds().orEmpty()
+                            if (migrated) {
+                                _statusBannerMessage.value =
+                                    "Aapki purani Guest chats Google account me transfer ho gayi hain! ✨"
+                                if (isNewUser && guestStore?.hasCustomProfile() == true) {
+                                    showProfileSetup = false
+                                }
+                            }
+                        }
+                }
+                if (showProfileSetup) {
+                    _showInitialProfileSetup.value = true
+                }
+            }.onFailure { err ->
+                _bootstrapError.value = err.localizedMessage ?: "Failed to initialize profile."
+            }
+        }
+    }
+
+    private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Stream error", rootError)
+                emit(UiState.Error(rootError.localizedMessage ?: "Data load error"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = initial
+            )
+
+    val myPublicProfile: StateFlow<UiState<UserPublicProfile?>> =
+        repository.observePublicProfile(currentUserId).toUiStateFlow()
+
+    val myPrivateInfo: StateFlow<UiState<UserPrivateInfo?>> =
+        repository.observePrivateInfo(currentUserId).toUiStateFlow()
+
+    val privateChats: StateFlow<UiState<List<PrivateChat>>> =
+        repository.observeMyPrivateChats().toUiStateFlow()
+
+    val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
+        repository.observeChatRequests().toUiStateFlow()
+
+    private val _optimisticRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
+    private val _optimisticPrivateMessages = MutableStateFlow<Map<String, List<PrivateMessage>>>(emptyMap())
+    private val _optimisticHostMessages = MutableStateFlow<List<HostChatMessage>>(emptyList())
+
+    fun connectionStateFor(targetUserId: String): Pair<ConnectionStatus, ChatRequest?> {
+        val requests = (chatRequests.value as? UiState.Success)?.data.orEmpty()
+        val pairId = repository.pairIdFor(currentUserId, targetUserId)
+        val req = requests.firstOrNull { it.id == pairId }
+        if (req != null) {
+            return when {
+                req.status == "ACCEPTED" -> ConnectionStatus.ACCEPTED to req
+                req.requesterId == currentUserId -> ConnectionStatus.PENDING_SENT to req
+                else -> ConnectionStatus.PENDING_RECEIVED to req
+            }
+        }
+        val existingChat = (privateChats.value as? UiState.Success)?.data.orEmpty().any { it.id == pairId }
+        return if (existingChat) ConnectionStatus.ACCEPTED to null else ConnectionStatus.NONE to null
+    }
+
+    private fun effectiveProfile(): UserPublicProfile {
+        return (myPublicProfile.value as? UiState.Success)?.data ?: UserPublicProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            nickname = currentUserGoogleName.ifBlank { "Dost" },
+            uniqueId = "#SUK0000",
+            avatarIndex = 0L,
+            online = true
+        )
+    }
+
+    val myHostThread: StateFlow<UiState<HostChatThread?>> =
+        repository.observeHostThread(currentUserId).toUiStateFlow()
+
+    val myHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
+        combine(
+            repository.observeHostMessages(currentUserId)
+                .map<List<HostChatMessage>, UiState<List<HostChatMessage>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                },
+            _optimisticHostMessages
+        ) { serverState, optimistic ->
+            when (serverState) {
+                is UiState.Success -> {
+                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val pending = optimistic.filter { it.id !in serverIds }
+                    UiState.Success(serverState.data + pending)
+                }
+                else -> {
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    val allHostThreads: StateFlow<UiState<List<HostChatThread>>> =
+        if (isOwner) {
+            repository.observeAllHostThreads().toUiStateFlow()
+        } else {
+            MutableStateFlow<UiState<List<HostChatThread>>>(UiState.Success(emptyList())).asStateFlow()
+        }
+
+    // Active room observation
+    private val _activeRoomId = MutableStateFlow<String?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeRoomMessages: StateFlow<UiState<List<RoomMessage>>> =
+        combine(
+            _activeRoomId.flatMapLatest { roomId ->
+                if (roomId == null) flowOf<UiState<List<RoomMessage>>>(UiState.Success(emptyList()))
+                else repository.observeRoomMessages(roomId)
+                    .map<List<RoomMessage>, UiState<List<RoomMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                    }
+            },
+            _activeRoomId,
+            _optimisticRoomMessages
+        ) { serverState, roomId, optimisticMap ->
+            val optimistic = if (roomId != null) optimisticMap[roomId].orEmpty() else emptyList()
+            when (serverState) {
+                is UiState.Success -> {
+                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val pending = optimistic.filter { it.id !in serverIds }
+                    UiState.Success(serverState.data + pending)
+                }
+                else -> {
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    fun setActiveRoom(roomId: String?) {
+        _activeRoomId.value = roomId
+    }
+
+    // Active private chat observation
+    private val _activePrivateChatId = MutableStateFlow<String?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activePrivateMessages: StateFlow<UiState<List<PrivateMessage>>> =
+        combine(
+            _activePrivateChatId.flatMapLatest { chatId ->
+                if (chatId == null) flowOf<UiState<List<PrivateMessage>>>(UiState.Success(emptyList()))
+                else repository.observePrivateMessages(chatId)
+                    .map<List<PrivateMessage>, UiState<List<PrivateMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                    }
+            },
+            _activePrivateChatId,
+            _optimisticPrivateMessages
+        ) { serverState, chatId, optimisticMap ->
+            val optimistic = if (chatId != null) optimisticMap[chatId].orEmpty() else emptyList()
+            when (serverState) {
+                is UiState.Success -> {
+                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val pending = optimistic.filter { it.id !in serverIds }
+                    UiState.Success(serverState.data + pending)
+                }
+                else -> {
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    fun setActivePrivateChat(chatId: String?) {
+        _activePrivateChatId.value = chatId
+    }
+
+    // Host panel selected user observation
+    private val _selectedHostUserId = MutableStateFlow<String?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectedHostThread: StateFlow<UiState<HostChatThread?>> =
+        _selectedHostUserId.flatMapLatest { targetUid ->
+            if (targetUid == null || !isOwner) flowOf(null)
+            else repository.observeHostThread(targetUid)
+        }.toUiStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectedHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
+        _selectedHostUserId.flatMapLatest { targetUid ->
+            if (targetUid == null || !isOwner) flowOf(emptyList())
+            else repository.observeHostMessages(targetUid)
+        }.toUiStateFlow()
+
+    fun setSelectedHostUser(userId: String?) {
+        _selectedHostUserId.value = userId
+    }
+
+    fun dismissInitialProfileSetup() {
+        if (isGuestMode) {
+            guestStore?.setProfileCompleted(true)
+        }
+        _showInitialProfileSetup.value = false
+    }
+
+    fun clearBannerMessage() {
+        _statusBannerMessage.value = null
+    }
+
+    fun clearAiError() {
+        _aiErrorMessage.value = null
+    }
+
+    fun clearChatLocally(key: String) {
+        val updated = _clearedTimestamps.value.toMutableMap()
+        updated[key] = System.currentTimeMillis()
+        _clearedTimestamps.value = updated
+        _statusBannerMessage.value = "Chat cleared from your view."
+    }
+
+    fun saveProfile(
+        nickname: String,
+        avatarIndex: Long,
+        avatarBase64: String?,
+        removeCustomPhoto: Boolean,
+        onComplete: () -> Unit
+    ) {
+        val currentProfile = (myPublicProfile.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.updateProfile(
+                uniqueId = currentProfile.uniqueId,
+                nickname = nickname,
+                avatarIndex = avatarIndex,
+                avatarBase64 = avatarBase64,
+                removeCustomPhoto = removeCustomPhoto
+            ).onSuccess {
+                _showInitialProfileSetup.value = false
+                _statusBannerMessage.value = "Profile updated!"
+                onComplete()
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Profile update failed."
+            }
+        }
+    }
+
+    fun resetProfileToDefault(onComplete: () -> Unit) {
+        val currentProfile = (myPublicProfile.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.resetProfileToDefault(currentProfile.uniqueId)
+                .onSuccess {
+                    _showInitialProfileSetup.value = false
+                    _statusBannerMessage.value = "Reset to guest Dost profile."
+                    onComplete()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reset failed."
+                }
+        }
+    }
+
+    fun sendRoomMessage(roomId: String, text: String, onSent: () -> Unit = {}) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 1000) {
+            _statusBannerMessage.value = "Message 1 se 1000 characters ke beech hona chahiye."
+            return
+        }
+        if (ProfanityFilter.containsProfanity(trimmed)) {
+            _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."
+            return
+        }
+        val profile = effectiveProfile()
+        val messageId = UUID.randomUUID().toString()
+        val optimisticMsg = RoomMessage(
+            id = messageId,
+            senderId = currentUserId,
+            senderName = profile.nickname.ifBlank { "Dost" },
+            senderUniqueId = profile.uniqueId,
+            senderAvatarIndex = profile.avatarIndex,
+            senderAvatarBase64 = profile.avatarBase64,
+            text = trimmed,
+            roomId = roomId,
+            createdAt = Timestamp.now()
+        )
+        val currentMap = _optimisticRoomMessages.value.toMutableMap()
+        currentMap[roomId] = currentMap[roomId].orEmpty() + optimisticMsg
+        _optimisticRoomMessages.value = currentMap
+        onSent()
+
+        viewModelScope.launch {
+            repository.sendRoomMessage(roomId, profile, trimmed, messageId)
+                .onFailure { err ->
+                    val updatedMap = _optimisticRoomMessages.value.toMutableMap()
+                    updatedMap[roomId] = updatedMap[roomId].orEmpty().filter { it.id != messageId }
+                    _optimisticRoomMessages.value = updatedMap
+                    _statusBannerMessage.value = err.localizedMessage ?: "Message failed."
+                }
+        }
+    }
+
+    fun searchByUniqueId(
+        query: String,
+        onResult: (UserPublicProfile?) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.searchUserByUniqueId(query)
+                .onSuccess { onResult(it) }
+                .onFailure { err -> onError(err.localizedMessage ?: "Search failed.") }
+        }
+    }
+
+    fun sendFollowRequest(targetProfile: UserPublicProfile, onDone: (String) -> Unit = {}) {
+        val myProfile = effectiveProfile()
+        viewModelScope.launch {
+            repository.sendChatRequest(myProfile, targetProfile)
+                .onSuccess { status ->
+                    _statusBannerMessage.value = if (status == "ACCEPTED") {
+                        "${targetProfile.nickname} ab aapke friend ban gaye hain! 🤝"
+                    } else {
+                        "${targetProfile.nickname} ko Follow / Chat Request bhej di gayi hai! ✨"
+                    }
+                    onDone(status)
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Request nahi bheji ja saki."
+                }
+        }
+    }
+
+    fun acceptFollowRequest(request: ChatRequest, onChatReady: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.acceptChatRequest(request)
+                .onSuccess { chatId ->
+                    _statusBannerMessage.value = "${request.requesterName} ki request accept ho gayi! Ab aap chat kar sakte hain."
+                    onChatReady(chatId)
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Request accept nahi ho saki."
+                }
+        }
+    }
+
+    fun declineOrCancelRequest(pairId: String) {
+        viewModelScope.launch {
+            repository.declineOrCancelChatRequest(pairId)
+                .onSuccess { _statusBannerMessage.value = "Request hata di gayi." }
+                .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Action failed." }
+        }
+    }
+
+    fun unfollowFriend(pairId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.unfollowOrRemoveFriend(pairId)
+                .onSuccess {
+                    _statusBannerMessage.value = "Unfollow / Remove ho gaya."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Unfollow failed."
+                }
+        }
+    }
+
+    fun deletePrivateConversation(chatId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deletePrivateConversation(chatId)
+                .onSuccess {
+                    val copy = _optimisticPrivateMessages.value.toMutableMap()
+                    copy.remove(chatId)
+                    _optimisticPrivateMessages.value = copy
+                    _statusBannerMessage.value = "Poori conversation delete ho gayi."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Conversation delete nahi ho saki."
+                }
+        }
+    }
+
+    fun deleteDilSeConversation(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteHostConversation(currentUserId)
+                .onSuccess {
+                    _optimisticHostMessages.value = emptyList()
+                    _statusBannerMessage.value = "Dil Se Sukoon conversation delete ho gayi."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Conversation delete nahi ho saki."
+                }
+        }
+    }
+
+    fun startPrivateChatWith(
+        friendProfile: UserPublicProfile,
+        onChatReady: (String) -> Unit
+    ) {
+        val (status, req) = connectionStateFor(friendProfile.userId)
+        if (status == ConnectionStatus.ACCEPTED) {
+            val myProfile = effectiveProfile()
+            viewModelScope.launch {
+                repository.createOrGetPrivateChat(myProfile, friendProfile)
+                    .onSuccess { chatId -> onChatReady(chatId) }
+                    .onFailure { err ->
+                        _statusBannerMessage.value = err.localizedMessage ?: "Could not open chat."
+                    }
+            }
+        } else if (status == ConnectionStatus.PENDING_RECEIVED && req != null) {
+            acceptFollowRequest(req, onChatReady)
+        } else {
+            sendFollowRequest(friendProfile) { resultStatus ->
+                if (resultStatus == "ACCEPTED") {
+                    onChatReady(repository.pairIdFor(currentUserId, friendProfile.userId))
+                }
+            }
+        }
+    }
+
+    fun fetchUserProfile(userId: String, onLoaded: (UserPublicProfile?) -> Unit) {
+        viewModelScope.launch {
+            repository.fetchUserPublicProfile(userId)
+                .onSuccess { onLoaded(it) }
+                .onFailure { onLoaded(null) }
+        }
+    }
+
+    fun sendPrivateMessage(chatId: String, participantIds: List<String>, text: String, onSent: () -> Unit = {}) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 1000) {
+            _statusBannerMessage.value = "Message 1 se 1000 characters ke beech hona chahiye."
+            return
+        }
+        if (ProfanityFilter.containsProfanity(trimmed)) {
+            _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."
+            return
+        }
+        val myProfile = effectiveProfile()
+        val messageId = UUID.randomUUID().toString()
+        val optimisticMsg = PrivateMessage(
+            id = messageId,
+            chatId = chatId,
+            participantIds = participantIds,
+            senderId = currentUserId,
+            senderName = myProfile.nickname.ifBlank { "Dost" },
+            text = trimmed,
+            createdAt = Timestamp.now()
+        )
+        val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
+        mapCopy[chatId] = mapCopy[chatId].orEmpty() + optimisticMsg
+        _optimisticPrivateMessages.value = mapCopy
+        onSent()
+
+        viewModelScope.launch {
+            repository.sendPrivateMessage(chatId, participantIds, myProfile, trimmed, messageId)
+                .onFailure { err ->
+                    val updated = _optimisticPrivateMessages.value.toMutableMap()
+                    updated[chatId] = updated[chatId].orEmpty().filter { it.id != messageId }
+                    _optimisticPrivateMessages.value = updated
+                    _statusBannerMessage.value = err.localizedMessage ?: "Failed to send message."
+                }
+        }
+    }
+
+    fun remainingFreeMessagesToday(): Int {
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data ?: return FREE_DAILY_AI_LIMIT
+        if (priv.extraMessagesUnlocked) return Int.MAX_VALUE
+        val today = repository.todayDateString()
+        val used = if (priv.dailyAiDate == today) priv.dailyAiCount.toInt() else 0
+        return (FREE_DAILY_AI_LIMIT - used).coerceAtLeast(0)
+    }
+
+    fun isSukoonModeUnlocked(): Boolean {
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data ?: return false
+        return priv.sukoonUnlocked
+    }
+
+    fun unlockSukoonReward() {
+        viewModelScope.launch {
+            repository.updateAiQuotaAndRewards(sukoonUnlocked = true, extraMessagesUnlocked = true)
+                .onSuccess {
+                    _statusBannerMessage.value = "🎉 Sukoon Mode & Unlimited Messages Unlocked!"
+                }
+        }
+    }
+
+    fun sendDilSeMessage(
+        style: String,
+        text: String,
+        onNeedRewardAd: () -> Unit,
+        onSent: () -> Unit = {}
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 2000) {
+            _statusBannerMessage.value = "Message 1 se 2000 characters ke beech hona chahiye."
+            return
+        }
+        if (ProfanityFilter.containsProfanity(trimmed)) {
+            _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."
+            return
+        }
+        if (remainingFreeMessagesToday() <= 0) {
+            onNeedRewardAd()
+            return
+        }
+
+        val myProfile = effectiveProfile()
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data
+        val messageId = UUID.randomUUID().toString()
+        val optimisticUserMsg = HostChatMessage(
+            id = messageId,
+            userId = currentUserId,
+            senderId = currentUserId,
+            senderName = myProfile.nickname.ifBlank { "Dost" },
+            senderRole = "USER",
+            style = style,
+            text = trimmed,
+            createdAt = Timestamp.now()
+        )
+        _optimisticHostMessages.value = _optimisticHostMessages.value + optimisticUserMsg
+        onSent()
+
+        viewModelScope.launch {
+            val sendRes = repository.sendUserHostMessage(myProfile, style, trimmed, messageId)
+            if (sendRes.isFailure) {
+                Log.w(TAG, "Host message Firestore save warning", sendRes.exceptionOrNull())
+            }
+
+            val mode = sendRes.getOrDefault("AI")
+            val sentTimestamp = System.currentTimeMillis()
+            val historySnapshot = ((myHostMessages.value as? UiState.Success)?.data ?: emptyList())
+                .map { it.senderRole to it.text }
+
+            if (mode == "AI") {
+                generateAndSaveAiReply(style, trimmed, historySnapshot, priv)
+            }
+        }
+    }
+
+    private suspend fun generateAndSaveAiReply(
+        style: String,
+        userMessage: String,
+        historySnapshot: List<Pair<String, String>>,
+        priv: UserPrivateInfo?
+    ) {
+        _isAiGenerating.value = true
+        _aiErrorMessage.value = null
+        _streamingAiText.value = ""
+        try {
+            val reply = aiHelper.streamReply(
+                styleLabel = style,
+                userMessage = userMessage,
+                historyPairs = historySnapshot,
+                onChunk = { accumulated ->
+                    _streamingAiText.value = accumulated
+                }
+            )
+            if (reply.isNotBlank()) {
+                val aiMessageId = UUID.randomUUID().toString()
+                val optimisticAiMsg = HostChatMessage(
+                    id = aiMessageId,
+                    userId = currentUserId,
+                    senderId = "saathi",
+                    senderName = "Dil Se Sukoon",
+                    senderRole = "AI",
+                    style = style,
+                    text = reply,
+                    createdAt = Timestamp.now()
+                )
+                _optimisticHostMessages.value = _optimisticHostMessages.value + optimisticAiMsg
+                repository.saveAiHostReply(currentUserId, style, reply, aiMessageId)
+                repository.updateAiQuotaAndRewards(
+                    incrementDailyCount = true,
+                    currentPrivateInfo = priv
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini AI reply failed", e)
+            _aiErrorMessage.value = e.localizedMessage ?: "Gemini AI se connect hone me samasya aayi."
+        } finally {
+            _isAiGenerating.value = false
+            _streamingAiText.value = null
+        }
+    }
+
+    fun toggleUserHostMode(targetUserId: String, newMode: String) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.setHostMode(targetUserId, newMode)
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Mode switch failed."
+                }
+        }
+    }
+
+    fun sendOwnerHostReply(targetUserId: String, text: String, onSent: () -> Unit = {}) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.sendOwnerHostReply(targetUserId, text)
+                .onSuccess { onSent() }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Failed to send reply."
+                }
+        }
+    }
+
+    fun blockUser(targetUserId: String) {
+        viewModelScope.launch {
+            repository.blockUser(targetUserId)
+                .onSuccess { _statusBannerMessage.value = "User blocked. Their messages are now hidden." }
+                .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Block failed." }
+        }
+    }
+
+    fun reportUser(
+        reportedUserId: String,
+        reportedUserName: String,
+        contextType: String,
+        contextId: String,
+        reason: String
+    ) {
+        viewModelScope.launch {
+            repository.reportUser(reportedUserId, reportedUserName, contextType, contextId, reason)
+                .onSuccess { _statusBannerMessage.value = "Report submitted. Thank you for keeping Mera Sukoon safe." }
+                .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Report failed." }
+        }
+    }
+
+    fun setOnline(online: Boolean) {
+        viewModelScope.launch {
+            repository.updateOnlineStatus(online)
+        }
+    }
+
+    fun deleteMyAccount(
+        onFinishSignOut: () -> Unit,
+        onCompleted: (String) -> Unit
+    ) {
+        if (_isDeletingAccount.value) return
+        val currentUniqueId = (myPublicProfile.value as? UiState.Success)?.data?.uniqueId
+        _isDeletingAccount.value = true
+        viewModelScope.launch {
+            try {
+                val dataRes = repository.deleteMyAccountData(currentUniqueId)
+                if (dataRes.isFailure) {
+                    _statusBannerMessage.value =
+                        dataRes.exceptionOrNull()?.localizedMessage ?: "Account data delete karne mein samasya aayi."
+                    return@launch
+                }
+
+                var message = "Aapka Mera Sukoon account aur data permanently delete ho gaya hai."
+                if (!isGuestMode) {
+                    try {
+                        Firebase.auth.currentUser?.delete()?.await()
+                    } catch (e: FirebaseAuthRecentLoginRequiredException) {
+                        Log.w(TAG, "Recent login required to remove Auth token; Firestore data deleted.", e)
+                        message = "Aapka profile aur chat data delete ho gaya hai. Security ke liye dubara sign-in session clear kiya gaya."
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Auth user delete warning after Firestore cleanup", e)
+                    }
+                }
+                onFinishSignOut()
+                onCompleted(message)
+            } finally {
+                _isDeletingAccount.value = false
+            }
+        }
+    }
+}

@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public non-PII profile shown to other chat users",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "nickname": { "type": "string", "description": "Display nickname or Dost_XXX" },
+        "uniqueId": { "type": "string", "description": "Shareable unique chat ID like #SUK4821" },
+        "avatarIndex": { "type": "integer", "description": "Built-in avatar index 0..6" },
+        "avatarBase64": { "type": "string", "description": "Optional compressed custom avatar" },
+        "online": { "type": "boolean", "description": "Online presence flag" },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update" }
+      },
+      "required": ["userId", "nickname", "uniqueId", "avatarIndex", "online", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII and user quota/block settings isolated to owner",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "googleName": { "type": "string" },
+        "blockedUserIds": { "type": "array", "description": "List of blocked user UIDs" },
+        "sukoonUnlocked": { "type": "boolean" },
+        "extraMessagesUnlocked": { "type": "boolean" },
+        "dailyAiCount": { "type": "integer" },
+        "dailyAiDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "googleName", "blockedUserIds", "sukoonUnlocked", "extraMessagesUnlocked", "dailyAiCount", "dailyAiDate", "createdAt", "updatedAt"]
+    },
+    "UniqueIdEntry": {
+      "title": "UniqueIdEntry",
+      "description": "Lookup record mapping SUKXXXX to user public identity",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "uniqueId": { "type": "string" },
+        "nickname": { "type": "string" },
+        "avatarIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "uniqueId", "nickname", "avatarIndex", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Message inside one of the 4 public chat rooms",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderUniqueId": { "type": "string" },
+        "senderAvatarIndex": { "type": "integer" },
+        "senderAvatarBase64": { "type": "string" },
+        "text": { "type": "string" },
+        "roomId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "senderUniqueId", "senderAvatarIndex", "text", "roomId", "createdAt"]
+    },
+    "PrivateChat": {
+      "title": "PrivateChat",
+      "description": "Persistent 1-to-1 friend chat metadata",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "user1Id": { "type": "string" },
+        "user1Name": { "type": "string" },
+        "user1UniqueId": { "type": "string" },
+        "user1AvatarIndex": { "type": "integer" },
+        "user2Id": { "type": "string" },
+        "user2Name": { "type": "string" },
+        "user2UniqueId": { "type": "string" },
+        "user2AvatarIndex": { "type": "integer" },
+        "lastMessage": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "user1Id", "user1Name", "user1UniqueId", "user1AvatarIndex", "user2Id", "user2Name", "user2UniqueId", "user2AvatarIndex", "lastMessage", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "PrivateMessage": {
+      "title": "PrivateMessage",
+      "description": "Individual message inside a private chat",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "participantIds", "senderId", "senderName", "text", "createdAt"]
+    },
+    "HostChatThread": {
+      "title": "HostChatThread",
+      "description": "Dil Se Saathi hybrid AI/Human thread per user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userUniqueId": { "type": "string" },
+        "userAvatarIndex": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["AI", "HUMAN"] },
+        "aiStyle": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastMessageBy": { "type": "string", "enum": ["USER", "AI", "OWNER"] },
+        "lastUserMessageAt": { "type": "string", "format": "date-time" },
+        "lastReplyAt": { "type": "string", "format": "date-time" },
+        "unreadForOwner": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userUniqueId", "userAvatarIndex", "mode", "aiStyle", "lastMessage", "lastMessageBy", "unreadForOwner", "createdAt", "updatedAt"]
+    },
+    "HostChatMessage": {
+      "title": "HostChatMessage",
+      "description": "Message inside a Dil Se Saathi conversation",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["USER", "AI", "OWNER"] },
+        "style": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Moderation report submitted by a user",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reportedUserId": { "type": "string" },
+        "reportedUserName": { "type": "string" },
+        "contextType": { "type": "string", "enum": ["PUBLIC_ROOM", "PRIVATE_CHAT"] },
+        "contextId": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reportedUserId", "reportedUserName", "contextType", "contextId", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public anonymous user profiles without email or Google name"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII and personal settings"
+    },
+    "/unique_ids/{uniqueIdKey}": {
+      "schema": { "$ref": "#/entities/UniqueIdEntry" },
+      "description": "Unique Chat ID lookup index"
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Messages in public live rooms"
+    },
+    "/private_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/PrivateChat" },
+      "description": "Persistent 1-to-1 private chat metadata"
+    },
+    "/private_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/PrivateMessage" },
+      "description": "Messages inside private 1-to-1 chats"
+    },
+    "/host_chats/{userId}": {
+      "schema": { "$ref": "#/entities/HostChatThread" },
+      "description": "Dil Se Saathi hybrid AI/Human inbox thread per user"
+    },
+    "/host_chats/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/HostChatMessage" },
+      "description": "Messages in Dil Se Saathi conversation"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Abuse/safety reports for moderation"
+    }
+  }
+}

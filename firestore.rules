@@ -1,0 +1,390 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isGuestId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 128 && id.matches('^guest_[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomId(roomId) {
+      return roomId in ['room_gupshup', 'room_chai', 'room_filmy', 'room_shayari', 'room_cricket'];
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email == 'arpichouhan106@gmail.com' &&
+         request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserPublicProfile(data, uid) {
+      return data.userId is string && data.userId == uid &&
+             data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 30 &&
+             data.uniqueId is string && data.uniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 6 &&
+             data.online is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 45000));
+    }
+
+    function isValidUserPrivateInfo(data, uid) {
+      return data.userId is string && data.userId == uid &&
+             data.email is string && data.email.size() <= 200 &&
+             data.googleName is string && data.googleName.size() <= 120 &&
+             data.blockedUserIds is list && data.blockedUserIds.size() <= 100 &&
+             (data.blockedUserIds.size() == 0 || data.blockedUserIds[0] is string) &&
+             data.sukoonUnlocked is bool &&
+             data.extraMessagesUnlocked is bool &&
+             data.dailyAiCount is int && data.dailyAiCount >= 0 && data.dailyAiCount <= 1000 &&
+             data.dailyAiDate is string && data.dailyAiDate.size() >= 8 && data.dailyAiDate.size() <= 20 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUniqueIdEntry(data, uid) {
+      return data.userId is string && data.userId == uid &&
+             data.uniqueId is string && data.uniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 30 &&
+             data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 6 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomMessage(data, roomId) {
+      return data.senderId is string &&
+             ((isSignedIn() && data.senderId == request.auth.uid) || (!isSignedIn() && isGuestId(data.senderId))) &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
+             data.senderUniqueId is string && data.senderUniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             data.senderAvatarIndex is int && data.senderAvatarIndex >= 0 && data.senderAvatarIndex <= 6 &&
+             (!('senderAvatarBase64' in data) || (data.senderAvatarBase64 is string && data.senderAvatarBase64.size() <= 45000)) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.roomId is string && data.roomId == roomId &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPrivateChat(data) {
+      return data.participantIds is list && data.participantIds.size() == 2 &&
+             data.participantIds[0] is string && data.participantIds[1] is string &&
+             data.participantIds[0] != data.participantIds[1] &&
+             data.user1Id is string && data.user1Id in data.participantIds &&
+             data.user1Name is string && data.user1Name.size() >= 2 && data.user1Name.size() <= 30 &&
+             data.user1UniqueId is string && data.user1UniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             data.user1AvatarIndex is int && data.user1AvatarIndex >= 0 && data.user1AvatarIndex <= 6 &&
+             data.user2Id is string && data.user2Id in data.participantIds &&
+             data.user2Id != data.user1Id &&
+             data.user2Name is string && data.user2Name.size() >= 2 && data.user2Name.size() <= 30 &&
+             data.user2UniqueId is string && data.user2UniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             data.user2AvatarIndex is int && data.user2AvatarIndex >= 0 && data.user2AvatarIndex <= 6 &&
+             data.lastMessage is string && data.lastMessage.size() <= 1000 &&
+             data.lastSenderId is string && data.lastSenderId in data.participantIds &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPrivateMessage(data, chatId) {
+      return data.chatId is string && data.chatId == chatId &&
+             data.participantIds is list && data.participantIds.size() == 2 &&
+             request.auth.uid in data.participantIds &&
+             data.senderId is string && data.senderId == request.auth.uid &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidHostChatThread(data, uid) {
+      return data.userId is string && data.userId == uid &&
+             data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 30 &&
+             data.userUniqueId is string && data.userUniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             data.userAvatarIndex is int && data.userAvatarIndex >= 0 && data.userAvatarIndex <= 6 &&
+             data.mode in ['AI', 'HUMAN'] &&
+             data.aiStyle in ['Dil Se Sukoon', 'Friendly Saathi', 'Comedy Dost', 'Dil Se / Sukoon Mode'] &&
+             data.lastMessage is string && data.lastMessage.size() <= 2000 &&
+             data.lastMessageBy in ['USER', 'AI', 'OWNER'] &&
+             (!('lastUserMessageAt' in data) || (data.lastUserMessageAt is timestamp && data.lastUserMessageAt <= request.time)) &&
+             (!('lastReplyAt' in data) || (data.lastReplyAt is timestamp && data.lastReplyAt <= request.time)) &&
+             data.unreadForOwner is int && data.unreadForOwner >= 0 && data.unreadForOwner <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHostChatMessage(data, uid) {
+      return data.userId is string && data.userId == uid &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 40 &&
+             data.senderRole in ['USER', 'AI', 'OWNER'] &&
+             (!('style' in data) || (data.style is string && data.style.size() <= 40)) &&
+             (!('migratedFromGuestId' in data) || (data.migratedFromGuestId is string && isGuestId(data.migratedFromGuestId))) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUserReport(data) {
+      return data.reporterId is string && data.reporterId == request.auth.uid &&
+             data.reportedUserId is string && data.reportedUserId.size() >= 1 && data.reportedUserId.size() <= 128 &&
+             data.reportedUserName is string && data.reportedUserName.size() >= 1 && data.reportedUserName.size() <= 40 &&
+             data.contextType in ['PUBLIC_ROOM', 'PRIVATE_CHAT'] &&
+             data.contextId is string && data.contextId.size() >= 1 && data.contextId.size() <= 128 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. Public anonymous user profiles (NO email, NO real Google name)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       isValidUserPublicProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().uniqueId == existing().uniqueId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserPublicProfile(incoming(), userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // 2. Owner-only private PII & preferences
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         docId == 'info' &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'createdAt', 'updatedAt']) &&
+                         isValidUserPrivateInfo(incoming(), userId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         docId == 'info' &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUserPrivateInfo(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(userId) && docId == 'info' && request.auth.uid == userId;
+      }
+    }
+
+    // 3. Unique ID Lookup Index (Exact get only, no list scraping)
+    match /unique_ids/{uniqueIdKey} {
+      allow get: if isSignedIn() && isValidId(uniqueIdKey);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(uniqueIdKey) &&
+                       uniqueIdKey.matches('^SUK[0-9]{4,6}$') &&
+                       incoming().keys().hasAll(['userId', 'uniqueId', 'nickname', 'avatarIndex', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'uniqueId', 'nickname', 'avatarIndex', 'createdAt', 'updatedAt']) &&
+                       isValidUniqueIdEntry(incoming(), request.auth.uid);
+
+      allow update: if isSignedIn() &&
+                       isValidId(uniqueIdKey) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().uniqueId == existing().uniqueId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUniqueIdEntry(incoming(), request.auth.uid) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarIndex', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(uniqueIdKey) && existing().userId == request.auth.uid;
+    }
+
+    // 4. Public Live Chat Rooms (Signed-in + Guest Users)
+    match /rooms/{roomId}/messages/{messageId} {
+      allow get: if isValidRoomId(roomId) && isValidId(messageId);
+      allow list: if isValidRoomId(roomId);
+
+      allow create: if isValidRoomId(roomId) &&
+                       isValidId(messageId) &&
+                       incoming().keys().hasAll(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'text', 'roomId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'senderAvatarBase64', 'text', 'roomId', 'createdAt']) &&
+                       isValidRoomMessage(incoming(), roomId);
+
+      allow update: if false;
+      allow delete: if isValidRoomId(roomId) && isValidId(messageId) && (
+                       (isSignedIn() && (existing().senderId == request.auth.uid || isAdmin())) ||
+                       (!isSignedIn() && isGuestId(existing().senderId))
+                     );
+    }
+
+    // 5. Persistent Private 1-to-1 Chats
+    match /private_chats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in existing().participantIds);
+      allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in incoming().participantIds &&
+                       incoming().keys().hasAll(['participantIds', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantIds', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
+                       isValidPrivateChat(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in existing().participantIds &&
+                       incoming().participantIds == existing().participantIds &&
+                       incoming().user1Id == existing().user1Id &&
+                       incoming().user2Id == existing().user2Id &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPrivateChat(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
+
+      allow delete: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantIds;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participantIds;
+        allow list: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantIds;
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
+                         isValidPrivateMessage(incoming(), chatId) &&
+                         exists(/databases/$(database)/documents/private_chats/$(chatId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&
+                         incoming().participantIds == get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&
+                         (
+                           !exists(/databases/$(database)/documents/chat_requests/$(chatId)) ||
+                           get(/databases/$(database)/documents/chat_requests/$(chatId)).data.status == 'ACCEPTED'
+                         );
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (existing().senderId == request.auth.uid || request.auth.uid in existing().participantIds);
+      }
+    }
+
+    // 5b. Instagram-Style Follow & Chat Requests
+    match /chat_requests/{pairId} {
+      allow get: if isSignedIn() && isValidId(pairId) && (resource == null || request.auth.uid in existing().participantIds);
+      allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+
+      allow create: if isSignedIn() &&
+                       isValidId(pairId) &&
+                       incoming().participantIds is list &&
+                       incoming().participantIds.size() == 2 &&
+                       request.auth.uid in incoming().participantIds &&
+                       incoming().requesterId == request.auth.uid &&
+                       incoming().receiverId in incoming().participantIds &&
+                       incoming().receiverId != request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(pairId) &&
+                       request.auth.uid == existing().receiverId &&
+                       existing().status == 'PENDING' &&
+                       incoming().status == 'ACCEPTED' &&
+                       incoming().participantIds == existing().participantIds &&
+                       incoming().requesterId == existing().requesterId &&
+                       incoming().receiverId == existing().receiverId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if isSignedIn() && isValidId(pairId) && request.auth.uid in existing().participantIds;
+    }
+
+    // 6. Dil Se Sukoon (Host & AI Hybrid Chats — Signed-in + Guest Users)
+    match /host_chats/{userId} {
+      allow get: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+                       (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin()))) &&
+                       incoming().keys().hasAll(['userId', 'userName', 'userUniqueId', 'userAvatarIndex', 'mode', 'aiStyle', 'lastMessage', 'lastMessageBy', 'unreadForOwner', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'userUniqueId', 'userAvatarIndex', 'mode', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'createdAt', 'updatedAt']) &&
+                       (isAdmin() || incoming().mode == 'AI') &&
+                       isValidHostChatThread(incoming(), userId);
+
+      allow update: if isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().userUniqueId == existing().userUniqueId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidHostChatThread(incoming(), userId) &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'lastMessage', 'lastMessageBy', 'lastReplyAt', 'unreadForOwner', 'updatedAt'])) ||
+                         ((isGuestId(userId) || (isSignedIn() && request.auth.uid == userId)) && incoming().mode == existing().mode && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userAvatarIndex', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'updatedAt']))
+                       );
+
+      allow delete: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+
+      match /messages/{messageId} {
+        allow get: if isValidId(userId) && isValidId(messageId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+        allow list: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+
+        allow create: if isValidId(userId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'senderId', 'senderName', 'senderRole', 'style', 'migratedFromGuestId', 'text', 'createdAt']) &&
+                         isValidHostChatMessage(incoming(), userId) &&
+                         (
+                           (isGuestId(userId) && incoming().senderRole in ['USER', 'AI']) ||
+                           (isSignedIn() && request.auth.uid == userId && (
+                             incoming().senderRole in ['USER', 'AI'] ||
+                             (incoming().senderRole == 'OWNER' &&
+                              'migratedFromGuestId' in incoming() &&
+                              isGuestId(incoming().migratedFromGuestId) &&
+                              exists(/databases/$(database)/documents/host_chats/$(incoming().migratedFromGuestId)/messages/$(messageId)))
+                           )) ||
+                           (isAdmin() && incoming().senderRole == 'OWNER')
+                         );
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(messageId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+      }
+    }
+
+    // 7. Moderation Reports
+    match /reports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().keys().hasAll(['reporterId', 'reportedUserId', 'reportedUserName', 'contextType', 'contextId', 'reason', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'reportedUserId', 'reportedUserName', 'contextType', 'contextId', 'reason', 'createdAt']) &&
+                       isValidUserReport(incoming());
+      allow update, delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,378 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_101";
+const BOB_UID = "bob_uid_202";
+const OWNER_UID = "owner_uid_999";
+const OWNER_EMAIL = "arpichouhan106@gmail.com";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+function nowTs() {
+  return new Date(Date.now() - 1000);
+}
+
+test("Unauthenticated users cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("rooms").doc("room_chai").collection("messages").get());
+  await assertFails(unauthDb.collection("private_chats").get());
+  await assertFails(unauthDb.collection("host_chats").get());
+});
+
+test("Public user profile vs private PII isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  const ts = nowTs();
+  // Alice creates her public profile (no email/Google name)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nickname: "AliceDost",
+      uniqueId: "#SUK4821",
+      avatarIndex: 2,
+      online: true,
+      lastSeenAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice creates her private info
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("private").doc("info").set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      googleName: "Alice Real Name",
+      blockedUserIds: [],
+      sukoonUnlocked: false,
+      extraMessagesUnlocked: false,
+      dailyAiCount: 0,
+      dailyAiDate: "2026-12-03",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob can read Alice's public profile (get), cannot list /users, and CANNOT read Alice's private PII
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("private").doc("info").get());
+
+  // Shadow update with ghost field fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      nickname: "AliceNew",
+      isVerified: true,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Valid partial update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      nickname: "AliceNew",
+      updatedAt: nowTs(),
+    })
+  );
+});
+
+test("Unique ID lookup prevents list scraping and allows exact lookup", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("unique_ids").doc("SUK4821").set({
+      userId: ALICE_UID,
+      uniqueId: "#SUK4821",
+      nickname: "AliceDost",
+      avatarIndex: 2,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(bobDb.collection("unique_ids").doc("SUK4821").get());
+  await assertFails(bobDb.collection("unique_ids").get());
+});
+
+test("Public room messages allow valid rooms and reject spoofing or invalid rooms", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_1").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "Chai peene aao doston!",
+      roomId: "room_chai",
+      createdAt: ts,
+    })
+  );
+
+  // Sender spoofing fails
+  await assertFails(
+    aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_2").set({
+      senderId: BOB_UID,
+      senderName: "Bob",
+      senderUniqueId: "#SUK1234",
+      senderAvatarIndex: 1,
+      text: "Spoof",
+      roomId: "room_chai",
+      createdAt: ts,
+    })
+  );
+
+  // Invalid room fails
+  await assertFails(
+    aliceDb.collection("rooms").doc("room_unknown").collection("messages").doc("msg_3").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "Hi",
+      roomId: "room_unknown",
+      createdAt: ts,
+    })
+  );
+});
+
+test("Private chats isolate participants and enforce query filters", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext("charlie_303").firestore();
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      user1Id: ALICE_UID,
+      user1Name: "AliceDost",
+      user1UniqueId: "#SUK4821",
+      user1AvatarIndex: 2,
+      user2Id: BOB_UID,
+      user2Name: "BobDost",
+      user2UniqueId: "#SUK9988",
+      user2AvatarIndex: 4,
+      lastMessage: "Namaste!",
+      lastSenderId: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("private_chats").doc(chatId).collection("messages").doc("pm_1").set({
+      chatId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: BOB_UID,
+      senderName: "BobDost",
+      text: "Namaste Alice!",
+      createdAt: nowTs(),
+    })
+  );
+
+  // Filtered participant list query succeeds for Bob
+  await assertSucceeds(
+    bobDb.collection("private_chats").where("participantIds", "array-contains", BOB_UID).get()
+  );
+
+  // Unfiltered list fails
+  await assertFails(bobDb.collection("private_chats").get());
+
+  // Outsider cannot read chat, direct message, unfiltered messages, or Alice's messages
+  await assertFails(outsiderDb.collection("private_chats").doc(chatId).get());
+  await assertFails(outsiderDb.collection("private_chats").doc(chatId).collection("messages").doc("pm_1").get());
+  await assertFails(outsiderDb.collection("private_chats").doc(chatId).collection("messages").get());
+  await assertFails(
+    outsiderDb.collection("private_chats").doc(chatId).collection("messages").where("participantIds", "array-contains", ALICE_UID).get()
+  );
+});
+
+test("Host chats protect mode toggle to verified owner email only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const spoofedOwnerDb = testEnv.authenticatedContext("spoof_uid", { email: OWNER_EMAIL, email_verified: false }).firestore();
+  const verifiedOwnerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const ts = nowTs();
+
+  // Alice creates her Dil Se Saathi thread in AI mode
+  await assertSucceeds(
+    aliceDb.collection("host_chats").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      userName: "AliceDost",
+      userUniqueId: "#SUK4821",
+      userAvatarIndex: 2,
+      mode: "AI",
+      aiStyle: "Friendly Saathi",
+      lastMessage: "Hello Saathi",
+      lastMessageBy: "USER",
+      lastUserMessageAt: ts,
+      unreadForOwner: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice cannot switch her own mode to HUMAN
+  await assertFails(
+    aliceDb.collection("host_chats").doc(ALICE_UID).update({
+      mode: "HUMAN",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Spoofed unverified owner email cannot list host_chats or toggle mode
+  await assertFails(spoofedOwnerDb.collection("host_chats").get());
+  await assertFails(
+    spoofedOwnerDb.collection("host_chats").doc(ALICE_UID).update({
+      mode: "HUMAN",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Verified owner can list inbox, toggle mode to HUMAN, and send OWNER message
+  await assertSucceeds(verifiedOwnerDb.collection("host_chats").get());
+  await assertSucceeds(
+    verifiedOwnerDb.collection("host_chats").doc(ALICE_UID).update({
+      mode: "HUMAN",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    verifiedOwnerDb.collection("host_chats").doc(ALICE_UID).collection("messages").doc("hm_owner_1").set({
+      userId: ALICE_UID,
+      senderId: OWNER_UID,
+      senderName: "Dil Se Saathi (Host)",
+      senderRole: "OWNER",
+      text: "Main khud baat kar rahi hoon!",
+      createdAt: nowTs(),
+    })
+  );
+});
+
+test("User reports can be created by signed-in users and only read by verified owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedOwnerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_1").set({
+      reporterId: ALICE_UID,
+      reportedUserId: BOB_UID,
+      reportedUserName: "BobDost",
+      contextType: "PUBLIC_ROOM",
+      contextId: "room_chai",
+      reason: "Abusive language",
+      createdAt: nowTs(),
+    })
+  );
+
+  await assertFails(aliceDb.collection("reports").get());
+  await assertSucceeds(verifiedOwnerDb.collection("reports").get());
+});
+
+test("Users can delete their own account data but cannot delete others", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nickname: "AliceDost",
+      uniqueId: "#SUK4821",
+      avatarIndex: 2,
+      online: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("private").doc("info").set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      googleName: "Alice",
+      blockedUserIds: [],
+      sukoonUnlocked: false,
+      extraMessagesUnlocked: false,
+      dailyAiCount: 0,
+      dailyAiDate: "2026-12-03",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("unique_ids").doc("SUK4821").set({
+      userId: ALICE_UID,
+      uniqueId: "#SUK4821",
+      nickname: "AliceDost",
+      avatarIndex: 2,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("host_chats").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      userName: "AliceDost",
+      userUniqueId: "#SUK4821",
+      userAvatarIndex: 2,
+      mode: "AI",
+      aiStyle: "Friendly Saathi",
+      lastMessage: "Hi",
+      lastMessageBy: "USER",
+      unreadForOwner: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot delete Alice's records
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("private").doc("info").delete());
+  await assertFails(bobDb.collection("unique_ids").doc("SUK4821").delete());
+  await assertFails(bobDb.collection("host_chats").doc(ALICE_UID).delete());
+
+  // Alice can delete her own records
+  await assertSucceeds(aliceDb.collection("host_chats").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("unique_ids").doc("SUK4821").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("private").doc("info").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+});
+
