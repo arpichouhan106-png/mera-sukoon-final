@@ -109,6 +109,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FirebaseApp.initializeApp(this)
 
         // STEP 1: Configure App Check & AdMob safely before any UI, ViewModels, or Firebase ops
         configureAppCheck(this, intent)
