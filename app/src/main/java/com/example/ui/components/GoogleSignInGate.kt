@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.rememberClassicGoogleSignInLauncher
 import com.example.ui.theme.SoftCoral
 
 @Composable
@@ -49,6 +50,20 @@ fun ContinueWithGoogleButton(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val classicSignInLauncher = rememberClassicGoogleSignInLauncher(
+        onAuthSuccess = {
+            isLoading = false
+            onSignedIn()
+        },
+        onAuthError = { msg ->
+            isLoading = false
+            errorMessage = msg
+        },
+        onAuthCancelled = {
+            isLoading = false
+        }
+    )
 
     Column(
         modifier = modifier,
@@ -80,7 +95,8 @@ fun ContinueWithGoogleButton(
                         scope = scope,
                         onAuthCancelled = {
                             isLoading = false
-                        }
+                        },
+                        classicSignInLauncher = classicSignInLauncher
                     )
                 },
                 modifier = Modifier

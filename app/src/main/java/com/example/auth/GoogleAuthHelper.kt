@@ -2,13 +2,28 @@ package com.example.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInClient
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -39,12 +54,111 @@ private fun getWebClientId(context: Context): String {
     }
 }
 
+private fun buildClassicGoogleSignInClient(context: Context): GoogleSignInClient {
+    val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+        .requestIdToken(getWebClientId(context))
+        .requestEmail()
+        .build()
+    return GoogleSignIn.getClient(context, gso)
+}
+
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
         trySend(auth.currentUser)
     }
     addAuthStateListener(listener)
     awaitClose { removeAuthStateListener(listener) }
+}
+
+@Composable
+fun rememberClassicGoogleSignInLauncher(
+    onAuthSuccess: (FirebaseUser) -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit = {}
+): ActivityResultLauncher<Intent> {
+    val scope = rememberCoroutineScope()
+    val currentOnAuthSuccess by rememberUpdatedState(onAuthSuccess)
+    val currentOnAuthError by rememberUpdatedState(onAuthError)
+    val currentOnAuthCancelled by rememberUpdatedState(onAuthCancelled)
+
+    return rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        handleClassicGoogleSignInResult(
+            resultCode = result.resultCode,
+            data = result.data,
+            scope = scope,
+            onAuthSuccess = currentOnAuthSuccess,
+            onAuthError = currentOnAuthError,
+            onAuthCancelled = currentOnAuthCancelled
+        )
+    }
+}
+
+fun handleClassicGoogleSignInResult(
+    resultCode: Int,
+    data: Intent?,
+    scope: CoroutineScope,
+    onAuthSuccess: (FirebaseUser) -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit = {}
+) {
+    if (resultCode == Activity.RESULT_CANCELED && data == null) {
+        onAuthCancelled()
+        return
+    }
+    scope.launch {
+        try {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(data)
+            val account = task.getResult(ApiException::class.java)
+            val idToken = account.idToken
+            if (idToken.isNullOrBlank()) {
+                onAuthError("Google Sign-In failed: missing ID token.")
+                return@launch
+            }
+            val result = Firebase.auth.signInWithCredential(
+                GoogleAuthProvider.getCredential(idToken, null)
+            ).await()
+            val user = result.user
+            if (user != null) {
+                onAuthSuccess(user)
+            } else {
+                onAuthError("Google Sign-In completed without a Firebase user.")
+            }
+        } catch (e: ApiException) {
+            if (e.statusCode == GoogleSignInStatusCodes.SIGN_IN_CANCELLED ||
+                e.statusCode == CommonStatusCodes.CANCELED
+            ) {
+                Log.w(TAG, "Classic Google Sign-In cancelled (${e.statusCode})")
+                onAuthCancelled()
+            } else {
+                Log.e(TAG, "Classic Google Sign-In failed with status=${e.statusCode}", e)
+                onAuthError(e.localizedMessage ?: "Google Sign-In failed (${e.statusCode})")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Classic Google Sign-In failed", e)
+            onAuthError(e.localizedMessage ?: "Sign in failed")
+        }
+    }
+}
+
+private suspend fun launchClassicGoogleSignIn(
+    activity: Activity,
+    launcher: ActivityResultLauncher<Intent>,
+    onAuthError: (String) -> Unit
+) {
+    try {
+        val client = buildClassicGoogleSignInClient(activity)
+        runCatching { client.signOut().await() }
+        launcher.launch(client.signInIntent)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to launch classic GoogleSignInClient", e)
+        onAuthError(e.localizedMessage ?: "Sign in failed")
+    }
 }
 
 fun attemptAutoSignIn(
@@ -97,7 +211,8 @@ fun onGoogleSignInClicked(
     onAuthSuccess: (FirebaseUser) -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    classicSignInLauncher: ActivityResultLauncher<Intent>? = null
 ) {
     val activity = context as? Activity
     if (activity == null) {
@@ -128,6 +243,8 @@ fun onGoogleSignInClicked(
                 } else {
                     onAuthError("Google Sign-In completed without a Firebase user.")
                 }
+            } else if (classicSignInLauncher != null) {
+                launchClassicGoogleSignIn(activity, classicSignInLauncher, onAuthError)
             } else {
                 onAuthError("Unexpected credential type received.")
             }
@@ -136,9 +253,20 @@ fun onGoogleSignInClicked(
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No credentials available in Credential Manager; launching classic GoogleSignInClient fallback", e)
+            if (classicSignInLauncher != null) {
+                launchClassicGoogleSignIn(activity, classicSignInLauncher, onAuthError)
+            } else {
+                onAuthError(e.localizedMessage ?: "No credentials available")
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            Log.w(TAG, "Credential Manager sign-in failed; attempting classic GoogleSignInClient fallback", e)
+            if (classicSignInLauncher != null) {
+                launchClassicGoogleSignIn(activity, classicSignInLauncher, onAuthError)
+            } else {
+                onAuthError(e.localizedMessage ?: "Sign in failed")
+            }
         }
     }
 }
@@ -146,12 +274,16 @@ fun onGoogleSignInClicked(
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
-    onSignOutComplete: () -> Unit = {}
+    onSignOutComplete: () -> Unit = {},
+    context: Context? = null
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                if (context != null) {
+                    runCatching { buildClassicGoogleSignInClient(context).signOut().await() }
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {

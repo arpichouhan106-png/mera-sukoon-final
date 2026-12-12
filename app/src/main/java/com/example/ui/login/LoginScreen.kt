@@ -30,6 +30,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.rememberClassicGoogleSignInLauncher
 import com.example.ui.theme.SoftCoral
 import com.example.ui.theme.TealDark
 import com.example.ui.theme.TealPrimary
@@ -48,6 +49,20 @@ fun LoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val classicSignInLauncher = rememberClassicGoogleSignInLauncher(
+        onAuthSuccess = { user ->
+            isLoading = false
+            onAuthSuccess(user)
+        },
+        onAuthError = { msg ->
+            isLoading = false
+            errorMessage = msg
+        },
+        onAuthCancelled = {
+            isLoading = false
+        }
+    )
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -252,7 +267,8 @@ fun LoginScreen(
                                     scope = scope,
                                     onAuthCancelled = {
                                         isLoading = false
-                                    }
+                                    },
+                                    classicSignInLauncher = classicSignInLauncher
                                 )
                             },
                             modifier = Modifier
