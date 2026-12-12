@@ -258,8 +258,36 @@ fun DeleteAccountConfirmDialog(
 
 @Composable
 fun CommunityRulesDialog(
+    selectedLanguage: String = "Hinglish",
     onDismiss: () -> Unit
 ) {
+    val introText = when (selectedLanguage) {
+        "Hindi" -> "मेरा सुकून एक सुरक्षित, शांत और अपनापन भरा परिवार है। कृपया सभी के साथ प्यार, मर्यादा और सम्मान से बात करें।"
+        "English" -> "Mera Sukoon is a warm, safe, and respectful community. Please treat everyone here with kindness, dignity, and care."
+        else -> "Mera Sukoon ek surakshit, shant aur apnapan bhara parivaar hai. Kripya sabhi ke saath pyaar, maryada aur samman se baatcheet karein."
+    }
+
+    val rules = when (selectedLanguage) {
+        "Hindi" -> listOf(
+            "1. प्यार और शिष्ट भाषा का प्रयोग करें" to "GupShup Room या किसी भी चैट में गाली-गलौच, अभद्र शब्द, बदतमीज़ी या किसी का दिल दुखाने वाली बातें सख्त मना हैं।",
+            "2. पर्सनल नंबर व निजी जानकारी सुरक्षित रखें" to "अपना या किसी और का फ़ोन नंबर, WhatsApp, ईमेल, पता या बैंक/UPI विवरण पब्लिक चैट या अनजान लोगों से साझा न करें।",
+            "3. सहमति और सम्मान (Follow Request)" to "पर्सनल चैट केवल Follow / Chat Request स्वीकार होने के बाद ही की जा सकती है। किसी पर दबाव न डालें।",
+            "4. स्पैम, प्रचार और सुरक्षा" to "अनचाहे लिंक, फ़ेक प्रोफ़ाइल या स्पैम न भेजें। किसी भी समस्या पर चैट के 3-डॉट मेनू से तुरंत Report या Block का उपयोग करें।"
+        )
+        "English" -> listOf(
+            "1. Speak with Kindness & Respect" to "Abusive language, insults, harassment, or disrespectful messages are strictly prohibited across GupShup Room and personal chats.",
+            "2. Keep Personal Details Private" to "Never share your or anyone else's phone number, WhatsApp, home address, email, or bank/UPI details in public chats or with strangers.",
+            "3. Respect Consent & Chat Requests" to "Personal chats only open after a Follow / Chat Request is accepted. Always respect personal boundaries.",
+            "4. Zero Spam & Safe Moderation" to "No spam, impersonation, or unsolicited links. Use Report or Block anytime from the 3-dot menu if someone makes you uncomfortable."
+        )
+        else -> listOf(
+            "1. Pyaar aur Shisht Bhasha (No Abuse)" to "GupShup Room aur kisi bhi chat mein gaali-galoch, ashlil shabd, badtameezi ya kisi ka dil dukhane wali baatein sakht mana hain.",
+            "2. Personal Number aur Details Share Na Karein" to "Apna ya kisi aur ka phone number, WhatsApp number, email, ghar ka pata ya bank/UPI details public room ya anjaan logon se kabhi share na karein.",
+            "3. Follow Request aur Samman" to "Personal chat sirf Follow / Chat Request accept hone ke baad hi ki ja sakti hai. Kisi ko bhi baar-baar pareshan na karein.",
+            "4. Spam Mana Hai — Report & Block Upyog Karein" to "Fake links ya spam bilkul na bhejein. Agar koi niyam tode to chat ke 3-dot menu se turant Report ya Block karein."
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -282,18 +310,22 @@ fun CommunityRulesDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PolicySection(
-                    title = "1. Gali-Galoch & Galat Bhasha Sakht Mana Hai",
-                    body = "GupShup Room aur kisi bhi chat mein gaali, ashlil shabd, badtameezi ya kisi ko pareshan karne wale messages bhejna sakht mana hai. Niyam todne par account turant block aur report kiya jayega."
-                )
-                PolicySection(
-                    title = "2. Personal Number Ya Details Share Na Karein",
-                    body = "Apna ya kisi aur ka phone number, WhatsApp number, email, ghar ka pata ya bank/UPI details public room ya anjaan logon se kabhi share na karein."
-                )
-                PolicySection(
-                    title = "3. Follow Request & Samman",
-                    body = "Personal chat sirf Follow / Chat Request accept hone ke baad hi ki ja sakti hai. Sabhi doston ke saath pyaar aur sukoon ke saath vyavhaar karein."
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = introText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                rules.forEach { (title, body) ->
+                    PolicySection(title = title, body = body)
+                }
             }
         },
         confirmButton = {

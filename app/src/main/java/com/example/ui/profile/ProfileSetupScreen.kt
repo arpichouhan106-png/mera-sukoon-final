@@ -229,7 +229,11 @@ fun ProfileSetupScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Apna Nickname aur DP Chunein (Optional)",
+                        text = if (!isEditingExisting && profile == null) {
+                            "Apna Profile Banayein ✨"
+                        } else {
+                            "Apna Nickname aur DP Chunein (Optional)"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
@@ -249,12 +253,12 @@ fun ProfileSetupScreen(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        val currentHandle = profile?.uniqueId ?: "..."
+                        val currentHandle = profile?.uniqueId
                         Text(
-                            text = if (currentHandle.startsWith("#SUK")) {
-                                "Abhi ki ID: $currentHandle (Niche apna custom username banayein)"
-                            } else {
-                                "Username: $currentHandle"
+                            text = when {
+                                currentHandle.isNullOrBlank() -> "Naya Account • Apna Unique @Username Banayein"
+                                currentHandle.startsWith("#SUK") -> "Abhi ki ID: $currentHandle (Niche apna custom username banayein)"
+                                else -> "Username: $currentHandle"
                             },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.labelLarge,
@@ -477,7 +481,12 @@ fun ProfileSetupScreen(
 
                     Button(
                         onClick = {
-                            val trimmedNick = nickname.trim().ifBlank { profile?.nickname ?: "Dost_309" }
+                            val trimmedNickInput = nickname.trim()
+                            if (trimmedNickInput.length < 2 && profile?.nickname.isNullOrBlank()) {
+                                localUsernameError = "Kripya kam se kam 2 letters ka Nickname daalein."
+                                return@Button
+                            }
+                            val trimmedNick = trimmedNickInput.ifBlank { profile?.nickname ?: "Dost_309" }
                             val rawUserInput = customUsername.trim()
                             if (rawUserInput.isNotBlank()) {
                                 val cleanHandle = rawUserInput.removePrefix("@")
@@ -487,6 +496,9 @@ fun ProfileSetupScreen(
                                 }
                             } else if (profile?.uniqueId?.startsWith("@") == true) {
                                 localUsernameError = "Username khali nahi chhod sakte."
+                                return@Button
+                            } else if (profile == null && !isGuestMode) {
+                                localUsernameError = "Kripya apna unique username daalein (jaise @arpi_01), ya niche Skip dabayein."
                                 return@Button
                             }
                             localUsernameError = null
@@ -560,6 +572,7 @@ fun ProfileSetupScreen(
                     } else {
                         TextButton(
                             onClick = onSkipOrBack,
+                            enabled = !isSaving,
                             modifier = Modifier.testTag("skip_profile_button")
                         ) {
                             Text(

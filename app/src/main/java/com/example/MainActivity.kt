@@ -9,12 +9,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -28,12 +41,15 @@ import androidx.navigation.navArgument
 import com.example.ai.AiChatHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
+import com.example.data.ChatRequest
 import com.example.data.GUPSHUP_ROOM_ID
 import com.example.data.GUPSHUP_ROOM_TITLE
 import com.example.data.GuestSessionStore
 import com.example.data.MeraSukoonRepository
+import com.example.data.PrivateChat
 import com.example.data.ThemePreferences
 import com.example.data.UiState
+import com.example.ui.FollowConnectionItem
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
 import com.example.ui.aichat.DilSeSaathiScreen
@@ -42,6 +58,7 @@ import com.example.ui.chat.PrivateChatScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
+import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
 import com.example.ui.theme.MeraSukoonTheme
 import com.google.firebase.Firebase
@@ -243,13 +260,51 @@ private fun AuthenticatedApp(
         }
     )
 
+    val isCheckingBootstrap by viewModel.isCheckingBootstrap.collectAsStateWithLifecycle()
+    val bootstrapError by viewModel.bootstrapError.collectAsStateWithLifecycle()
     val showInitialProfileSetup by viewModel.showInitialProfileSetup.collectAsStateWithLifecycle()
     val profileState by viewModel.myPublicProfile.collectAsStateWithLifecycle()
     val myProfile = (profileState as? UiState.Success)?.data
 
-    if (profileState is UiState.Loading) {
+    if (isCheckingBootstrap || profileState is UiState.Loading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (!isGuestMode && bootstrapError != null && myProfile == null && !showInitialProfileSetup) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Profile load karne me samasya aayi",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = bootstrapError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { viewModel.retryBootstrap() }) {
+                        Text("Retry")
+                    }
+                    OutlinedButton(onClick = { signOutUser(credentialManager, scope) }) {
+                        Text("Sign Out")
+                    }
+                }
+            }
         }
         return
     }
@@ -258,8 +313,9 @@ private fun AuthenticatedApp(
     val profileSaveError by viewModel.profileSaveError.collectAsStateWithLifecycle()
 
     if (showInitialProfileSetup) {
+        val initialProfile = myProfile ?: viewModel.draftProfileForInitialSetup()
         ProfileSetupScreen(
-            profile = myProfile,
+            profile = initialProfile,
             isEditingExisting = false,
             isGuestMode = isGuestMode,
             isSaving = isSavingProfile,
@@ -286,6 +342,63 @@ private fun AuthenticatedApp(
                 onToggleTheme = onToggleTheme,
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
+                onOpenChatRoom = { roomId, roomTitle ->
+                    val encodedTitle = Uri.encode(roomTitle)
+                    navController.navigate("chat_room/$roomId/$encodedTitle")
+                },
+                onOpenPrivateChat = { chatId, friendId, friendName, friendAvatar, friendUnique ->
+                    val encName = Uri.encode(friendName)
+                    val encUnique = Uri.encode(friendUnique)
+                    navController.navigate("private_chat/$chatId/$friendId/$encName/$friendAvatar/$encUnique")
+                },
+                onOpenAiChat = { style ->
+                    val encStyle = Uri.encode(style ?: "")
+                    navController.navigate("ai_chat?style=$encStyle")
+                },
+                onOpenHostPanel = {
+                    if (viewModel.isOwner) {
+                        navController.navigate("host_panel")
+                    }
+                },
+                onOpenProfileSettings = {
+                    navController.navigate("profile_settings")
+                }
+            )
+        }
+
+        composable("profile_settings") {
+            val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
+            val privateChatsState by viewModel.privateChats.collectAsStateWithLifecycle()
+            val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
+            val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
+            val allRequests = (chatRequestsState as? UiState.Success)?.data.orEmpty()
+            val (followers, following) = remember(acceptedChats, allRequests, viewModel.currentUserId) {
+                buildFollowConnections(viewModel.currentUserId, acceptedChats, allRequests)
+            }
+
+            ProfileSettingsScreen(
+                profile = myProfile,
+                isGuestMode = isGuestMode,
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = onToggleTheme,
+                appLanguage = appLanguage,
+                onSelectLanguage = onSelectLanguage,
+                followers = followers,
+                following = following,
+                isDeletingAccount = isDeletingAccount,
+                onAcceptFollowerRequest = { item ->
+                    item.request?.let { viewModel.acceptFollowRequest(it) }
+                },
+                onRemoveConnection = { item ->
+                    if (item.isPending) {
+                        viewModel.declineOrCancelRequest(item.pairId)
+                    } else {
+                        viewModel.unfollowFriend(item.pairId)
+                    }
+                },
+                onEditProfile = {
+                    navController.navigate("edit_profile")
+                },
                 onSignOut = {
                     viewModel.setOnline(false)
                     if (isGuestMode) {
@@ -306,27 +419,7 @@ private fun AuthenticatedApp(
                         }
                     )
                 },
-                onOpenChatRoom = { roomId, roomTitle ->
-                    val encodedTitle = Uri.encode(roomTitle)
-                    navController.navigate("chat_room/$roomId/$encodedTitle")
-                },
-                onOpenPrivateChat = { chatId, friendId, friendName, friendAvatar, friendUnique ->
-                    val encName = Uri.encode(friendName)
-                    val encUnique = Uri.encode(friendUnique)
-                    navController.navigate("private_chat/$chatId/$friendId/$encName/$friendAvatar/$encUnique")
-                },
-                onOpenAiChat = { style ->
-                    val encStyle = Uri.encode(style ?: "")
-                    navController.navigate("ai_chat?style=$encStyle")
-                },
-                onOpenHostPanel = {
-                    if (viewModel.isOwner) {
-                        navController.navigate("host_panel")
-                    }
-                },
-                onEditProfile = {
-                    navController.navigate("edit_profile")
-                }
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -336,42 +429,8 @@ private fun AuthenticatedApp(
             val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
             val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
             val allRequests = (chatRequestsState as? UiState.Success)?.data.orEmpty()
-            val acceptedList = acceptedChats.map { chat ->
-                val isU1 = chat.user1Id == viewModel.currentUserId
-                com.example.ui.FollowConnectionItem(
-                    pairId = chat.id,
-                    userId = if (isU1) chat.user2Id else chat.user1Id,
-                    nickname = if (isU1) chat.user2Name else chat.user1Name,
-                    uniqueId = if (isU1) chat.user2UniqueId else chat.user1UniqueId,
-                    avatarIndex = if (isU1) chat.user2AvatarIndex else chat.user1AvatarIndex,
-                    isPending = false
-                )
-            }
-            val pendingIncoming = allRequests.filter {
-                it.status == "PENDING" && it.receiverId == viewModel.currentUserId
-            }.map { req ->
-                com.example.ui.FollowConnectionItem(
-                    pairId = req.id,
-                    userId = req.requesterId,
-                    nickname = req.requesterName,
-                    uniqueId = req.requesterUniqueId,
-                    avatarIndex = req.requesterAvatarIndex,
-                    isPending = true,
-                    request = req
-                )
-            }
-            val pendingOutgoing = allRequests.filter {
-                it.status == "PENDING" && it.requesterId == viewModel.currentUserId
-            }.map { req ->
-                com.example.ui.FollowConnectionItem(
-                    pairId = req.id,
-                    userId = req.receiverId,
-                    nickname = req.receiverName,
-                    uniqueId = req.receiverUniqueId,
-                    avatarIndex = req.receiverAvatarIndex,
-                    isPending = true,
-                    request = req
-                )
+            val (followers, following) = remember(acceptedChats, allRequests, viewModel.currentUserId) {
+                buildFollowConnections(viewModel.currentUserId, acceptedChats, allRequests)
             }
             ProfileSetupScreen(
                 profile = myProfile,
@@ -383,8 +442,8 @@ private fun AuthenticatedApp(
                 onClearSaveError = { viewModel.clearProfileSaveError() },
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
-                followers = (acceptedList + pendingIncoming).distinctBy { it.userId },
-                following = (acceptedList + pendingOutgoing).distinctBy { it.userId },
+                followers = followers,
+                following = following,
                 onAcceptFollowerRequest = { item ->
                     item.request?.let { viewModel.acceptFollowRequest(it) }
                 },
@@ -497,4 +556,51 @@ private fun AuthenticatedApp(
             )
         }
     }
+}
+
+private fun buildFollowConnections(
+    currentUserId: String,
+    acceptedChats: List<PrivateChat>,
+    allRequests: List<ChatRequest>
+): Pair<List<FollowConnectionItem>, List<FollowConnectionItem>> {
+    val acceptedList = acceptedChats.map { chat ->
+        val isU1 = chat.user1Id == currentUserId
+        FollowConnectionItem(
+            pairId = chat.id,
+            userId = if (isU1) chat.user2Id else chat.user1Id,
+            nickname = if (isU1) chat.user2Name else chat.user1Name,
+            uniqueId = if (isU1) chat.user2UniqueId else chat.user1UniqueId,
+            avatarIndex = if (isU1) chat.user2AvatarIndex else chat.user1AvatarIndex,
+            isPending = false
+        )
+    }
+    val pendingIncoming = allRequests.filter {
+        it.status == "PENDING" && it.receiverId == currentUserId
+    }.map { req ->
+        FollowConnectionItem(
+            pairId = req.id,
+            userId = req.requesterId,
+            nickname = req.requesterName,
+            uniqueId = req.requesterUniqueId,
+            avatarIndex = req.requesterAvatarIndex,
+            isPending = true,
+            request = req
+        )
+    }
+    val pendingOutgoing = allRequests.filter {
+        it.status == "PENDING" && it.requesterId == currentUserId
+    }.map { req ->
+        FollowConnectionItem(
+            pairId = req.id,
+            userId = req.receiverId,
+            nickname = req.receiverName,
+            uniqueId = req.receiverUniqueId,
+            avatarIndex = req.receiverAvatarIndex,
+            isPending = true,
+            request = req
+        )
+    }
+    val followers = (acceptedList + pendingIncoming).distinctBy { it.userId }
+    val following = (acceptedList + pendingOutgoing).distinctBy { it.userId }
+    return followers to following
 }

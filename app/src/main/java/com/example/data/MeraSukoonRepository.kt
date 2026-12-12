@@ -11,6 +11,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -189,14 +190,71 @@ class MeraSukoonRepository(
         return try {
             val firestore = requireDb()
             val userRef = firestore.collection("users").document(uid)
-            val userSnap = userRef.get().await()
-            val privateRef = userRef.collection("private").document("info")
-            val privateSnap = privateRef.get().await()
-
-            var isNewUser = false
+            // Always check Firestore server first so returning users never get overwritten due to empty cache
+            val userSnap = runCatching { userRef.get(Source.SERVER).await() }
+                .getOrElse { userRef.get().await() }
 
             if (!userSnap.exists()) {
-                isNewUser = true
+                // Brand-new Google user: do NOT pre-create Dost_XXX / #SUK... yet;
+                // open ProfileSetupScreen first so they choose their own Nickname, Custom Username, and DP.
+                return Result.success(true)
+            }
+
+            // Returning Google user: preserve existing Nickname, Custom Username, DP, and chats!
+            val existingNick = userSnap.getString("nickname").orEmpty()
+            val existingUnique = userSnap.getString("uniqueId").orEmpty()
+            val loginUpdates = mutableMapOf<String, Any>(
+                "online" to true,
+                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (userSnap.getString("nicknameLower").isNullOrBlank() && existingNick.length >= 2) {
+                loginUpdates["nicknameLower"] = existingNick.trim().lowercase()
+            }
+            if (userSnap.getString("usernameLower").isNullOrBlank() && existingUnique.isNotBlank()) {
+                loginUpdates["usernameLower"] = existingUnique.removePrefix("@").removePrefix("#").lowercase()
+            }
+            userRef.update(loginUpdates).await()
+
+            val privateRef = userRef.collection("private").document("info")
+            val privateSnap = privateRef.get().await()
+            if (!privateSnap.exists()) {
+                val privatePayload = mapOf(
+                    "userId" to uid,
+                    "email" to email.take(200),
+                    "googleName" to googleName.take(120),
+                    "blockedUserIds" to emptyList<String>(),
+                    "sukoonUnlocked" to false,
+                    "extraMessagesUnlocked" to false,
+                    "dailyAiCount" to 0L,
+                    "dailyAiDate" to todayDateString(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                privateRef.set(privatePayload).await()
+            }
+
+            Result.success(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, userPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createDefaultGoogleProfileIfMissing(email: String, googleName: String): Result<Unit> {
+        if (isGuestMode || db == null) return Result.success(Unit)
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not authenticated."))
+        val userPath = "users/$uid"
+        return try {
+            val firestore = requireDb()
+            val userRef = firestore.collection("users").document(uid)
+            val userSnap = runCatching { userRef.get(Source.SERVER).await() }
+                .getOrElse { userRef.get().await() }
+
+            if (!userSnap.exists()) {
                 var chosenCode = ""
                 var chosenKey = ""
                 for (attempt in 0 until 6) {
@@ -241,40 +299,27 @@ class MeraSukoonRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 firestore.collection("unique_ids").document(chosenKey).set(uniquePayload).await()
-            } else {
-                val existingNick = userSnap.getString("nickname").orEmpty()
-                val existingUnique = userSnap.getString("uniqueId").orEmpty()
-                val loginUpdates = mutableMapOf<String, Any>(
-                    "online" to true,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (userSnap.getString("nicknameLower").isNullOrBlank() && existingNick.length >= 2) {
-                    loginUpdates["nicknameLower"] = existingNick.trim().lowercase()
-                }
-                if (userSnap.getString("usernameLower").isNullOrBlank() && existingUnique.isNotBlank()) {
-                    loginUpdates["usernameLower"] = existingUnique.removePrefix("@").removePrefix("#").lowercase()
-                }
-                userRef.update(loginUpdates).await()
             }
 
+            val privateRef = userRef.collection("private").document("info")
+            val privateSnap = privateRef.get().await()
             if (!privateSnap.exists()) {
-                val privatePayload = mapOf(
-                    "userId" to uid,
-                    "email" to email.take(200),
-                    "googleName" to googleName.take(120),
-                    "blockedUserIds" to emptyList<String>(),
-                    "sukoonUnlocked" to false,
-                    "extraMessagesUnlocked" to false,
-                    "dailyAiCount" to 0L,
-                    "dailyAiDate" to todayDateString(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                privateRef.set(privatePayload).await()
+                privateRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "email" to email.take(200),
+                        "googleName" to googleName.take(120),
+                        "blockedUserIds" to emptyList<String>(),
+                        "sukoonUnlocked" to false,
+                        "extraMessagesUnlocked" to false,
+                        "dailyAiCount" to 0L,
+                        "dailyAiDate" to todayDateString(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
-
-            Result.success(isNewUser)
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -540,6 +585,11 @@ class MeraSukoonRepository(
             }
             normalized.getOrThrow()
         } else {
+            if (uniqueId.isBlank() && !isGuestMode) {
+                return Result.failure(
+                    IllegalArgumentException("Kripya apna unique username daalein (kam se kam 3 characters, jaise @arpi_01).")
+                )
+            }
             if (uniqueId.startsWith("@")) {
                 return Result.failure(
                     IllegalArgumentException("Kripya apna unique username daalein (kam se kam 3 characters).")
@@ -617,13 +667,18 @@ class MeraSukoonRepository(
             }
 
             val userRef = firestore.collection("users").document(uid)
+            val privateRef = userRef.collection("private").document("info")
             val oldLookupRef = if (currentKey.isNotBlank() && currentKey != targetKey) {
                 firestore.collection("unique_ids").document(currentKey)
             } else {
                 null
             }
+            val currentAuthEmail = auth.currentUser?.email.orEmpty()
+            val currentAuthName = auth.currentUser?.displayName.orEmpty()
 
             firestore.runTransaction { tx ->
+                val existingUserSnap = tx.get(userRef)
+                val existingPrivateSnap = tx.get(privateRef)
                 val newSnap = tx.get(lookupRef)
                 val oldSnap = if (oldLookupRef != null) tx.get(oldLookupRef) else null
 
@@ -633,20 +688,57 @@ class MeraSukoonRepository(
                     )
                 }
 
-                val userUpdates = mutableMapOf<String, Any>(
-                    "nickname" to trimmed,
-                    "nicknameLower" to trimmed.lowercase(),
-                    "uniqueId" to targetDisplayId,
-                    "usernameLower" to targetLowerKey,
-                    "avatarIndex" to avatarIndex,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (removeCustomPhoto) {
-                    userUpdates["avatarBase64"] = FieldValue.delete()
-                } else if (!avatarBase64.isNullOrBlank()) {
-                    userUpdates["avatarBase64"] = avatarBase64
+                if (!existingUserSnap.exists()) {
+                    val createPayload = mutableMapOf<String, Any>(
+                        "userId" to uid,
+                        "nickname" to trimmed,
+                        "nicknameLower" to trimmed.lowercase(),
+                        "uniqueId" to targetDisplayId,
+                        "usernameLower" to targetLowerKey,
+                        "avatarIndex" to avatarIndex,
+                        "online" to true,
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (!avatarBase64.isNullOrBlank() && !removeCustomPhoto) {
+                        createPayload["avatarBase64"] = avatarBase64
+                    }
+                    tx.set(userRef, createPayload)
+                } else {
+                    val userUpdates = mutableMapOf<String, Any>(
+                        "nickname" to trimmed,
+                        "nicknameLower" to trimmed.lowercase(),
+                        "uniqueId" to targetDisplayId,
+                        "usernameLower" to targetLowerKey,
+                        "avatarIndex" to avatarIndex,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (removeCustomPhoto) {
+                        userUpdates["avatarBase64"] = FieldValue.delete()
+                    } else if (!avatarBase64.isNullOrBlank()) {
+                        userUpdates["avatarBase64"] = avatarBase64
+                    }
+                    tx.update(userRef, userUpdates)
                 }
-                tx.update(userRef, userUpdates)
+
+                if (!existingPrivateSnap.exists()) {
+                    tx.set(
+                        privateRef,
+                        mapOf(
+                            "userId" to uid,
+                            "email" to currentAuthEmail.take(200),
+                            "googleName" to currentAuthName.take(120),
+                            "blockedUserIds" to emptyList<String>(),
+                            "sukoonUnlocked" to false,
+                            "extraMessagesUnlocked" to false,
+                            "dailyAiCount" to 0L,
+                            "dailyAiDate" to todayDateString(),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
 
                 if (!newSnap.exists()) {
                     tx.set(

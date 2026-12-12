@@ -57,13 +57,11 @@ fun HomeScreen(
     onToggleTheme: () -> Unit,
     appLanguage: String = "Hinglish",
     onSelectLanguage: (String) -> Unit = {},
-    onSignOut: () -> Unit,
-    onDeleteAccount: () -> Unit,
     onOpenChatRoom: (String, String) -> Unit,
     onOpenPrivateChat: (String, String, String, Long, String) -> Unit,
     onOpenAiChat: (String?) -> Unit,
     onOpenHostPanel: () -> Unit,
-    onEditProfile: () -> Unit
+    onOpenProfileSettings: () -> Unit
 ) {
     // Tab 0: GupShup Room | Tab 1: Dil Se Sukoon | Tab 2: Meri Chats
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -72,7 +70,6 @@ fun HomeScreen(
     val chatRequestsState by viewModel.chatRequests.collectAsState()
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
-    val isDeletingAccount by viewModel.isDeletingAccount.collectAsState()
 
     val myProfile = (profileState as? UiState.Success)?.data
     val blockedIds = (privateInfoState as? UiState.Success)?.data?.blockedUserIds.orEmpty()
@@ -84,10 +81,7 @@ fun HomeScreen(
         it.status == "PENDING" && it.requesterId == viewModel.currentUserId && it.receiverId !in blockedIds
     }
 
-    var showProfileMenu by remember { mutableStateOf(false) }
-    var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
     var showRulesDialog by remember { mutableStateOf(false) }
-    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var confirmActionDialog by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
@@ -127,24 +121,10 @@ fun HomeScreen(
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
     }
 
-    if (showPrivacyPolicyDialog) {
-        PrivacyPolicyDialog(
-            selectedLanguage = appLanguage,
-            onSelectLanguage = onSelectLanguage,
-            onDismiss = { showPrivacyPolicyDialog = false }
-        )
-    }
-
     if (showRulesDialog) {
-        CommunityRulesDialog(onDismiss = { showRulesDialog = false })
-    }
-
-    if (showDeleteAccountDialog) {
-        DeleteAccountConfirmDialog(
-            isDeleting = isDeletingAccount,
-            isGuestMode = viewModel.isGuestMode,
-            onConfirmDelete = { onDeleteAccount() },
-            onDismiss = { showDeleteAccountDialog = false }
+        CommunityRulesDialog(
+            selectedLanguage = appLanguage,
+            onDismiss = { showRulesDialog = false }
         )
     }
 
@@ -374,123 +354,17 @@ fun HomeScreen(
                         }
                     }
 
-                    Box {
-                        IconButton(
-                            onClick = { showProfileMenu = true },
-                            modifier = Modifier.testTag("edit_profile_icon_button")
-                        ) {
-                            AvatarBadge(
-                                avatarIndex = myProfile?.avatarIndex ?: 0L,
-                                avatarBase64 = myProfile?.avatarBase64,
-                                size = 34.dp,
-                                showOnlineDot = true,
-                                isOnline = true
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showProfileMenu,
-                            onDismissRequest = { showProfileMenu = false },
-                            modifier = Modifier.testTag("profile_settings_menu")
-                        ) {
-                            val acceptedCount = (privateChatsState as? UiState.Success)?.data?.size ?: 0
-                            val followerCount = acceptedCount + incomingRequests.size
-                            val followingCount = acceptedCount + sentRequests.size
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = myProfile?.nickname ?: "Dost",
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = myProfile?.uniqueId ?: "#SUK...",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "$followerCount Followers • $followingCount Following",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.outline
-                                        )
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Person, contentDescription = null)
-                                },
-                                onClick = {
-                                    showProfileMenu = false
-                                    onEditProfile()
-                                },
-                                modifier = Modifier.testTag("profile_menu_edit")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Edit Nickname & DP") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Edit, contentDescription = null)
-                                },
-                                onClick = {
-                                    showProfileMenu = false
-                                    onEditProfile()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Community Rules") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Shield, contentDescription = null)
-                                },
-                                onClick = {
-                                    showProfileMenu = false
-                                    showRulesDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Privacy Policy") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.PrivacyTip, contentDescription = null)
-                                },
-                                onClick = {
-                                    showProfileMenu = false
-                                    showPrivacyPolicyDialog = true
-                                },
-                                modifier = Modifier.testTag("profile_menu_privacy_policy")
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Delete My Account",
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteForever,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    showProfileMenu = false
-                                    showDeleteAccountDialog = true
-                                },
-                                modifier = Modifier.testTag("profile_menu_delete_account")
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(if (viewModel.isGuestMode) "Exit Guest / Google Login" else "Sign Out")
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
-                                },
-                                onClick = {
-                                    showProfileMenu = false
-                                    onSignOut()
-                                },
-                                modifier = Modifier.testTag("sign_out_button")
-                            )
-                        }
+                    IconButton(
+                        onClick = onOpenProfileSettings,
+                        modifier = Modifier.testTag("edit_profile_icon_button")
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = myProfile?.avatarIndex ?: 0L,
+                            avatarBase64 = myProfile?.avatarBase64,
+                            size = 34.dp,
+                            showOnlineDot = true,
+                            isOnline = true
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

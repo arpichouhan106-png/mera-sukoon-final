@@ -72,6 +72,9 @@ class MeraSukoonViewModel(
     private val _migratedGuestIds = MutableStateFlow(guestStore?.getMigratedGuestIds().orEmpty())
     val migratedGuestIds: StateFlow<Set<String>> = _migratedGuestIds.asStateFlow()
 
+    private val _isCheckingBootstrap = MutableStateFlow(true)
+    val isCheckingBootstrap: StateFlow<Boolean> = _isCheckingBootstrap.asStateFlow()
+
     private val _showInitialProfileSetup = MutableStateFlow(false)
     val showInitialProfileSetup: StateFlow<Boolean> = _showInitialProfileSetup.asStateFlow()
 
@@ -159,32 +162,54 @@ class MeraSukoonViewModel(
     private var humanFallbackJob: Job? = null
 
     init {
+        runBootstrapCheck()
+    }
+
+    fun retryBootstrap() {
+        if (_isCheckingBootstrap.value) return
+        _bootstrapError.value = null
+        _isCheckingBootstrap.value = true
+        runBootstrapCheck()
+    }
+
+    private fun runBootstrapCheck() {
         viewModelScope.launch {
+            _isCheckingBootstrap.value = true
+            _bootstrapError.value = null
             repository.ensureUserBootstrapped(
                 email = currentUserEmail,
                 googleName = currentUserGoogleName
             ).onSuccess { isNewUser ->
-                var showProfileSetup = isNewUser
-                if (!isGuestMode) {
-                    repository.migrateGuestDataToGoogleUser(isNewGoogleUser = isNewUser)
+                if (!isGuestMode && !isNewUser) {
+                    // Returning Google user: keep existing Nickname, Custom Username, and chats intact
+                    repository.migrateGuestDataToGoogleUser(isNewGoogleUser = false)
                         .onSuccess { migrated ->
                             _migratedGuestIds.value = guestStore?.getMigratedGuestIds().orEmpty()
                             if (migrated) {
                                 _statusBannerMessage.value =
                                     "Aapki purani Guest chats Google account me transfer ho gayi hain! ✨"
-                                if (isNewUser && guestStore?.hasCustomProfile() == true) {
-                                    showProfileSetup = false
-                                }
                             }
                         }
-                }
-                if (showProfileSetup) {
+                    _showInitialProfileSetup.value = false
+                } else if (isNewUser) {
+                    // Brand-new Google user (or first-time guest): open ProfileSetupScreen first
                     _showInitialProfileSetup.value = true
                 }
             }.onFailure { err ->
                 _bootstrapError.value = err.localizedMessage ?: "Failed to initialize profile."
             }
+            _isCheckingBootstrap.value = false
         }
+    }
+
+    fun draftProfileForInitialSetup(): UserPublicProfile? {
+        if (!isGuestMode && guestStore?.hasCustomProfile() == true) {
+            return guestStore.loadGuestPublicProfile().copy(
+                id = currentUserId,
+                userId = currentUserId
+            )
+        }
+        return null
     }
 
     private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
@@ -393,8 +418,39 @@ class MeraSukoonViewModel(
     fun dismissInitialProfileSetup() {
         if (isGuestMode) {
             guestStore?.setProfileCompleted(true)
+            _showInitialProfileSetup.value = false
+            return
         }
-        _showInitialProfileSetup.value = false
+        val existingProfile = (myPublicProfile.value as? UiState.Success)?.data
+        if (existingProfile != null) {
+            _showInitialProfileSetup.value = false
+            return
+        }
+        if (_isSavingProfile.value) return
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            _profileSaveError.value = null
+            repository.createDefaultGoogleProfileIfMissing(
+                email = currentUserEmail,
+                googleName = currentUserGoogleName
+            ).onSuccess {
+                repository.migrateGuestDataToGoogleUser(isNewGoogleUser = false)
+                    .onSuccess { migrated ->
+                        _migratedGuestIds.value = guestStore?.getMigratedGuestIds().orEmpty()
+                        if (migrated) {
+                            _statusBannerMessage.value =
+                                "Aapki purani Guest chats Google account me transfer ho gayi hain! ✨"
+                        }
+                    }
+                _isSavingProfile.value = false
+                _showInitialProfileSetup.value = false
+            }.onFailure { err ->
+                _isSavingProfile.value = false
+                val msg = err.localizedMessage ?: "Profile setup complete nahi ho saka."
+                _profileSaveError.value = msg
+                _statusBannerMessage.value = msg
+            }
+        }
     }
 
     fun clearBannerMessage() {
@@ -424,22 +480,35 @@ class MeraSukoonViewModel(
         removeCustomPhoto: Boolean,
         onComplete: () -> Unit
     ) {
-        val currentProfile = (myPublicProfile.value as? UiState.Success)?.data ?: return
-        if (_isSavingProfile.value) return
+        if (profileStateValueLoading() || _isSavingProfile.value) return
+        val currentProfile = (myPublicProfile.value as? UiState.Success)?.data
+        val existingUniqueId = currentProfile?.uniqueId.orEmpty()
         viewModelScope.launch {
             _isSavingProfile.value = true
             _profileSaveError.value = null
             repository.updateProfile(
-                uniqueId = currentProfile.uniqueId,
+                uniqueId = existingUniqueId,
                 nickname = nickname,
                 avatarIndex = avatarIndex,
                 avatarBase64 = avatarBase64,
                 removeCustomPhoto = removeCustomPhoto,
                 requestedUniqueId = customUsername
             ).onSuccess {
+                if (!isGuestMode && currentProfile == null) {
+                    repository.migrateGuestDataToGoogleUser(isNewGoogleUser = false)
+                        .onSuccess { migrated ->
+                            _migratedGuestIds.value = guestStore?.getMigratedGuestIds().orEmpty()
+                            if (migrated) {
+                                _statusBannerMessage.value =
+                                    "Profile save ho gaya aur purani Guest chats transfer ho gayi hain! ✨"
+                            }
+                        }
+                }
                 _isSavingProfile.value = false
                 _showInitialProfileSetup.value = false
-                _statusBannerMessage.value = "Profile updated!"
+                if (_statusBannerMessage.value.isNullOrBlank()) {
+                    _statusBannerMessage.value = "Profile updated!"
+                }
                 onComplete()
             }.onFailure { err ->
                 _isSavingProfile.value = false
@@ -449,6 +518,8 @@ class MeraSukoonViewModel(
             }
         }
     }
+
+    private fun profileStateValueLoading(): Boolean = myPublicProfile.value is UiState.Loading
 
     fun resetProfileToDefault(onComplete: () -> Unit) {
         val currentProfile = (myPublicProfile.value as? UiState.Success)?.data ?: return
