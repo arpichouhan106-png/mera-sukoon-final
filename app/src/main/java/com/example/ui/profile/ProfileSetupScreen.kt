@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -47,13 +48,16 @@ fun ProfileSetupScreen(
     isEditingExisting: Boolean,
     isGuestMode: Boolean = false,
     isDeletingAccount: Boolean = false,
+    isSaving: Boolean = false,
+    saveErrorMessage: String? = null,
+    onClearSaveError: () -> Unit = {},
     appLanguage: String = "Hinglish",
     onSelectLanguage: (String) -> Unit = {},
     followers: List<FollowConnectionItem> = emptyList(),
     following: List<FollowConnectionItem> = emptyList(),
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit = {},
     onRemoveConnection: (FollowConnectionItem) -> Unit = {},
-    onSave: (nickname: String, avatarIndex: Long, avatarBase64: String?, removeCustomPhoto: Boolean) -> Unit,
+    onSave: (nickname: String, customUsername: String, avatarIndex: Long, avatarBase64: String?, removeCustomPhoto: Boolean) -> Unit,
     onResetToDefault: () -> Unit,
     onDeleteAccount: (() -> Unit)? = null,
     onSkipOrBack: () -> Unit
@@ -62,6 +66,13 @@ fun ProfileSetupScreen(
 
     val context = LocalContext.current
     var nickname by remember(profile?.nickname) { mutableStateOf(profile?.nickname ?: "") }
+    var customUsername by remember(profile?.uniqueId) {
+        mutableStateOf(
+            if (profile?.uniqueId?.startsWith("#SUK") == true) ""
+            else (profile?.uniqueId ?: "")
+        )
+    }
+    var localUsernameError by remember { mutableStateOf<String?>(null) }
     var selectedAvatar by remember(profile?.avatarIndex) { mutableLongStateOf(profile?.avatarIndex ?: 1L) }
     var customAvatarBase64 by remember(profile?.avatarBase64) { mutableStateOf(profile?.avatarBase64) }
     var removePhotoFlag by remember { mutableStateOf(false) }
@@ -238,12 +249,18 @@ fun ProfileSetupScreen(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(16.dp)
                     ) {
+                        val currentHandle = profile?.uniqueId ?: "..."
                         Text(
-                            text = "Unique Chat ID: ${profile?.uniqueId ?: "..."}",
+                            text = if (currentHandle.startsWith("#SUK")) {
+                                "Abhi ki ID: $currentHandle (Niche apna custom username banayein)"
+                            } else {
+                                "Username: $currentHandle"
+                            },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -361,12 +378,53 @@ fun ProfileSetupScreen(
 
                     OutlinedTextField(
                         value = nickname,
-                        onValueChange = { if (it.length <= 30) nickname = it },
+                        onValueChange = {
+                            if (it.length <= 30) {
+                                nickname = it
+                                onClearSaveError()
+                            }
+                        },
                         label = { Text("Nickname (jaise ChaiLover, Dost_309)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("nickname_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val usernameError = localUsernameError ?: saveErrorMessage
+                    OutlinedTextField(
+                        value = customUsername,
+                        onValueChange = { input ->
+                            val filtered = input.filter { !it.isWhitespace() }
+                            if (filtered.length <= 25) {
+                                customUsername = filtered
+                                localUsernameError = null
+                                onClearSaveError()
+                            }
+                        },
+                        label = { Text("Custom Unique Username / ID (jaise @arpi_01)") },
+                        placeholder = { Text("@arpi_01 ya chailover") },
+                        leadingIcon = {
+                            Icon(Icons.Default.AlternateEmail, contentDescription = null)
+                        },
+                        isError = !usernameError.isNullOrBlank(),
+                        supportingText = {
+                            if (!usernameError.isNullOrBlank()) {
+                                Text(
+                                    text = usernameError,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            } else {
+                                Text("3–24 characters (a-z, 0-9 aur _). Sabke liye unique hoga.")
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_username_input"),
                         shape = RoundedCornerShape(14.dp)
                     )
 
@@ -419,16 +477,39 @@ fun ProfileSetupScreen(
 
                     Button(
                         onClick = {
-                            val finalName = nickname.trim().ifBlank { profile?.nickname ?: "Dost_309" }
-                            onSave(finalName, selectedAvatar, customAvatarBase64, removePhotoFlag)
+                            val trimmedNick = nickname.trim().ifBlank { profile?.nickname ?: "Dost_309" }
+                            val rawUserInput = customUsername.trim()
+                            if (rawUserInput.isNotBlank()) {
+                                val cleanHandle = rawUserInput.removePrefix("@")
+                                if (!cleanHandle.matches(Regex("^[a-zA-Z0-9_]{3,24}$"))) {
+                                    localUsernameError = "Username 3–24 characters ka ho aur sirf letters, numbers ya _ use karein."
+                                    return@Button
+                                }
+                            } else if (profile?.uniqueId?.startsWith("@") == true) {
+                                localUsernameError = "Username khali nahi chhod sakte."
+                                return@Button
+                            }
+                            localUsernameError = null
+                            onSave(trimmedNick, rawUserInput, selectedAvatar, customAvatarBase64, removePhotoFlag)
                         },
+                        enabled = !isSaving,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("save_profile_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Save Profile & Continue", fontWeight = FontWeight.Bold)
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Checking & Saving...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Save Profile & Continue", fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))

@@ -9,11 +9,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,11 +101,25 @@ fun HomeScreen(
 
     var pendingNavigationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    // Unique ID Search state
+    // Name or Username/ID Search state
     var searchIdQuery by remember { mutableStateOf("") }
     var searchResultUser by remember { mutableStateOf<UserPublicProfile?>(null) }
-    var searchErrorMsg by remember { mutableStateOf<String?>(null) }
-    var isSearching by remember { mutableStateOf(false) }
+    val searchResults by viewModel.searchResults.collectAsState()
+    val isSearching by viewModel.isSearchingUsers.collectAsState()
+    val searchErrorMsg by viewModel.searchUsersError.collectAsState()
+    var hasExecutedSearch by remember { mutableStateOf(false) }
+
+    LaunchedEffect(searchIdQuery) {
+        val trimmed = searchIdQuery.trim()
+        if (trimmed.isEmpty()) {
+            hasExecutedSearch = false
+            viewModel.clearSearchResults()
+        } else if (trimmed.length >= 2) {
+            kotlinx.coroutines.delay(300L)
+            hasExecutedSearch = true
+            viewModel.searchUsers(trimmed)
+        }
+    }
 
     val friendProfiles = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
@@ -835,40 +852,61 @@ fun HomeScreen(
                             value = searchIdQuery,
                             onValueChange = {
                                 searchIdQuery = it
-                                searchErrorMsg = null
+                                if (it.isBlank()) {
+                                    hasExecutedSearch = false
+                                    viewModel.clearSearchResults()
+                                }
                             },
-                            placeholder = { Text("Search by Unique ID (#SUK...)") },
+                            placeholder = { Text("Search by Name or Username (@id)") },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             trailingIcon = {
-                                if (isSearching) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                } else {
-                                    TextButton(
-                                        onClick = {
-                                            isSearching = true
-                                            searchErrorMsg = null
-                                            viewModel.searchByUniqueId(
-                                                query = searchIdQuery,
-                                                onResult = { found ->
-                                                    isSearching = false
-                                                    if (found == null) {
-                                                        searchErrorMsg = "Koi dost '$searchIdQuery' ID ke saath nahi mila."
-                                                    } else {
-                                                        searchResultUser = found
-                                                    }
-                                                },
-                                                onError = { err ->
-                                                    isSearching = false
-                                                    searchErrorMsg = err
-                                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (searchIdQuery.isNotEmpty() && !isSearching) {
+                                        IconButton(
+                                            onClick = {
+                                                searchIdQuery = ""
+                                                hasExecutedSearch = false
+                                                viewModel.clearSearchResults()
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Clear search",
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                        },
-                                        modifier = Modifier.testTag("search_unique_id_button")
-                                    ) {
-                                        Text("Find", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (isSearching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .padding(end = 12.dp)
+                                                .size(20.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        TextButton(
+                                            onClick = {
+                                                if (searchIdQuery.isNotBlank()) {
+                                                    hasExecutedSearch = true
+                                                    viewModel.searchUsers(searchIdQuery)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("search_unique_id_button")
+                                        ) {
+                                            Text("Find", fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (searchIdQuery.isNotBlank()) {
+                                        hasExecutedSearch = true
+                                        viewModel.searchUsers(searchIdQuery)
+                                    }
+                                }
+                            ),
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
@@ -907,11 +945,119 @@ fun HomeScreen(
                                     val friendId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
                                     friendId !in blockedIds
                                 }
+                                val filteredSearchUsers = searchResults.filter { it.userId !in blockedIds }
 
                                 LazyColumn(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
+                                    if (hasExecutedSearch && searchIdQuery.isNotBlank()) {
+                                        item {
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("search_results_section_box")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Search Results (${filteredSearchUsers.size})",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                        TextButton(
+                                                            onClick = {
+                                                                searchIdQuery = ""
+                                                                hasExecutedSearch = false
+                                                                viewModel.clearSearchResults()
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                        ) {
+                                                            Text("Clear", fontSize = 12.sp)
+                                                        }
+                                                    }
+                                                    if (isSearching && filteredSearchUsers.isEmpty()) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(vertical = 8.dp),
+                                                            horizontalArrangement = Arrangement.Center,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            Text(
+                                                                text = "Users dhoondhe ja rahe hain...",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.outline
+                                                            )
+                                                        }
+                                                    } else if (filteredSearchUsers.isEmpty()) {
+                                                        Text(
+                                                            text = "Koi dost '${searchIdQuery.trim()}' naam ya username ke saath nahi mila.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.outline
+                                                        )
+                                                    } else {
+                                                        filteredSearchUsers.forEach { foundUser ->
+                                                            val (connStatus, connReq) = viewModel.connectionStateFor(foundUser.userId)
+                                                            UserSearchResultRow(
+                                                                user = foundUser,
+                                                                isSelf = foundUser.userId == viewModel.currentUserId,
+                                                                connectionStatus = connStatus,
+                                                                onRowClick = { searchResultUser = foundUser },
+                                                                onFollowClick = {
+                                                                    if (viewModel.isGuestMode) {
+                                                                        showGuestGoogleDialog = true
+                                                                    } else {
+                                                                        viewModel.sendFollowRequest(foundUser)
+                                                                    }
+                                                                },
+                                                                onCancelRequestClick = {
+                                                                    connReq?.let { viewModel.declineOrCancelRequest(it.id) }
+                                                                },
+                                                                onAcceptRequestClick = {
+                                                                    if (connReq != null) {
+                                                                        viewModel.acceptFollowRequest(connReq) { chatId ->
+                                                                            onOpenPrivateChat(
+                                                                                chatId,
+                                                                                foundUser.userId,
+                                                                                foundUser.nickname,
+                                                                                foundUser.avatarIndex,
+                                                                                foundUser.uniqueId
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onOpenChatClick = {
+                                                                    viewModel.startPrivateChatWith(foundUser) { chatId ->
+                                                                        onOpenPrivateChat(
+                                                                            chatId,
+                                                                            foundUser.userId,
+                                                                            foundUser.nickname,
+                                                                            foundUser.avatarIndex,
+                                                                            foundUser.uniqueId
+                                                                        )
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     item {
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
@@ -1025,7 +1171,7 @@ fun HomeScreen(
                                                     )
                                                     Spacer(modifier = Modifier.height(10.dp))
                                                     Text(
-                                                        text = "Personal chat ke liye Follow / Chat Request bhejein aur samne wale ke Accept karne ka intezaar karein.\nGupShup Room ya #SUK ID se naye dost dhoondhein!",
+                                                        text = "Personal chat ke liye Follow / Chat Request bhejein aur samne wale ke Accept karne ka intezaar karein.\nGupShup Room ya Name / Username se naye dost dhoondhein!",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.outline,
                                                         textAlign = TextAlign.Center
@@ -1269,6 +1415,117 @@ private fun PrivateChatRow(
                             onBlock(friendId, friendName)
                         }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserSearchResultRow(
+    user: UserPublicProfile,
+    isSelf: Boolean,
+    connectionStatus: ConnectionStatus,
+    onRowClick: () -> Unit,
+    onFollowClick: () -> Unit,
+    onCancelRequestClick: () -> Unit,
+    onAcceptRequestClick: () -> Unit,
+    onOpenChatClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("search_result_card_${user.userId}")
+            .clickable(onClick = onRowClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AvatarBadge(
+                avatarIndex = user.avatarIndex,
+                avatarBase64 = user.avatarBase64,
+                size = 44.dp,
+                showOnlineDot = true,
+                isOnline = user.online
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = user.nickname,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = user.uniqueId,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (isSelf) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = "You",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                when (connectionStatus) {
+                    ConnectionStatus.NONE -> {
+                        Button(
+                            onClick = onFollowClick,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("search_result_follow_${user.userId}")
+                        ) {
+                            Text("Follow", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    ConnectionStatus.PENDING_SENT -> {
+                        OutlinedButton(
+                            onClick = onCancelRequestClick,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("search_result_requested_${user.userId}")
+                        ) {
+                            Text("Requested", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    ConnectionStatus.PENDING_RECEIVED -> {
+                        Button(
+                            onClick = onAcceptRequestClick,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("search_result_accept_${user.userId}")
+                        ) {
+                            Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    ConnectionStatus.ACCEPTED -> {
+                        FilledTonalButton(
+                            onClick = onOpenChatClick,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("search_result_chat_${user.userId}")
+                        ) {
+                            Text("Chat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }

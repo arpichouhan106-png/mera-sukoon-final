@@ -44,10 +44,11 @@ function nowTs() {
   return new Date(Date.now() - 1000);
 }
 
-test("Unauthenticated users cannot read or write any collection", async () => {
+test("Unauthenticated users cannot read protected collections or invalid rooms", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(unauthDb.collection("rooms").doc("room_chai").collection("messages").get());
+  await assertFails(unauthDb.collection("users").limit(25).get());
+  await assertFails(unauthDb.collection("rooms").doc("room_unknown").collection("messages").get());
   await assertFails(unauthDb.collection("private_chats").get());
   await assertFails(unauthDb.collection("host_chats").get());
 });
@@ -87,8 +88,9 @@ test("Public user profile vs private PII isolation", async () => {
     })
   );
 
-  // Bob can read Alice's public profile (get), cannot list /users, and CANNOT read Alice's private PII
+  // Bob can read Alice's public profile (get), list /users with limit <= 100, cannot list /users without limit, and CANNOT read Alice's private PII
   await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("users").limit(25).get());
   await assertFails(bobDb.collection("users").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("private").doc("info").get());
 
@@ -101,32 +103,51 @@ test("Public user profile vs private PII isolation", async () => {
     })
   );
 
-  // Valid partial update succeeds
+  // Valid partial update succeeds (including custom @username)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       nickname: "AliceNew",
+      nicknameLower: "alicenew",
+      uniqueId: "@arpi_01",
+      usernameLower: "arpi_01",
       updatedAt: nowTs(),
     })
   );
 });
 
-test("Unique ID lookup prevents list scraping and allows exact lookup", async () => {
+test("Unique username & ID lookup prevents duplicates and list scraping", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = nowTs();
 
   await assertSucceeds(
-    aliceDb.collection("unique_ids").doc("SUK4821").set({
+    aliceDb.collection("unique_ids").doc("arpi_01").set({
       userId: ALICE_UID,
-      uniqueId: "#SUK4821",
+      uniqueId: "@arpi_01",
+      usernameLower: "arpi_01",
       nickname: "AliceDost",
+      nicknameLower: "alicedost",
       avatarIndex: 2,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  await assertSucceeds(bobDb.collection("unique_ids").doc("SUK4821").get());
+  // Bob cannot overwrite/claim the same username @arpi_01
+  await assertFails(
+    bobDb.collection("unique_ids").doc("arpi_01").set({
+      userId: BOB_UID,
+      uniqueId: "@arpi_01",
+      usernameLower: "arpi_01",
+      nickname: "BobDost",
+      nicknameLower: "bobdost",
+      avatarIndex: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(bobDb.collection("unique_ids").doc("arpi_01").get());
   await assertFails(bobDb.collection("unique_ids").get());
 });
 

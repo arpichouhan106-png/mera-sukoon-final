@@ -254,15 +254,21 @@ private fun AuthenticatedApp(
         return
     }
 
+    val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
+    val profileSaveError by viewModel.profileSaveError.collectAsStateWithLifecycle()
+
     if (showInitialProfileSetup) {
         ProfileSetupScreen(
             profile = myProfile,
             isEditingExisting = false,
             isGuestMode = isGuestMode,
+            isSaving = isSavingProfile,
+            saveErrorMessage = profileSaveError,
+            onClearSaveError = { viewModel.clearProfileSaveError() },
             appLanguage = appLanguage,
             onSelectLanguage = onSelectLanguage,
-            onSave = { nickname, avatarIndex, avatarBase64, removePhoto ->
-                viewModel.saveProfile(nickname, avatarIndex, avatarBase64, removePhoto) {}
+            onSave = { nickname, customUsername, avatarIndex, avatarBase64, removePhoto ->
+                viewModel.saveProfile(nickname, customUsername, avatarIndex, avatarBase64, removePhoto) {}
             },
             onResetToDefault = { viewModel.dismissInitialProfileSetup() },
             onSkipOrBack = { viewModel.dismissInitialProfileSetup() }
@@ -372,6 +378,9 @@ private fun AuthenticatedApp(
                 isEditingExisting = true,
                 isGuestMode = isGuestMode,
                 isDeletingAccount = isDeletingAccount,
+                isSaving = isSavingProfile,
+                saveErrorMessage = profileSaveError,
+                onClearSaveError = { viewModel.clearProfileSaveError() },
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
                 followers = (acceptedList + pendingIncoming).distinctBy { it.userId },
@@ -386,8 +395,8 @@ private fun AuthenticatedApp(
                         viewModel.unfollowFriend(item.pairId)
                     }
                 },
-                onSave = { nickname, avatarIndex, avatarBase64, removePhoto ->
-                    viewModel.saveProfile(nickname, avatarIndex, avatarBase64, removePhoto) {
+                onSave = { nickname, customUsername, avatarIndex, avatarBase64, removePhoto ->
+                    viewModel.saveProfile(nickname, customUsername, avatarIndex, avatarBase64, removePhoto) {
                         navController.popBackStack()
                     }
                 },

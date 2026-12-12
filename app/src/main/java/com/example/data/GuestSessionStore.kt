@@ -95,10 +95,14 @@ class GuestSessionStore(context: Context) {
         avatarIndex: Long,
         avatarBase64: String?,
         removeCustomPhoto: Boolean,
-        markCustom: Boolean = true
+        markCustom: Boolean = true,
+        uniqueId: String? = null
     ) {
         prefs.edit().apply {
             putString(KEY_GUEST_NICKNAME, nickname)
+            if (!uniqueId.isNullOrBlank()) {
+                putString(KEY_GUEST_UNIQUE_ID, uniqueId)
+            }
             putLong(KEY_GUEST_AVATAR_INDEX, avatarIndex)
             if (removeCustomPhoto) {
                 remove(KEY_GUEST_AVATAR_BASE64)

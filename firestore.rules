@@ -41,11 +41,27 @@ service cloud.firestore {
       );
     }
 
+    function isValidUniqueId(val) {
+      return val is string && (
+        val.matches('^#SUK[0-9]{4,6}$') ||
+        val.matches('^@[a-z0-9_]{3,24}$')
+      );
+    }
+
+    function isValidUniqueIdKey(key) {
+      return key is string && (
+        key.matches('^SUK[0-9]{4,6}$') ||
+        key.matches('^[a-z0-9_]{3,24}$')
+      );
+    }
+
     // --- VALIDATION BLUEPRINTS ---
     function isValidUserPublicProfile(data, uid) {
       return data.userId is string && data.userId == uid &&
              data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 30 &&
-             data.uniqueId is string && data.uniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             isValidUniqueId(data.uniqueId) &&
+             (!('nicknameLower' in data) || (data.nicknameLower is string && data.nicknameLower.size() >= 2 && data.nicknameLower.size() <= 30)) &&
+             (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24)) &&
              data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 6 &&
              data.online is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -70,8 +86,10 @@ service cloud.firestore {
 
     function isValidUniqueIdEntry(data, uid) {
       return data.userId is string && data.userId == uid &&
-             data.uniqueId is string && data.uniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             isValidUniqueId(data.uniqueId) &&
+             (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24)) &&
              data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 30 &&
+             (!('nicknameLower' in data) || (data.nicknameLower is string && data.nicknameLower.size() >= 2 && data.nicknameLower.size() <= 30)) &&
              data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 6 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -81,7 +99,7 @@ service cloud.firestore {
       return data.senderId is string &&
              ((isSignedIn() && data.senderId == request.auth.uid) || (!isSignedIn() && isGuestId(data.senderId))) &&
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
-             data.senderUniqueId is string && data.senderUniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             isValidUniqueId(data.senderUniqueId) &&
              data.senderAvatarIndex is int && data.senderAvatarIndex >= 0 && data.senderAvatarIndex <= 6 &&
              (!('senderAvatarBase64' in data) || (data.senderAvatarBase64 is string && data.senderAvatarBase64.size() <= 45000)) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
@@ -95,12 +113,12 @@ service cloud.firestore {
              data.participantIds[0] != data.participantIds[1] &&
              data.user1Id is string && data.user1Id in data.participantIds &&
              data.user1Name is string && data.user1Name.size() >= 2 && data.user1Name.size() <= 30 &&
-             data.user1UniqueId is string && data.user1UniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             isValidUniqueId(data.user1UniqueId) &&
              data.user1AvatarIndex is int && data.user1AvatarIndex >= 0 && data.user1AvatarIndex <= 6 &&
              data.user2Id is string && data.user2Id in data.participantIds &&
              data.user2Id != data.user1Id &&
              data.user2Name is string && data.user2Name.size() >= 2 && data.user2Name.size() <= 30 &&
-             data.user2UniqueId is string && data.user2UniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             isValidUniqueId(data.user2UniqueId) &&
              data.user2AvatarIndex is int && data.user2AvatarIndex >= 0 && data.user2AvatarIndex <= 6 &&
              data.lastMessage is string && data.lastMessage.size() <= 1000 &&
              data.lastSenderId is string && data.lastSenderId in data.participantIds &&
@@ -121,7 +139,7 @@ service cloud.firestore {
     function isValidHostChatThread(data, uid) {
       return data.userId is string && data.userId == uid &&
              data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 30 &&
-             data.userUniqueId is string && data.userUniqueId.matches('^#SUK[0-9]{4,6}$') &&
+             isValidUniqueId(data.userUniqueId) &&
              data.userAvatarIndex is int && data.userAvatarIndex >= 0 && data.userAvatarIndex <= 6 &&
              data.mode in ['AI', 'HUMAN'] &&
              data.aiStyle in ['Dil Se Sukoon', 'Friendly Saathi', 'Comedy Dost', 'Dil Se / Sukoon Mode'] &&
@@ -160,23 +178,22 @@ service cloud.firestore {
     // 1. Public anonymous user profiles (NO email, NO real Google name)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if false;
+      allow list: if isSignedIn() && request.query.limit <= 100;
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
-                       incoming().uniqueId == existing().uniqueId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidUserPublicProfile(incoming(), userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -206,16 +223,17 @@ service cloud.firestore {
       }
     }
 
-    // 3. Unique ID Lookup Index (Exact get only, no list scraping)
+    // 3. Unique Username / ID Lookup Index (Exact get only, no list scraping)
     match /unique_ids/{uniqueIdKey} {
       allow get: if isSignedIn() && isValidId(uniqueIdKey);
       allow list: if false;
 
       allow create: if isSignedIn() &&
                        isValidId(uniqueIdKey) &&
-                       uniqueIdKey.matches('^SUK[0-9]{4,6}$') &&
+                       isValidUniqueIdKey(uniqueIdKey) &&
+                       !exists(/databases/$(database)/documents/unique_ids/$(uniqueIdKey)) &&
                        incoming().keys().hasAll(['userId', 'uniqueId', 'nickname', 'avatarIndex', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'uniqueId', 'nickname', 'avatarIndex', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'uniqueId', 'usernameLower', 'nickname', 'nicknameLower', 'avatarIndex', 'createdAt', 'updatedAt']) &&
                        isValidUniqueIdEntry(incoming(), request.auth.uid);
 
       allow update: if isSignedIn() &&
@@ -225,7 +243,7 @@ service cloud.firestore {
                        incoming().uniqueId == existing().uniqueId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidUniqueIdEntry(incoming(), request.auth.uid) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarIndex', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'nicknameLower', 'usernameLower', 'avatarIndex', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(uniqueIdKey) && existing().userId == request.auth.uid;
     }
@@ -340,12 +358,11 @@ service cloud.firestore {
 
       allow update: if isValidId(userId) &&
                        incoming().userId == existing().userId &&
-                       incoming().userUniqueId == existing().userUniqueId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidHostChatThread(incoming(), userId) &&
                        (
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'lastMessage', 'lastMessageBy', 'lastReplyAt', 'unreadForOwner', 'updatedAt'])) ||
-                         ((isGuestId(userId) || (isSignedIn() && request.auth.uid == userId)) && incoming().mode == existing().mode && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userAvatarIndex', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'updatedAt']))
+                         ((isGuestId(userId) || (isSignedIn() && request.auth.uid == userId)) && incoming().mode == existing().mode && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userUniqueId', 'userAvatarIndex', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'updatedAt']))
                        );
 
       allow delete: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));

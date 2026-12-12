@@ -99,6 +99,23 @@ class MeraSukoonViewModel(
     private val _isDeletingAccount = MutableStateFlow(false)
     val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
 
+    private val _isSavingProfile = MutableStateFlow(false)
+    val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
+
+    private val _profileSaveError = MutableStateFlow<String?>(null)
+    val profileSaveError: StateFlow<String?> = _profileSaveError.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<UserPublicProfile>>(emptyList())
+    val searchResults: StateFlow<List<UserPublicProfile>> = _searchResults.asStateFlow()
+
+    private val _isSearchingUsers = MutableStateFlow(false)
+    val isSearchingUsers: StateFlow<Boolean> = _isSearchingUsers.asStateFlow()
+
+    private val _searchUsersError = MutableStateFlow<String?>(null)
+    val searchUsersError: StateFlow<String?> = _searchUsersError.asStateFlow()
+
+    private var searchJob: Job? = null
+
     fun deleteMessageForMe(messageId: String) {
         _locallyDeletedMessageIds.value = _locallyDeletedMessageIds.value + messageId
         _statusBannerMessage.value = "Message aapke liye delete ho gaya."
@@ -395,27 +412,40 @@ class MeraSukoonViewModel(
         _statusBannerMessage.value = "Chat cleared from your view."
     }
 
+    fun clearProfileSaveError() {
+        _profileSaveError.value = null
+    }
+
     fun saveProfile(
         nickname: String,
+        customUsername: String,
         avatarIndex: Long,
         avatarBase64: String?,
         removeCustomPhoto: Boolean,
         onComplete: () -> Unit
     ) {
         val currentProfile = (myPublicProfile.value as? UiState.Success)?.data ?: return
+        if (_isSavingProfile.value) return
         viewModelScope.launch {
+            _isSavingProfile.value = true
+            _profileSaveError.value = null
             repository.updateProfile(
                 uniqueId = currentProfile.uniqueId,
                 nickname = nickname,
                 avatarIndex = avatarIndex,
                 avatarBase64 = avatarBase64,
-                removeCustomPhoto = removeCustomPhoto
+                removeCustomPhoto = removeCustomPhoto,
+                requestedUniqueId = customUsername
             ).onSuccess {
+                _isSavingProfile.value = false
                 _showInitialProfileSetup.value = false
                 _statusBannerMessage.value = "Profile updated!"
                 onComplete()
             }.onFailure { err ->
-                _statusBannerMessage.value = err.localizedMessage ?: "Profile update failed."
+                _isSavingProfile.value = false
+                val msg = err.localizedMessage ?: "Profile update failed."
+                _profileSaveError.value = msg
+                _statusBannerMessage.value = msg
             }
         }
     }
@@ -470,6 +500,36 @@ class MeraSukoonViewModel(
                     updatedMap[roomId] = updatedMap[roomId].orEmpty().filter { it.id != messageId }
                     _optimisticRoomMessages.value = updatedMap
                     _statusBannerMessage.value = err.localizedMessage ?: "Message failed."
+                }
+        }
+    }
+
+    fun clearSearchResults() {
+        searchJob?.cancel()
+        _isSearchingUsers.value = false
+        _searchUsersError.value = null
+        _searchResults.value = emptyList()
+    }
+
+    fun searchUsers(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            clearSearchResults()
+            return
+        }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _isSearchingUsers.value = true
+            _searchUsersError.value = null
+            repository.searchUsers(trimmed)
+                .onSuccess { list ->
+                    _searchResults.value = list
+                    _isSearchingUsers.value = false
+                }
+                .onFailure { err ->
+                    _searchResults.value = emptyList()
+                    _isSearchingUsers.value = false
+                    _searchUsersError.value = err.localizedMessage ?: "Search failed."
                 }
         }
     }

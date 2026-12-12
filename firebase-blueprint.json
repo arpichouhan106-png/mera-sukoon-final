@@ -7,7 +7,9 @@
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID" },
         "nickname": { "type": "string", "description": "Display nickname or Dost_XXX" },
-        "uniqueId": { "type": "string", "description": "Shareable unique chat ID like #SUK4821" },
+        "nicknameLower": { "type": "string", "description": "Lowercase nickname for case-insensitive search" },
+        "uniqueId": { "type": "string", "description": "Shareable unique username/ID like @arpi_01 or #SUK4821" },
+        "usernameLower": { "type": "string", "description": "Lowercase handle without prefix for uniqueness & search" },
         "avatarIndex": { "type": "integer", "description": "Built-in avatar index 0..6" },
         "avatarBase64": { "type": "string", "description": "Optional compressed custom avatar" },
         "online": { "type": "boolean", "description": "Online presence flag" },
@@ -37,12 +39,14 @@
     },
     "UniqueIdEntry": {
       "title": "UniqueIdEntry",
-      "description": "Lookup record mapping SUKXXXX to user public identity",
+      "description": "Lookup record mapping custom username or SUKXXXX to user public identity",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "uniqueId": { "type": "string" },
+        "usernameLower": { "type": "string" },
         "nickname": { "type": "string" },
+        "nicknameLower": { "type": "string" },
         "avatarIndex": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
