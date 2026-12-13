@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -128,9 +127,16 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var showSplash by mutableStateOf(true)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FirebaseApp.initializeApp(this)
+
+        // Always start with the Animated Splash Screen on launch; only skip if recreating for a config change
+        if (savedInstanceState?.getBoolean(KEY_SPLASH_COMPLETED) == true) {
+            showSplash = false
+        }
 
         // STEP 1: Configure App Check & AdMob safely before any UI, ViewModels, or Firebase ops
         configureAppCheck(this, intent)
@@ -141,7 +147,6 @@ class MainActivity : ComponentActivity() {
         val themePrefs = ThemePreferences(applicationContext)
 
         setContent {
-            var showSplash by rememberSaveable { mutableStateOf(true) }
             val savedDarkPref by themePrefs.isDarkMode.collectAsStateWithLifecycle(initialValue = null)
             val appLanguage by themePrefs.appLanguage.collectAsStateWithLifecycle(initialValue = "Hinglish")
             val systemDark = isSystemInDarkTheme()
@@ -177,6 +182,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!showSplash && isChangingConfigurations) {
+            outState.putBoolean(KEY_SPLASH_COMPLETED, true)
+        }
+    }
+
+    companion object {
+        private const val KEY_SPLASH_COMPLETED = "splash_completed"
     }
 }
 

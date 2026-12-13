@@ -66,7 +66,7 @@ fun AnimatedSplashScreen(
     }
 
     val logoScale = remember { Animatable(0.7f) }
-    val fadeAlpha = remember { Animatable(0f) }
+    val fadeAlpha = remember { Animatable(0.15f) }
     val latestOnSplashFinished by rememberUpdatedState(onSplashFinished)
 
     LaunchedEffect(Unit) {
