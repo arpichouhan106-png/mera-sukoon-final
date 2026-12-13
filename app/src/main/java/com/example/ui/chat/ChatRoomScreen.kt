@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Shield
@@ -19,8 +17,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -80,6 +76,9 @@ fun ChatRoomScreen(
 
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val playbackController = rememberVoicePlaybackController(
+        onError = { msg -> viewModel.showStatusBanner(msg) }
+    )
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let {
@@ -317,6 +316,7 @@ fun ChatRoomScreen(
                     if (isMyMessage) {
                         TextButton(
                             onClick = {
+                                playbackController.stopIfItem(msg.id)
                                 viewModel.deleteMessageForEveryone(roomId, msg.id, isRoom = true)
                                 selectedMessageForOptions = null
                             },
@@ -331,6 +331,7 @@ fun ChatRoomScreen(
                     }
                     TextButton(
                         onClick = {
+                            playbackController.stopIfItem(msg.id)
                             viewModel.deleteMessageForMe(msg.id)
                             selectedMessageForOptions = null
                         },
@@ -441,58 +442,30 @@ fun ChatRoomScreen(
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             ) {
                 BannerAdView()
-                Row(
-                    modifier = Modifier
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("Hindi ya Hinglish mein likhein...") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("room_message_input"),
-                        shape = RoundedCornerShape(24.dp),
-                        maxLines = 3,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Send
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onSend = {
-                                val msg = inputText
-                                if (msg.isNotBlank()) {
-                                    viewModel.sendRoomMessage(roomId, msg) {
-                                        inputText = ""
-                                    }
-                                }
+                VoiceChatInputBar(
+                    inputText = inputText,
+                    onInputTextChange = { inputText = it },
+                    placeholder = "Hindi ya Hinglish mein likhein...",
+                    inputTestTag = "room_message_input",
+                    sendButtonTestTag = "room_send_button",
+                    micButtonTestTag = "room_mic_button",
+                    playbackController = playbackController,
+                    onSendText = { msg ->
+                        if (msg.isNotBlank()) {
+                            viewModel.sendRoomMessage(roomId, msg) {
+                                inputText = ""
                             }
+                        }
+                    },
+                    onSendVoice = { audioBase64, durationSec ->
+                        viewModel.sendRoomVoiceMessage(
+                            roomId = roomId,
+                            audioBase64 = audioBase64,
+                            durationSec = durationSec
                         )
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            val msg = inputText
-                            if (msg.isNotBlank()) {
-                                viewModel.sendRoomMessage(roomId, msg) {
-                                    inputText = ""
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .testTag("room_send_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = Color.White
-                        )
-                    }
-                }
+                    },
+                    onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                )
             }
         }
     ) { padding ->
@@ -673,11 +646,22 @@ fun ChatRoomScreen(
                                                 )
                                                 Spacer(modifier = Modifier.height(2.dp))
                                             }
-                                            Text(
-                                                text = msg.text,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
+                                            if (!msg.audioBase64.isNullOrBlank()) {
+                                                VoiceMessageBubble(
+                                                    messageId = msg.id,
+                                                    audioBase64 = msg.audioBase64,
+                                                    durationSec = msg.durationSec,
+                                                    isMe = isMe,
+                                                    playbackController = playbackController,
+                                                    modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = msg.text,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                         }
                                     }
                                 }

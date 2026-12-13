@@ -103,6 +103,8 @@ service cloud.firestore {
              data.senderAvatarIndex is int && data.senderAvatarIndex >= 0 && data.senderAvatarIndex <= 6 &&
              (!('senderAvatarBase64' in data) || (data.senderAvatarBase64 is string && data.senderAvatarBase64.size() <= 45000)) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 120000)) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 15)) &&
              data.roomId is string && data.roomId == roomId &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -133,6 +135,8 @@ service cloud.firestore {
              data.senderId is string && data.senderId == request.auth.uid &&
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 120000)) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 15)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -256,7 +260,7 @@ service cloud.firestore {
       allow create: if isValidRoomId(roomId) &&
                        isValidId(messageId) &&
                        incoming().keys().hasAll(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'text', 'roomId', 'createdAt']) &&
-                       incoming().keys().hasOnly(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'senderAvatarBase64', 'text', 'roomId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'senderAvatarBase64', 'text', 'audioBase64', 'durationSec', 'roomId', 'createdAt']) &&
                        isValidRoomMessage(incoming(), roomId);
 
       allow update: if false;
@@ -298,7 +302,7 @@ service cloud.firestore {
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'createdAt']) &&
                          isValidPrivateMessage(incoming(), chatId) &&
                          exists(/databases/$(database)/documents/private_chats/$(chatId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&

@@ -180,6 +180,51 @@ test("Public room messages allow valid rooms and reject spoofing or invalid room
     })
   );
 
+  // Valid voice message succeeds
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_voice_ok").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "🎤 Voice message (0:09)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 9,
+      roomId: "room_chai",
+      createdAt: ts,
+    })
+  );
+
+  // Voice message exceeding 15 seconds fails
+  await assertFails(
+    aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_voice_too_long").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "🎤 Voice message (0:20)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 20,
+      roomId: "room_chai",
+      createdAt: ts,
+    })
+  );
+
+  // Voice message exceeding 120KB Base64 fails
+  await assertFails(
+    aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_voice_too_big").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "🎤 Voice message (0:15)",
+      audioBase64: "A".repeat(120001),
+      durationSec: 15,
+      roomId: "room_chai",
+      createdAt: ts,
+    })
+  );
+
   // Invalid room fails
   await assertFails(
     aliceDb.collection("rooms").doc("room_unknown").collection("messages").doc("msg_3").set({
@@ -226,6 +271,34 @@ test("Private chats isolate participants and enforce query filters", async () =>
       senderId: BOB_UID,
       senderName: "BobDost",
       text: "Namaste Alice!",
+      createdAt: nowTs(),
+    })
+  );
+
+  // Valid private voice message succeeds
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("pm_voice_ok").set({
+      chatId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      text: "🎤 Voice message (0:09)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 9,
+      createdAt: nowTs(),
+    })
+  );
+
+  // Invalid private voice message (>15s) fails
+  await assertFails(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("pm_voice_too_long").set({
+      chatId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      text: "🎤 Voice message (0:20)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 20,
       createdAt: nowTs(),
     })
   );

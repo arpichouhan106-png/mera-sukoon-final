@@ -19,6 +19,7 @@ import com.example.data.UiState
 import com.example.data.UserPrivateInfo
 import com.example.data.UserPublicProfile
 import com.example.data.ProfanityFilter
+import com.example.data.formatAudioDuration
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
@@ -457,6 +458,10 @@ class MeraSukoonViewModel(
         _statusBannerMessage.value = null
     }
 
+    fun showStatusBanner(message: String) {
+        _statusBannerMessage.value = message
+    }
+
     fun clearAiError() {
         _aiErrorMessage.value = null
     }
@@ -572,6 +577,55 @@ class MeraSukoonViewModel(
                     _optimisticRoomMessages.value = updatedMap
                     _statusBannerMessage.value = err.localizedMessage ?: "Message failed."
                 }
+        }
+    }
+
+    fun sendRoomVoiceMessage(
+        roomId: String,
+        audioBase64: String,
+        durationSec: Long,
+        onSent: () -> Unit = {}
+    ) {
+        val safeDuration = durationSec.coerceIn(1L, 15L)
+        if (audioBase64.isBlank() || audioBase64.length > 120_000) {
+            _statusBannerMessage.value = "Voice note 15 seconds ke andar honi chahiye."
+            return
+        }
+        val profile = effectiveProfile()
+        val messageId = UUID.randomUUID().toString()
+        val label = "🎤 Voice message (${formatAudioDuration(safeDuration)})"
+        val optimisticMsg = RoomMessage(
+            id = messageId,
+            senderId = currentUserId,
+            senderName = profile.nickname.ifBlank { "Dost" },
+            senderUniqueId = profile.uniqueId,
+            senderAvatarIndex = profile.avatarIndex,
+            senderAvatarBase64 = profile.avatarBase64,
+            text = label,
+            audioBase64 = audioBase64,
+            durationSec = safeDuration,
+            roomId = roomId,
+            createdAt = Timestamp.now()
+        )
+        val currentMap = _optimisticRoomMessages.value.toMutableMap()
+        currentMap[roomId] = currentMap[roomId].orEmpty() + optimisticMsg
+        _optimisticRoomMessages.value = currentMap
+        onSent()
+
+        viewModelScope.launch {
+            repository.sendRoomMessage(
+                roomId = roomId,
+                profile = profile,
+                rawText = label,
+                messageId = messageId,
+                audioBase64 = audioBase64,
+                durationSec = safeDuration
+            ).onFailure { err ->
+                val updatedMap = _optimisticRoomMessages.value.toMutableMap()
+                updatedMap[roomId] = updatedMap[roomId].orEmpty().filter { it.id != messageId }
+                _optimisticRoomMessages.value = updatedMap
+                _statusBannerMessage.value = err.localizedMessage ?: "Voice message failed."
+            }
         }
     }
 
@@ -766,6 +820,55 @@ class MeraSukoonViewModel(
                     _optimisticPrivateMessages.value = updated
                     _statusBannerMessage.value = err.localizedMessage ?: "Failed to send message."
                 }
+        }
+    }
+
+    fun sendPrivateVoiceMessage(
+        chatId: String,
+        participantIds: List<String>,
+        audioBase64: String,
+        durationSec: Long,
+        onSent: () -> Unit = {}
+    ) {
+        val safeDuration = durationSec.coerceIn(1L, 15L)
+        if (audioBase64.isBlank() || audioBase64.length > 120_000) {
+            _statusBannerMessage.value = "Voice note 15 seconds ke andar honi chahiye."
+            return
+        }
+        val myProfile = effectiveProfile()
+        val messageId = UUID.randomUUID().toString()
+        val label = "🎤 Voice message (${formatAudioDuration(safeDuration)})"
+        val optimisticMsg = PrivateMessage(
+            id = messageId,
+            chatId = chatId,
+            participantIds = participantIds,
+            senderId = currentUserId,
+            senderName = myProfile.nickname.ifBlank { "Dost" },
+            text = label,
+            audioBase64 = audioBase64,
+            durationSec = safeDuration,
+            createdAt = Timestamp.now()
+        )
+        val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
+        mapCopy[chatId] = mapCopy[chatId].orEmpty() + optimisticMsg
+        _optimisticPrivateMessages.value = mapCopy
+        onSent()
+
+        viewModelScope.launch {
+            repository.sendPrivateMessage(
+                chatId = chatId,
+                participantIds = participantIds,
+                myProfile = myProfile,
+                rawText = label,
+                messageId = messageId,
+                audioBase64 = audioBase64,
+                durationSec = safeDuration
+            ).onFailure { err ->
+                val updated = _optimisticPrivateMessages.value.toMutableMap()
+                updated[chatId] = updated[chatId].orEmpty().filter { it.id != messageId }
+                _optimisticPrivateMessages.value = updated
+                _statusBannerMessage.value = err.localizedMessage ?: "Failed to send voice message."
+            }
         }
     }
 

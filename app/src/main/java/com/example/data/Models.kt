@@ -80,6 +80,8 @@ data class RoomMessage(
     val senderAvatarIndex: Long = 0L,
     val senderAvatarBase64: String? = null,
     val text: String = "",
+    val audioBase64: String? = null,
+    val durationSec: Long = 0L,
     val roomId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -131,6 +133,8 @@ data class PrivateMessage(
     val senderId: String = "",
     val senderName: String = "",
     val text: String = "",
+    val audioBase64: String? = null,
+    val durationSec: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -186,3 +190,10 @@ val PUBLIC_CHAT_ROOMS = listOf(
         emoji = "💬"
     )
 )
+
+fun formatAudioDuration(seconds: Long): String {
+    val clamped = seconds.coerceAtLeast(0L)
+    val mins = clamped / 60L
+    val secs = clamped % 60L
+    return "$mins:${secs.toString().padStart(2, '0')}"
+}

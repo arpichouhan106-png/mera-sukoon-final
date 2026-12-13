@@ -1049,14 +1049,31 @@ class MeraSukoonRepository(
         roomId: String,
         profile: UserPublicProfile,
         rawText: String,
-        messageId: String = UUID.randomUUID().toString()
+        messageId: String = UUID.randomUUID().toString(),
+        audioBase64: String? = null,
+        durationSec: Long = 0L
     ): Result<Unit> {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty() || trimmed.length > 1000) {
-            return Result.failure(IllegalArgumentException("Message 1 se 1000 characters ke beech hona chahiye."))
+        val isVoice = !audioBase64.isNullOrBlank()
+        val safeDuration = durationSec.coerceIn(0L, 15L)
+        val trimmed = if (isVoice) {
+            rawText.trim().ifEmpty { "🎤 Voice message (${formatAudioDuration(safeDuration)})" }
+        } else {
+            rawText.trim()
         }
-        if (ProfanityFilter.containsProfanity(trimmed)) {
-            return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+        if (isVoice) {
+            if (audioBase64!!.length > 120_000) {
+                return Result.failure(IllegalArgumentException("Voice note bahut badi hai (max 15 sec)."))
+            }
+            if (durationSec !in 1L..15L) {
+                return Result.failure(IllegalArgumentException("Voice message 1 se 15 seconds ke beech hona chahiye."))
+            }
+        } else {
+            if (trimmed.isEmpty() || trimmed.length > 1000) {
+                return Result.failure(IllegalArgumentException("Message 1 se 1000 characters ke beech hona chahiye."))
+            }
+            if (ProfanityFilter.containsProfanity(trimmed)) {
+                return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+            }
         }
         val uid = requireUserId()
         if (isGuestMode) {
@@ -1068,6 +1085,8 @@ class MeraSukoonRepository(
                 senderAvatarIndex = profile.avatarIndex,
                 senderAvatarBase64 = profile.avatarBase64,
                 text = trimmed,
+                audioBase64 = audioBase64,
+                durationSec = if (isVoice) safeDuration else 0L,
                 roomId = roomId,
                 createdAt = Timestamp.now()
             )
@@ -1093,6 +1112,10 @@ class MeraSukoonRepository(
             )
             if (!profile.avatarBase64.isNullOrBlank() && profile.avatarBase64.length <= 45000) {
                 payload["senderAvatarBase64"] = profile.avatarBase64
+            }
+            if (isVoice) {
+                payload["audioBase64"] = audioBase64!!
+                payload["durationSec"] = safeDuration
             }
             msgRef.set(payload).await()
             Result.success(Unit)
@@ -1460,14 +1483,31 @@ class MeraSukoonRepository(
         participantIds: List<String>,
         myProfile: UserPublicProfile,
         rawText: String,
-        messageId: String = UUID.randomUUID().toString()
+        messageId: String = UUID.randomUUID().toString(),
+        audioBase64: String? = null,
+        durationSec: Long = 0L
     ): Result<Unit> {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty() || trimmed.length > 1000) {
-            return Result.failure(IllegalArgumentException("Message 1 se 1000 characters ke beech hona chahiye."))
+        val isVoice = !audioBase64.isNullOrBlank()
+        val safeDuration = durationSec.coerceIn(0L, 15L)
+        val trimmed = if (isVoice) {
+            rawText.trim().ifEmpty { "🎤 Voice message (${formatAudioDuration(safeDuration)})" }
+        } else {
+            rawText.trim()
         }
-        if (ProfanityFilter.containsProfanity(trimmed)) {
-            return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+        if (isVoice) {
+            if (audioBase64!!.length > 120_000) {
+                return Result.failure(IllegalArgumentException("Voice note bahut badi hai (max 15 sec)."))
+            }
+            if (durationSec !in 1L..15L) {
+                return Result.failure(IllegalArgumentException("Voice message 1 se 15 seconds ke beech hona chahiye."))
+            }
+        } else {
+            if (trimmed.isEmpty() || trimmed.length > 1000) {
+                return Result.failure(IllegalArgumentException("Message 1 se 1000 characters ke beech hona chahiye."))
+            }
+            if (ProfanityFilter.containsProfanity(trimmed)) {
+                return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+            }
         }
         if (isGuestMode || db == null) {
             val req = guestChatRequests.value.firstOrNull { it.id == chatId }
@@ -1481,6 +1521,8 @@ class MeraSukoonRepository(
                 senderId = GUEST_UID,
                 senderName = myProfile.nickname.ifBlank { "Dost" },
                 text = trimmed,
+                audioBase64 = audioBase64,
+                durationSec = if (isVoice) safeDuration else 0L,
                 createdAt = Timestamp.now()
             )
             val mapCopy = guestPrivateMessages.value.toMutableMap()
@@ -1503,7 +1545,7 @@ class MeraSukoonRepository(
             }
             val msgRef = firestore.collection("private_chats").document(chatId).collection("messages").document(messageId)
             path = msgRef.path
-            val msgPayload = mapOf(
+            val msgPayload = mutableMapOf<String, Any>(
                 "chatId" to chatId,
                 "participantIds" to participantIds,
                 "senderId" to uid,
@@ -1511,6 +1553,10 @@ class MeraSukoonRepository(
                 "text" to trimmed,
                 "createdAt" to FieldValue.serverTimestamp()
             )
+            if (isVoice) {
+                msgPayload["audioBase64"] = audioBase64!!
+                msgPayload["durationSec"] = safeDuration
+            }
             msgRef.set(msgPayload).await()
 
             firestore.collection("private_chats").document(chatId).update(

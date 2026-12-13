@@ -64,6 +64,8 @@
         "senderAvatarIndex": { "type": "integer" },
         "senderAvatarBase64": { "type": "string" },
         "text": { "type": "string" },
+        "audioBase64": { "type": "string", "description": "Optional compressed M4A audio in Base64" },
+        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 15)" },
         "roomId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -100,6 +102,8 @@
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
         "text": { "type": "string" },
+        "audioBase64": { "type": "string", "description": "Optional compressed M4A audio in Base64" },
+        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 15)" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "participantIds", "senderId", "senderName", "text", "createdAt"]

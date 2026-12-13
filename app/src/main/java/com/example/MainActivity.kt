@@ -8,6 +8,8 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +63,7 @@ import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
+import com.example.ui.splash.AnimatedSplashScreen
 import com.example.ui.theme.MeraSukoonTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -142,22 +146,35 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = savedDarkPref ?: systemDark
             val coroutineScope = rememberCoroutineScope()
+            var showSplash by rememberSaveable { mutableStateOf(true) }
 
             MeraSukoonTheme(darkTheme = isDarkTheme) {
-                AppContent(
-                    isDarkTheme = isDarkTheme,
-                    onToggleTheme = {
-                        coroutineScope.launch {
-                            themePrefs.setDarkMode(!isDarkTheme)
-                        }
-                    },
-                    appLanguage = appLanguage,
-                    onSelectLanguage = { lang ->
-                        coroutineScope.launch {
-                            themePrefs.setAppLanguage(lang)
-                        }
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 450),
+                    label = "splash_to_app_transition"
+                ) { splashVisible ->
+                    if (splashVisible) {
+                        AnimatedSplashScreen(
+                            onSplashFinished = { showSplash = false }
+                        )
+                    } else {
+                        AppContent(
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = {
+                                coroutineScope.launch {
+                                    themePrefs.setDarkMode(!isDarkTheme)
+                                }
+                            },
+                            appLanguage = appLanguage,
+                            onSelectLanguage = { lang ->
+                                coroutineScope.launch {
+                                    themePrefs.setAppLanguage(lang)
+                                }
+                            }
+                        )
                     }
-                )
+                }
             }
         }
     }

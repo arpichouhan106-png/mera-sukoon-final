@@ -6,19 +6,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -84,6 +80,9 @@ fun PrivateChatScreen(
 
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val playbackController = rememberVoicePlaybackController(
+        onError = { msg -> viewModel.showStatusBanner(msg) }
+    )
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let {
@@ -176,6 +175,7 @@ fun PrivateChatScreen(
                     if (isMyMessage) {
                         TextButton(
                             onClick = {
+                                playbackController.stopIfItem(msg.id)
                                 viewModel.deleteMessageForEveryone(chatId, msg.id, isRoom = false)
                                 selectedPrivateMsgForOptions = null
                             },
@@ -190,6 +190,7 @@ fun PrivateChatScreen(
                     }
                     TextButton(
                         onClick = {
+                            playbackController.stopIfItem(msg.id)
                             viewModel.deleteMessageForMe(msg.id)
                             selectedPrivateMsgForOptions = null
                         },
@@ -317,58 +318,33 @@ fun PrivateChatScreen(
                         )
                     }
                 } else if (isConnected) {
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = { Text("Apni baat likhein...") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("private_message_input"),
-                            shape = RoundedCornerShape(24.dp),
-                            maxLines = 3,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                imeAction = androidx.compose.ui.text.input.ImeAction.Send
-                            ),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                onSend = {
-                                    if (inputText.isNotBlank()) {
-                                        val participants = listOf(viewModel.currentUserId, friendId).sorted()
-                                        viewModel.sendPrivateMessage(chatId, participants, inputText) {
-                                            inputText = ""
-                                        }
-                                    }
+                    VoiceChatInputBar(
+                        inputText = inputText,
+                        onInputTextChange = { inputText = it },
+                        placeholder = "Apni baat likhein...",
+                        inputTestTag = "private_message_input",
+                        sendButtonTestTag = "private_send_button",
+                        micButtonTestTag = "private_mic_button",
+                        playbackController = playbackController,
+                        onSendText = { msg ->
+                            if (msg.isNotBlank()) {
+                                val participants = listOf(viewModel.currentUserId, friendId).sorted()
+                                viewModel.sendPrivateMessage(chatId, participants, msg) {
+                                    inputText = ""
                                 }
+                            }
+                        },
+                        onSendVoice = { audioBase64, durationSec ->
+                            val participants = listOf(viewModel.currentUserId, friendId).sorted()
+                            viewModel.sendPrivateVoiceMessage(
+                                chatId = chatId,
+                                participantIds = participants,
+                                audioBase64 = audioBase64,
+                                durationSec = durationSec
                             )
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = {
-                                if (inputText.isNotBlank()) {
-                                    val participants = listOf(viewModel.currentUserId, friendId).sorted()
-                                    viewModel.sendPrivateMessage(chatId, participants, inputText) {
-                                        inputText = ""
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .testTag("private_send_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = Color.White
-                            )
-                        }
-                    }
+                        },
+                        onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                    )
                 } else {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -491,12 +467,25 @@ fun PrivateChatScreen(
                                             )
                                         }
                                 ) {
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
+                                    if (!msg.audioBase64.isNullOrBlank()) {
+                                        VoiceMessageBubble(
+                                            messageId = msg.id,
+                                            audioBase64 = msg.audioBase64,
+                                            durationSec = msg.durationSec,
+                                            isMe = isMe,
+                                            playbackController = playbackController,
+                                            modifier = Modifier
+                                                .widthIn(min = 200.dp, max = 248.dp)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = msg.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
