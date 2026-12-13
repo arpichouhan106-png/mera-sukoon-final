@@ -67,7 +67,8 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
-             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 45000));
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 45000)) &&
+             (!('vipFrameUntilMs' in data) || (data.vipFrameUntilMs is int && data.vipFrameUntilMs >= 0));
     }
 
     function isValidUserPrivateInfo(data, uid) {
@@ -80,6 +81,9 @@ service cloud.firestore {
              data.extraMessagesUnlocked is bool &&
              data.dailyAiCount is int && data.dailyAiCount >= 0 && data.dailyAiCount <= 1000 &&
              data.dailyAiDate is string && data.dailyAiDate.size() >= 8 && data.dailyAiDate.size() <= 20 &&
+             (!('dailyStoryPostDate' in data) || (data.dailyStoryPostDate is string && data.dailyStoryPostDate.size() <= 20)) &&
+             (!('dailyPostCount' in data) || (data.dailyPostCount is int && data.dailyPostCount >= 0 && data.dailyPostCount <= 1000)) &&
+             (!('extraPostBonus' in data) || (data.extraPostBonus is int && data.extraPostBonus >= 0 && data.extraPostBonus <= 1000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -164,6 +168,8 @@ service cloud.firestore {
              (!('style' in data) || (data.style is string && data.style.size() <= 40)) &&
              (!('migratedFromGuestId' in data) || (data.migratedFromGuestId is string && isGuestId(data.migratedFromGuestId))) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 120000)) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 15)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -188,7 +194,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -197,7 +203,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidUserPublicProfile(incoming(), userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'lastSeenAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -211,7 +217,7 @@ service cloud.firestore {
                          docId == 'info' &&
                          request.auth.uid == userId &&
                          incoming().keys().hasAll(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'createdAt', 'updatedAt']) &&
                          isValidUserPrivateInfo(incoming(), userId);
 
         allow update: if isSignedIn() &&
@@ -221,7 +227,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidUserPrivateInfo(incoming(), userId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(userId) && docId == 'info' && request.auth.uid == userId;
       }
@@ -378,7 +384,7 @@ service cloud.firestore {
         allow create: if isValidId(userId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['userId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['userId', 'senderId', 'senderName', 'senderRole', 'style', 'migratedFromGuestId', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'senderId', 'senderName', 'senderRole', 'style', 'migratedFromGuestId', 'text', 'audioBase64', 'durationSec', 'createdAt']) &&
                          isValidHostChatMessage(incoming(), userId) &&
                          (
                            (isGuestId(userId) && incoming().senderRole in ['USER', 'AI']) ||
@@ -406,6 +412,111 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['reporterId', 'reportedUserId', 'reportedUserName', 'contextType', 'contextId', 'reason', 'createdAt']) &&
                        isValidUserReport(incoming());
       allow update, delete: if isAdmin();
+    }
+
+    function isValidStory(data) {
+      return data.authorId is string && data.authorId == request.auth.uid &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 30 &&
+             isValidUniqueId(data.authorUniqueId) &&
+             data.authorAvatarIndex is int && data.authorAvatarIndex >= 0 && data.authorAvatarIndex <= 6 &&
+             (!('authorAvatarBase64' in data) || (data.authorAvatarBase64 is string && data.authorAvatarBase64.size() <= 45000)) &&
+             (!('authorVipUntilMs' in data) || (data.authorVipUntilMs is int && data.authorVipUntilMs >= 0)) &&
+             data.storyType in ['PHOTO', 'TEXT'] &&
+             (data.storyType == 'TEXT' || ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 140000)) &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 140000)) &&
+             data.caption is string && data.caption.size() <= 300 &&
+             (data.storyType == 'PHOTO' || data.caption.size() >= 1) &&
+             data.bgStyleIndex is int && data.bgStyleIndex >= 0 && data.bgStyleIndex <= 10 &&
+             data.visibility in ['EVERYONE', 'FOLLOWERS'] &&
+             data.allowedViewerIds is list && data.allowedViewerIds.size() <= 200 &&
+             data.viewerIds is list && data.viewerIds.size() <= 500 &&
+             data.createdAtMs is int && data.createdAtMs > 0 &&
+             data.expiresAtMs is int && data.expiresAtMs > data.createdAtMs &&
+             data.expiresAtMs <= data.createdAtMs + 86460000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 8. 24-Hour Personal Stories (Base64 photo or Text/Shayari)
+    match /stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId) && (
+                     existing().visibility == 'EVERYONE' ||
+                     existing().authorId == request.auth.uid ||
+                     request.auth.uid in existing().allowedViewerIds
+                   );
+      allow list: if isSignedIn() && (
+                     existing().visibility == 'EVERYONE' ||
+                     existing().authorId == request.auth.uid ||
+                     request.auth.uid in existing().allowedViewerIds
+                   );
+
+      allow create: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       isValidStory(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       (existing().visibility == 'EVERYONE' || existing().authorId == request.auth.uid || request.auth.uid in existing().allowedViewerIds) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds']) &&
+                       incoming().viewerIds is list &&
+                       incoming().viewerIds.size() <= 500 &&
+                       request.auth.uid in incoming().viewerIds;
+
+      allow delete: if isSignedIn() && isValidId(storyId) && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    function isValidConfession(data) {
+      return data.authorId is string && data.authorId == request.auth.uid &&
+             data.displayAlias is string && data.displayAlias == 'Ek Anjaan Saathi' &&
+             data.text is string && data.text.size() >= 2 && data.text.size() <= 600 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 30 &&
+             data.heartUserIds is list && data.heartUserIds.size() <= 500 &&
+             data.hugUserIds is list && data.hugUserIds.size() <= 500 &&
+             data.sparkleUserIds is list && data.sparkleUserIds.size() <= 500 &&
+             data.goldHighlightUntilMs is int && data.goldHighlightUntilMs >= 0 &&
+             data.createdAtMs is int && data.createdAtMs > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 9. Dil Ki Baat (Anonymous Confession Wall)
+    match /confessions/{confessionId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(confessionId) &&
+                       incoming().keys().hasAll(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
+                       incoming().heartUserIds.size() == 0 &&
+                       incoming().hugUserIds.size() == 0 &&
+                       incoming().sparkleUserIds.size() == 0 &&
+                       isValidConfession(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(confessionId) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().displayAlias == existing().displayAlias &&
+                       incoming().text == existing().text &&
+                       incoming().category == existing().category &&
+                       incoming().createdAtMs == existing().createdAtMs &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['heartUserIds', 'hugUserIds', 'sparkleUserIds']) &&
+                           incoming().heartUserIds is list && incoming().heartUserIds.size() <= 500 &&
+                           incoming().hugUserIds is list && incoming().hugUserIds.size() <= 500 &&
+                           incoming().sparkleUserIds is list && incoming().sparkleUserIds.size() <= 500 &&
+                           incoming().goldHighlightUntilMs == existing().goldHighlightUntilMs
+                         ) ||
+                         (
+                           request.auth.uid == existing().authorId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['goldHighlightUntilMs']) &&
+                           incoming().goldHighlightUntilMs is int &&
+                           incoming().goldHighlightUntilMs >= 0
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(confessionId) && (existing().authorId == request.auth.uid || isAdmin());
     }
   }
 }

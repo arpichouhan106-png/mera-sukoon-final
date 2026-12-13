@@ -9,6 +9,10 @@ import com.google.firebase.firestore.ServerTimestamp
 const val OWNER_EMAIL = "arpichouhan106@gmail.com"
 const val OWNER_HOST_PIN = "2026"
 const val FREE_DAILY_AI_LIMIT = 5
+const val FREE_DAILY_POST_LIMIT = 2
+const val STORY_LIFETIME_MS = 24L * 60L * 60L * 1000L
+const val VIP_FRAME_DURATION_MS = 24L * 60L * 60L * 1000L
+const val GOLD_POST_HIGHLIGHT_MS = 2L * 60L * 60L * 1000L
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -35,10 +39,13 @@ data class UserPublicProfile(
     val avatarIndex: Long = 0L,
     val avatarBase64: String? = null,
     val online: Boolean = true,
+    val vipFrameUntilMs: Long = 0L,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun hasActiveVipFrame(nowMs: Long = System.currentTimeMillis()): Boolean = vipFrameUntilMs > nowMs
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -52,6 +59,9 @@ data class UserPrivateInfo(
     val extraMessagesUnlocked: Boolean = false,
     val dailyAiCount: Long = 0L,
     val dailyAiDate: String = "",
+    val dailyStoryPostDate: String = "",
+    val dailyPostCount: Long = 0L,
+    val extraPostBonus: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -167,8 +177,61 @@ data class HostChatMessage(
     val senderRole: String = "USER", // "USER", "AI", "OWNER"
     val style: String? = null,
     val text: String = "",
+    val audioBase64: String? = null,
+    val durationSec: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+data class SavedAccount(
+    val uid: String,
+    val isGuest: Boolean,
+    val nickname: String,
+    val uniqueId: String,
+    val avatarIndex: Long = 0L,
+    val avatarBase64: String? = null,
+    val email: String = "",
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryItem(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorUniqueId: String = "",
+    val authorAvatarIndex: Long = 0L,
+    val authorAvatarBase64: String? = null,
+    val authorVipUntilMs: Long = 0L,
+    val storyType: String = "TEXT", // "PHOTO" or "TEXT"
+    val imageBase64: String? = null,
+    val caption: String = "",
+    val bgStyleIndex: Long = 0L,
+    val visibility: String = "EVERYONE", // "EVERYONE" or "FOLLOWERS"
+    val allowedViewerIds: List<String> = emptyList(),
+    val viewerIds: List<String> = emptyList(),
+    val createdAtMs: Long = 0L,
+    val expiresAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DilKiBaatPost(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val displayAlias: String = "Ek Anjaan Saathi",
+    val text: String = "",
+    val category: String = "Dil Ki Baat",
+    val heartUserIds: List<String> = emptyList(),
+    val hugUserIds: List<String> = emptyList(),
+    val sparkleUserIds: List<String> = emptyList(),
+    val goldHighlightUntilMs: Long = 0L,
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun isGoldHighlighted(nowMs: Long = System.currentTimeMillis()): Boolean = goldHighlightUntilMs > nowMs
+}
 
 data class ChatRoomInfo(
     val id: String,

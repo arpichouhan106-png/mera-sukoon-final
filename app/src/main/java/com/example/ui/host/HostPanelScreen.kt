@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.OWNER_HOST_PIN
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.chat.VoiceMessageBubble
+import com.example.ui.chat.rememberVoicePlaybackController
 import com.example.ui.components.AvatarBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -335,6 +337,7 @@ private fun HostChatDetailScreen(
 
     var replyText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val playbackController = rememberVoicePlaybackController(onError = {})
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing.only(
@@ -496,11 +499,22 @@ private fun HostChatDetailScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = msg.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            if (!msg.audioBase64.isNullOrBlank()) {
+                                VoiceMessageBubble(
+                                    messageId = msg.id,
+                                    audioBase64 = msg.audioBase64,
+                                    durationSec = msg.durationSec,
+                                    isMe = isFromHostSide,
+                                    playbackController = playbackController,
+                                    modifier = Modifier.widthIn(min = 200.dp, max = 250.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }

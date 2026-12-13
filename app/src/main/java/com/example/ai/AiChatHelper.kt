@@ -1,9 +1,13 @@
 package com.example.ai
 
+import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -81,6 +85,7 @@ class AiChatHelper {
         styleLabel: String,
         userMessage: String,
         historyPairs: List<Pair<String, String>>,
+        audioBase64: String? = null,
         onChunk: (String) -> Unit
     ): String {
         val style = SaathiStyle.fromLabel(styleLabel)
@@ -88,10 +93,10 @@ class AiChatHelper {
 
         if (apiKey.isBlank()) {
             // Try keyless Firebase AI Logic (gemini-3.5-flash-lite) when no REST API key is provided
-            return streamViaFirebaseAi(style, userMessage, historyPairs, onChunk)
+            return streamViaFirebaseAi(style, userMessage, historyPairs, audioBase64, onChunk)
         }
 
-        val payload = buildRequestPayload(style, userMessage, historyPairs)
+        val payload = buildRequestPayload(style, userMessage, historyPairs, audioBase64)
 
         return withContext(Dispatchers.IO) {
             try {
@@ -119,7 +124,7 @@ class AiChatHelper {
             } catch (restError: Exception) {
                 Log.w(TAG, "REST generateContent failed, trying Firebase AI fallback: ${restError.message}")
                 return@withContext runCatching {
-                    streamViaFirebaseAi(style, userMessage, historyPairs, onChunk)
+                    streamViaFirebaseAi(style, userMessage, historyPairs, audioBase64, onChunk)
                 }.getOrElse {
                     throw restError
                 }
@@ -133,6 +138,7 @@ class AiChatHelper {
         style: SaathiStyle,
         userMessage: String,
         historyPairs: List<Pair<String, String>>,
+        audioBase64: String?,
         onChunk: (String) -> Unit
     ): String {
         val model = Firebase.ai.generativeModel(
@@ -166,7 +172,22 @@ class AiChatHelper {
 
         val chat = model.startChat(history = chatHistory)
         val buffer = StringBuilder()
-        chat.sendMessageStream(cleanMsg).collect { chunk ->
+        val flow = if (!audioBase64.isNullOrBlank()) {
+            val audioBytes = Base64.decode(audioBase64, Base64.DEFAULT)
+            val multimodalContent = Content(
+                role = "user",
+                parts = listOf(
+                    InlineDataPart(audioBytes, "audio/mp4"),
+                    TextPart(
+                        "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character."
+                    )
+                )
+            )
+            chat.sendMessageStream(multimodalContent)
+        } else {
+            chat.sendMessageStream(cleanMsg)
+        }
+        flow.collect { chunk ->
             coroutineContext.ensureActive()
             val delta = chunk.text
             if (!delta.isNullOrEmpty()) {
@@ -184,10 +205,22 @@ class AiChatHelper {
     private fun buildRequestPayload(
         style: SaathiStyle,
         userMessage: String,
-        historyPairs: List<Pair<String, String>>
+        historyPairs: List<Pair<String, String>>,
+        audioBase64: String?
     ): JSONObject {
+        val cleanMsg = userMessage.trim()
+        val hasAudio = !audioBase64.isNullOrBlank()
+        val trimmedHistory = if (historyPairs.isNotEmpty() &&
+            historyPairs.lastOrNull()?.first == "USER" &&
+            historyPairs.lastOrNull()?.second?.trim() == cleanMsg
+        ) {
+            historyPairs.dropLast(1)
+        } else {
+            historyPairs
+        }
+
         val contentsArray = JSONArray()
-        historyPairs.takeLast(12).forEach { (role, text) ->
+        trimmedHistory.takeLast(12).forEach { (role, text) ->
             val trimmed = text.trim()
             if (trimmed.isNotEmpty()) {
                 val geminiRole = if (role == "USER") "user" else "model"
@@ -199,15 +232,32 @@ class AiChatHelper {
                 )
             }
         }
-        val lastHistory = historyPairs.lastOrNull()
-        if (lastHistory == null || lastHistory.first != "USER" || lastHistory.second.trim() != userMessage.trim()) {
-            contentsArray.put(
-                JSONObject().apply {
-                    put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", userMessage.trim())))
-                }
+        val userParts = JSONArray()
+        if (hasAudio) {
+            userParts.put(
+                JSONObject().put(
+                    "inlineData",
+                    JSONObject().apply {
+                        put("mimeType", "audio/mp4")
+                        put("data", audioBase64)
+                    }
+                )
             )
+            userParts.put(
+                JSONObject().put(
+                    "text",
+                    "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character."
+                )
+            )
+        } else {
+            userParts.put(JSONObject().put("text", cleanMsg))
         }
+        contentsArray.put(
+            JSONObject().apply {
+                put("role", "user")
+                put("parts", userParts)
+            }
+        )
 
         return JSONObject().apply {
             put(

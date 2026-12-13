@@ -1,5 +1,6 @@
 package com.example.ui.aichat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -8,19 +9,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -31,8 +28,13 @@ import com.example.ai.SaathiStyle
 import com.example.data.HostChatMessage
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.BannerAdView
+import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
+import com.example.ui.chat.VoiceChatInputBar
+import com.example.ui.chat.VoiceMessageBubble
+import com.example.ui.chat.rememberVoicePlaybackController
 import com.example.ui.components.AvatarBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,15 +72,38 @@ fun DilSeSaathiScreen(
     var selectedMessageForOptions by remember { mutableStateOf<HostChatMessage?>(null) }
     var showRewardAdDialog by remember { mutableStateOf(false) }
     var rewardTitle by remember { mutableStateOf("Watch Rewarded Ad for Unlimited Dil Se Sukoon Messages") }
+    var showExitInterstitial by remember { mutableStateOf(false) }
+
+    fun handleGracefulExit() {
+        if (AdMobConfig.shouldShowExitInterstitial()) {
+            showExitInterstitial = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler { handleGracefulExit() }
 
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val playbackController = rememberVoicePlaybackController(
+        onError = { msg -> viewModel.showStatusBanner(msg) }
+    )
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let {
             snackbarHostState.showSnackbar(it)
             viewModel.clearBannerMessage()
         }
+    }
+
+    if (showExitInterstitial) {
+        InterstitialAdDialog(
+            onDismiss = {
+                showExitInterstitial = false
+                onBack()
+            }
+        )
     }
 
     if (showRewardAdDialog) {
@@ -129,6 +154,7 @@ fun DilSeSaathiScreen(
                     if (isMyMessage) {
                         TextButton(
                             onClick = {
+                                playbackController.stopIfItem(msg.id)
                                 viewModel.deleteMessageForEveryone(
                                     roomIdOrChatId = "",
                                     messageId = msg.id,
@@ -148,6 +174,7 @@ fun DilSeSaathiScreen(
                     }
                     TextButton(
                         onClick = {
+                            playbackController.stopIfItem(msg.id)
                             viewModel.deleteMessageForMe(msg.id)
                             selectedMessageForOptions = null
                         },
@@ -197,7 +224,7 @@ fun DilSeSaathiScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("saathi_back_button")) {
+                    IconButton(onClick = { handleGracefulExit() }, modifier = Modifier.testTag("saathi_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -294,70 +321,43 @@ fun DilSeSaathiScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = { Text("Dil ki baat share karein...") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("saathi_message_input"),
-                            shape = RoundedCornerShape(24.dp),
-                            maxLines = 3,
-                            enabled = !isGenerating,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                imeAction = androidx.compose.ui.text.input.ImeAction.Send
-                            ),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                onSend = {
-                                    val msg = inputText
-                                    if (msg.isNotBlank() && !isGenerating) {
-                                        viewModel.sendDilSeMessage(
-                                            style = selectedStyle,
-                                            text = msg,
-                                            onNeedRewardAd = {
-                                                rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
-                                                showRewardAdDialog = true
-                                            },
-                                            onSent = { inputText = "" }
-                                        )
+                    VoiceChatInputBar(
+                        inputText = inputText,
+                        onInputTextChange = { inputText = it },
+                        placeholder = "Dil ki baat share karein...",
+                        inputTestTag = "saathi_message_input",
+                        sendButtonTestTag = "saathi_send_button",
+                        micButtonTestTag = "saathi_mic_button",
+                        playbackController = playbackController,
+                        enabled = !isGenerating,
+                        onSendText = { msg ->
+                            if (msg.isNotBlank() && !isGenerating) {
+                                viewModel.sendDilSeMessage(
+                                    style = selectedStyle,
+                                    text = msg,
+                                    onNeedRewardAd = {
+                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
+                                        showRewardAdDialog = true
+                                    },
+                                    onSent = { inputText = "" }
+                                )
+                            }
+                        },
+                        onSendVoice = { audioBase64, durationSec ->
+                            if (!isGenerating) {
+                                viewModel.sendDilSeVoiceMessage(
+                                    style = selectedStyle,
+                                    audioBase64 = audioBase64,
+                                    durationSec = durationSec,
+                                    onNeedRewardAd = {
+                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
+                                        showRewardAdDialog = true
                                     }
-                                }
-                            )
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = {
-                                val msg = inputText
-                                if (msg.isNotBlank() && !isGenerating) {
-                                    viewModel.sendDilSeMessage(
-                                        style = selectedStyle,
-                                        text = msg,
-                                        onNeedRewardAd = {
-                                            rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
-                                            showRewardAdDialog = true
-                                        },
-                                        onSent = { inputText = "" }
-                                    )
-                                }
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .testTag("saathi_send_button"),
-                            enabled = !isGenerating
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = Color.White
-                            )
-                        }
-                    }
+                                )
+                            }
+                        },
+                        onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                    )
                 }
             }
         }
@@ -477,11 +477,22 @@ fun DilSeSaathiScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                 }
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                if (!msg.audioBase64.isNullOrBlank()) {
+                                    VoiceMessageBubble(
+                                        messageId = msg.id,
+                                        audioBase64 = msg.audioBase64,
+                                        durationSec = msg.durationSec,
+                                        isMe = isMe,
+                                        playbackController = playbackController,
+                                        modifier = Modifier.widthIn(min = 200.dp, max = 252.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }

@@ -60,20 +60,32 @@ fun AvatarBadge(
     size: Dp = 44.dp,
     showOnlineDot: Boolean = false,
     isOnline: Boolean = true,
+    isVip: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val bitmap = remember(avatarBase64) { decodeBase64Bitmap(avatarBase64) }
     val preset = BUILT_IN_AVATARS.firstOrNull { it.index == avatarIndex }
+    val vipBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFFFFD54F), Color(0xFFFFA000), Color(0xFFFFECB3), Color(0xFFFF8F00))
+        )
+    }
 
     Box(modifier = modifier.size(size)) {
+        val imageModifier = Modifier
+            .size(size)
+            .then(
+                if (isVip) Modifier.border(2.5.dp, vipBrush, CircleShape)
+                else Modifier
+            )
+            .clip(CircleShape)
+
         if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "User avatar",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(size)
-                    .clip(CircleShape)
+                modifier = imageModifier
             )
         } else {
             val brush = if (preset != null) {
@@ -82,15 +94,30 @@ fun AvatarBadge(
                 Brush.linearGradient(listOf(Color(0xFF607D8B), Color(0xFF90A4AE)))
             }
             Box(
-                modifier = Modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .background(brush),
+                modifier = imageModifier.background(brush),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = preset?.emoji ?: "😊",
                     fontSize = (size.value * 0.45f).sp
+                )
+            }
+        }
+
+        if (isVip) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size((size.value * 0.34f).dp.coerceAtLeast(14.dp))
+                    .clip(CircleShape)
+                    .background(Color(0xFFFFB300))
+                    .border(1.2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "👑",
+                    fontSize = (size.value * 0.18f).sp.let { if (it.value < 7f) 7.sp else it }
                 )
             }
         }

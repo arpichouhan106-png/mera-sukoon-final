@@ -1,5 +1,6 @@
 package com.example.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -30,6 +31,7 @@ import com.example.data.RoomMessage
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.components.AvatarBadge
@@ -71,8 +73,18 @@ fun ChatRoomScreen(
     var selectedMessageForOptions by remember { mutableStateOf<RoomMessage?>(null) }
     var showReportDialogFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportReason by remember { mutableStateOf("Abusive or spam messages") }
-    var pendingPrivateNav by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showExitInterstitial by remember { mutableStateOf(false) }
     var showGuestGoogleGate by remember { mutableStateOf(false) }
+
+    fun handleGracefulExit() {
+        if (AdMobConfig.shouldShowExitInterstitial()) {
+            showExitInterstitial = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler { handleGracefulExit() }
 
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -95,12 +107,11 @@ fun ChatRoomScreen(
         CommunityRulesDialog(onDismiss = { showRulesDialog = false })
     }
 
-    if (pendingPrivateNav != null) {
+    if (showExitInterstitial) {
         InterstitialAdDialog(
             onDismiss = {
-                val action = pendingPrivateNav
-                pendingPrivateNav = null
-                action?.invoke()
+                showExitInterstitial = false
+                onBack()
             }
         )
     }
@@ -156,15 +167,13 @@ fun ChatRoomScreen(
                                 onClick = {
                                     selectedMessageForProfile = null
                                     viewModel.startPrivateChatWith(friendProfile) { chatId ->
-                                        pendingPrivateNav = {
-                                            onStartPrivateChat(
-                                                chatId,
-                                                msg.senderId,
-                                                msg.senderName,
-                                                msg.senderAvatarIndex,
-                                                msg.senderUniqueId
-                                            )
-                                        }
+                                        onStartPrivateChat(
+                                            chatId,
+                                            msg.senderId,
+                                            msg.senderName,
+                                            msg.senderAvatarIndex,
+                                            msg.senderUniqueId
+                                        )
                                     }
                                 },
                                 modifier = Modifier
@@ -201,15 +210,13 @@ fun ChatRoomScreen(
                                     selectedMessageForProfile = null
                                     if (connReq != null) {
                                         viewModel.acceptFollowRequest(connReq) { chatId ->
-                                            pendingPrivateNav = {
-                                                onStartPrivateChat(
-                                                    chatId,
-                                                    msg.senderId,
-                                                    msg.senderName,
-                                                    msg.senderAvatarIndex,
-                                                    msg.senderUniqueId
-                                                )
-                                            }
+                                            onStartPrivateChat(
+                                                chatId,
+                                                msg.senderId,
+                                                msg.senderName,
+                                                msg.senderAvatarIndex,
+                                                msg.senderUniqueId
+                                            )
                                         }
                                     }
                                 },
@@ -367,7 +374,7 @@ fun ChatRoomScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("room_back_button")) {
+                    IconButton(onClick = { handleGracefulExit() }, modifier = Modifier.testTag("room_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },

@@ -1,5 +1,6 @@
 package com.example.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -27,7 +28,9 @@ import com.example.data.PrivateMessage
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.BannerAdView
+import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 
@@ -77,6 +80,17 @@ fun PrivateChatScreen(
     var showUnfollowConfirm by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("Abusive or unwanted messages") }
     var selectedPrivateMsgForOptions by remember { mutableStateOf<PrivateMessage?>(null) }
+    var showExitInterstitial by remember { mutableStateOf(false) }
+
+    fun handleGracefulExit() {
+        if (AdMobConfig.shouldShowExitInterstitial()) {
+            showExitInterstitial = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler { handleGracefulExit() }
 
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -89,6 +103,15 @@ fun PrivateChatScreen(
             snackbarHostState.showSnackbar(it)
             viewModel.clearBannerMessage()
         }
+    }
+
+    if (showExitInterstitial) {
+        InterstitialAdDialog(
+            onDismiss = {
+                showExitInterstitial = false
+                onBack()
+            }
+        )
     }
 
     if (showReportDialog) {
@@ -240,7 +263,7 @@ fun PrivateChatScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("private_back_button")) {
+                    IconButton(onClick = { handleGracefulExit() }, modifier = Modifier.testTag("private_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },

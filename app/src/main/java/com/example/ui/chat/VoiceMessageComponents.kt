@@ -455,7 +455,8 @@ fun VoiceChatInputBar(
     playbackController: VoicePlaybackController,
     onSendText: (String) -> Unit,
     onSendVoice: (audioBase64: String, durationSec: Long) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    enabled: Boolean = true
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -502,10 +503,11 @@ fun VoiceChatInputBar(
                         .testTag(inputTestTag),
                     shape = RoundedCornerShape(24.dp),
                     maxLines = 3,
+                    enabled = enabled,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            if (inputText.isNotBlank()) {
+                            if (enabled && inputText.isNotBlank()) {
                                 onSendText(inputText)
                             }
                         }
@@ -515,6 +517,7 @@ fun VoiceChatInputBar(
                 val hasText = inputText.isNotBlank()
                 IconButton(
                     onClick = {
+                        if (!enabled) return@IconButton
                         if (hasText) {
                             onSendText(inputText)
                         } else {
@@ -529,6 +532,7 @@ fun VoiceChatInputBar(
                             }
                         }
                     },
+                    enabled = enabled,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)

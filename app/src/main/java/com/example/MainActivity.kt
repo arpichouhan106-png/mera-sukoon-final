@@ -49,6 +49,8 @@ import com.example.data.GUPSHUP_ROOM_TITLE
 import com.example.data.GuestSessionStore
 import com.example.data.MeraSukoonRepository
 import com.example.data.PrivateChat
+import com.example.data.SavedAccount
+import com.example.data.SavedAccountsStore
 import com.example.data.ThemePreferences
 import com.example.data.UiState
 import com.example.ui.FollowConnectionItem
@@ -62,6 +64,9 @@ import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
+import com.example.ui.settings.CommunityRulesScreen
+import com.example.ui.settings.PrivacyPolicyScreen
+import com.example.ui.settings.SettingsScreen
 import com.example.ui.splash.AnimatedSplashScreen
 import com.example.ui.theme.MeraSukoonTheme
 import com.google.firebase.Firebase
@@ -147,11 +152,10 @@ class MainActivity : ComponentActivity() {
         val themePrefs = ThemePreferences(applicationContext)
 
         setContent {
-            val savedDarkPref by themePrefs.isDarkMode.collectAsStateWithLifecycle(initialValue = null)
-            val appLanguage by themePrefs.appLanguage.collectAsStateWithLifecycle(initialValue = "Hinglish")
+            val savedDarkPref by themePrefs.isDarkMode.collectAsStateWithLifecycle()
+            val appLanguage by themePrefs.appLanguage.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = savedDarkPref ?: systemDark
-            val coroutineScope = rememberCoroutineScope()
 
             MeraSukoonTheme(darkTheme = isDarkTheme) {
                 Crossfade(
@@ -167,15 +171,11 @@ class MainActivity : ComponentActivity() {
                         AppContent(
                             isDarkTheme = isDarkTheme,
                             onToggleTheme = {
-                                coroutineScope.launch {
-                                    themePrefs.setDarkMode(!isDarkTheme)
-                                }
+                                themePrefs.setDarkMode(!isDarkTheme)
                             },
                             appLanguage = appLanguage,
                             onSelectLanguage = { lang ->
-                                coroutineScope.launch {
-                                    themePrefs.setAppLanguage(lang)
-                                }
+                                themePrefs.setAppLanguage(lang)
                             }
                         )
                     }
@@ -209,17 +209,24 @@ fun AppContent(
     val user = currentUser
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val appScope = rememberCoroutineScope()
     val guestStore = remember(context) { GuestSessionStore(context) }
+    val savedAccountsStore = remember(context) { SavedAccountsStore(context) }
+    val savedAccounts by savedAccountsStore.savedAccounts.collectAsStateWithLifecycle()
 
     var isGuestMode by remember { mutableStateOf(user == null && guestStore.isGuestActive()) }
+    var guestSessionNonce by remember { mutableIntStateOf(0) }
     var loginInfoBanner by remember { mutableStateOf<String?>(null) }
+    var lastObservedUserUid by remember { mutableStateOf(user?.uid) }
 
-    // If Google user signs in while in guest mode, automatically leave guest mode
-    // (pendingMigrationGuestId remains set so MeraSukoonViewModel transfers old guest chats)
+    // If Google user signs in or switches to a different Google UID, automatically leave guest mode
     LaunchedEffect(user?.uid) {
-        if (user != null) {
+        val currentUid = user?.uid
+        if (currentUid != null && currentUid != lastObservedUserUid) {
             isGuestMode = false
         }
+        lastObservedUserUid = currentUid
     }
 
     if (user == null && !isGuestMode) {
@@ -232,20 +239,46 @@ fun AppContent(
                 loginInfoBanner = null
                 guestStore.setGuestActive(true)
                 isGuestMode = true
+                guestSessionNonce++
             }
         )
     } else {
-        val guestSessionId = remember(guestStore) { guestStore.getOrCreateGuestId() }
-        val sessionKey = user?.uid ?: guestSessionId
+        val guestSessionId = remember(guestStore, guestSessionNonce) { guestStore.getOrCreateGuestId() }
+        val sessionKey = if (isGuestMode && user == null) {
+            guestSessionId
+        } else {
+            user?.uid ?: guestSessionId
+        }
         key(sessionKey) {
             AuthenticatedApp(
-                user = user,
+                user = if (isGuestMode && user == null) null else user,
                 isGuestMode = user == null && isGuestMode,
                 guestStore = guestStore,
+                savedAccountsStore = savedAccountsStore,
+                savedAccounts = savedAccounts,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
+                onSwitchToGuestAccount = { targetGuestId ->
+                    guestStore.switchToGuestId(targetGuestId)
+                    isGuestMode = true
+                    guestSessionNonce++
+                    if (user != null) {
+                        signOutUser(credentialManager, appScope, context = context)
+                    }
+                },
+                onAddNewGuestAccount = {
+                    guestStore.createNewGuestSession()
+                    isGuestMode = true
+                    guestSessionNonce++
+                    if (user != null) {
+                        signOutUser(credentialManager, appScope, context = context)
+                    }
+                },
+                onGoogleAccountSelected = {
+                    isGuestMode = false
+                },
                 onExitToLogin = { banner ->
                     guestStore.setGuestActive(false)
                     isGuestMode = false
@@ -261,10 +294,15 @@ private fun AuthenticatedApp(
     user: FirebaseUser?,
     isGuestMode: Boolean,
     guestStore: GuestSessionStore,
+    savedAccountsStore: SavedAccountsStore,
+    savedAccounts: List<SavedAccount>,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     appLanguage: String,
     onSelectLanguage: (String) -> Unit,
+    onSwitchToGuestAccount: (String) -> Unit,
+    onAddNewGuestAccount: () -> Unit,
+    onGoogleAccountSelected: (String) -> Unit,
     onExitToLogin: (String?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -298,6 +336,31 @@ private fun AuthenticatedApp(
     val showInitialProfileSetup by viewModel.showInitialProfileSetup.collectAsStateWithLifecycle()
     val profileState by viewModel.myPublicProfile.collectAsStateWithLifecycle()
     val myProfile = (profileState as? UiState.Success)?.data
+
+    // Keep the multi-account list synced with the active profile
+    LaunchedEffect(
+        myProfile?.userId,
+        myProfile?.nickname,
+        myProfile?.uniqueId,
+        myProfile?.avatarIndex,
+        myProfile?.avatarBase64,
+        isGuestMode,
+        user?.email
+    ) {
+        val profile = myProfile ?: return@LaunchedEffect
+        val accountUid = profile.userId.ifBlank { sessionKey }
+        savedAccountsStore.upsertAccount(
+            SavedAccount(
+                uid = accountUid,
+                isGuest = isGuestMode || user == null,
+                nickname = profile.nickname.ifBlank { "Dost" },
+                uniqueId = profile.uniqueId.ifBlank { "#SUK0000" },
+                avatarIndex = profile.avatarIndex,
+                avatarBase64 = profile.avatarBase64,
+                email = if (isGuestMode) "" else user?.email.orEmpty()
+            )
+        )
+    }
 
     if (isCheckingBootstrap || profileState is UiState.Loading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -395,6 +458,9 @@ private fun AuthenticatedApp(
                 },
                 onOpenProfileSettings = {
                     navController.navigate("profile_settings")
+                },
+                onOpenSettings = {
+                    navController.navigate("settings")
                 }
             )
         }
@@ -432,26 +498,101 @@ private fun AuthenticatedApp(
                 onEditProfile = {
                     navController.navigate("edit_profile")
                 },
+                onUnlockVipFrame = {
+                    viewModel.unlockGoldenVipFrame()
+                },
                 onSignOut = {
                     viewModel.setOnline(false)
                     if (isGuestMode) {
                         onExitToLogin(null)
                     } else {
-                        signOutUser(credentialManager, scope)
+                        signOutUser(credentialManager, scope, context = context)
                     }
                 },
                 onDeleteAccount = {
                     viewModel.deleteMyAccount(
                         onFinishSignOut = {
                             if (!isGuestMode) {
-                                signOutUser(credentialManager, scope)
+                                signOutUser(credentialManager, scope, context = context)
                             }
                         },
                         onCompleted = { msg ->
+                            savedAccountsStore.removeAccount(sessionKey)
                             onExitToLogin(msg)
                         }
                     )
                 },
+                onBack = { navController.popBackStack() },
+                onOpenSettings = {
+                    navController.navigate("settings")
+                }
+            )
+        }
+
+        composable("settings") {
+            val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
+            SettingsScreen(
+                currentUid = sessionKey,
+                currentProfile = myProfile,
+                isGuestMode = isGuestMode,
+                savedAccounts = savedAccounts,
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = onToggleTheme,
+                appLanguage = appLanguage,
+                onSelectLanguage = onSelectLanguage,
+                isDeletingAccount = isDeletingAccount,
+                onSwitchToGuestAccount = { targetGuestId ->
+                    viewModel.setOnline(false)
+                    onSwitchToGuestAccount(targetGuestId)
+                },
+                onAddNewGuestAccount = {
+                    viewModel.setOnline(false)
+                    onAddNewGuestAccount()
+                },
+                onGoogleAccountAuthenticated = { uid ->
+                    onGoogleAccountSelected(uid)
+                },
+                onOpenCommunityRules = {
+                    navController.navigate("community_rules")
+                },
+                onOpenPrivacyPolicy = {
+                    navController.navigate("privacy_policy")
+                },
+                onSignOut = {
+                    viewModel.setOnline(false)
+                    if (isGuestMode) {
+                        onExitToLogin(null)
+                    } else {
+                        signOutUser(credentialManager, scope, context = context)
+                    }
+                },
+                onDeleteAccount = {
+                    viewModel.deleteMyAccount(
+                        onFinishSignOut = {
+                            if (!isGuestMode) {
+                                signOutUser(credentialManager, scope, context = context)
+                            }
+                        },
+                        onCompleted = { msg ->
+                            savedAccountsStore.removeAccount(sessionKey)
+                            onExitToLogin(msg)
+                        }
+                    )
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("community_rules") {
+            CommunityRulesScreen(
+                appLanguage = appLanguage,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("privacy_policy") {
+            PrivacyPolicyScreen(
+                appLanguage = appLanguage,
                 onBack = { navController.popBackStack() }
             )
         }
@@ -501,10 +642,11 @@ private fun AuthenticatedApp(
                     viewModel.deleteMyAccount(
                         onFinishSignOut = {
                             if (!isGuestMode) {
-                                signOutUser(credentialManager, scope)
+                                signOutUser(credentialManager, scope, context = context)
                             }
                         },
                         onCompleted = { msg ->
+                            savedAccountsStore.removeAccount(sessionKey)
                             onExitToLogin(msg)
                         }
                     )

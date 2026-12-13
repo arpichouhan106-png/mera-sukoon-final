@@ -13,6 +13,7 @@
         "avatarIndex": { "type": "integer", "description": "Built-in avatar index 0..6" },
         "avatarBase64": { "type": "string", "description": "Optional compressed custom avatar" },
         "online": { "type": "boolean", "description": "Online presence flag" },
+        "vipFrameUntilMs": { "type": "integer", "description": "Epoch ms until 24h Golden VIP Profile Frame expires" },
         "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update" }
@@ -32,6 +33,9 @@
         "extraMessagesUnlocked": { "type": "boolean" },
         "dailyAiCount": { "type": "integer" },
         "dailyAiDate": { "type": "string" },
+        "dailyStoryPostDate": { "type": "string" },
+        "dailyPostCount": { "type": "integer" },
+        "extraPostBonus": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -140,6 +144,8 @@
         "senderRole": { "type": "string", "enum": ["USER", "AI", "OWNER"] },
         "style": { "type": "string" },
         "text": { "type": "string" },
+        "audioBase64": { "type": "string", "description": "Optional compressed M4A audio in Base64" },
+        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 15)" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "senderId", "senderName", "senderRole", "text", "createdAt"]
@@ -158,6 +164,48 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "reportedUserId", "reportedUserName", "contextType", "contextId", "reason", "createdAt"]
+    },
+    "StoryItem": {
+      "title": "StoryItem",
+      "description": "24-hour personal story stored with compressed Base64 image or text card",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUniqueId": { "type": "string" },
+        "authorAvatarIndex": { "type": "integer" },
+        "authorAvatarBase64": { "type": "string" },
+        "authorVipUntilMs": { "type": "integer" },
+        "storyType": { "type": "string", "enum": ["PHOTO", "TEXT"] },
+        "imageBase64": { "type": "string" },
+        "caption": { "type": "string" },
+        "bgStyleIndex": { "type": "integer" },
+        "visibility": { "type": "string", "enum": ["EVERYONE", "FOLLOWERS"] },
+        "allowedViewerIds": { "type": "array" },
+        "viewerIds": { "type": "array" },
+        "createdAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "authorUniqueId", "authorAvatarIndex", "storyType", "caption", "bgStyleIndex", "visibility", "allowedViewerIds", "viewerIds", "createdAtMs", "expiresAtMs", "createdAt"]
+    },
+    "DilKiBaatPost": {
+      "title": "DilKiBaatPost",
+      "description": "Anonymous confession wall post shown as Ek Anjaan Saathi",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "displayAlias": { "type": "string" },
+        "text": { "type": "string" },
+        "category": { "type": "string" },
+        "heartUserIds": { "type": "array" },
+        "hugUserIds": { "type": "array" },
+        "sparkleUserIds": { "type": "array" },
+        "goldHighlightUntilMs": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "displayAlias", "text", "category", "heartUserIds", "hugUserIds", "sparkleUserIds", "goldHighlightUntilMs", "createdAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -196,6 +244,14 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/UserReport" },
       "description": "Abuse/safety reports for moderation"
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryItem" },
+      "description": "24-hour personal stories"
+    },
+    "/confessions/{confessionId}": {
+      "schema": { "$ref": "#/entities/DilKiBaatPost" },
+      "description": "Dil Ki Baat anonymous confession wall posts"
     }
   }
 }

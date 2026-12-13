@@ -48,14 +48,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object AdMobConfig {
-    const val APP_ID = "ca-app-pub-3864474052773685~7236698355"
-    const val BANNER_AD_UNIT_ID = "ca-app-pub-3864474052773685/7615525193"
-    const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3864474052773685/9487457178"
-    const val REWARDED_AD_UNIT_ID = "ca-app-pub-3864474052773685/8234260263"
+    const val APP_ID = "ca-app-pub-3940256099942544~3347511713"
+    const val BANNER_AD_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
+    const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+    const val REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
 
     @Volatile
     private var initialized = false
     private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var exitNavigationCounter = 0
 
     fun initializeSafely(context: Context) {
         if (initialized) return
@@ -70,6 +71,12 @@ object AdMobConfig {
             }
         }
     }
+
+    @Synchronized
+    fun shouldShowExitInterstitial(): Boolean {
+        exitNavigationCounter++
+        return exitNavigationCounter % 4 == 0
+    }
 }
 
 @Composable
@@ -83,17 +90,19 @@ fun BannerAdView(modifier: Modifier = Modifier) {
             .testTag("banner_ad_view")
     ) {
         if (!adFailed) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (adLoaded) 54.dp else 0.dp),
+                    .height(if (adLoaded) 60.dp else 0.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val widthDp = maxWidth.value.toInt().coerceAtLeast(320)
                 AndroidView(
                     factory = { ctx ->
                         AdView(ctx).apply {
                             try {
-                                setAdSize(AdSize.BANNER)
+                                val adaptiveSize = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(ctx, widthDp)
+                                setAdSize(adaptiveSize)
                                 adUnitId = AdMobConfig.BANNER_AD_UNIT_ID
                                 adListener = object : AdListener() {
                                     override fun onAdLoaded() {

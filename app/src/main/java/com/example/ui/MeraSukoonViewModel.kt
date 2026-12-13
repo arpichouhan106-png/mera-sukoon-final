@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatHelper
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
+import com.example.data.DilKiBaatPost
 import com.example.data.FREE_DAILY_AI_LIMIT
+import com.example.data.FREE_DAILY_POST_LIMIT
 import com.example.data.GuestSessionStore
 import com.example.data.HostChatMessage
 import com.example.data.HostChatThread
@@ -15,6 +17,7 @@ import com.example.data.OWNER_EMAIL
 import com.example.data.PrivateChat
 import com.example.data.PrivateMessage
 import com.example.data.RoomMessage
+import com.example.data.StoryItem
 import com.example.data.UiState
 import com.example.data.UserPrivateInfo
 import com.example.data.UserPublicProfile
@@ -241,6 +244,12 @@ class MeraSukoonViewModel(
 
     val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
         repository.observeChatRequests().toUiStateFlow()
+
+    val activeStories: StateFlow<UiState<List<StoryItem>>> =
+        repository.observeActiveStories().toUiStateFlow(UiState.Success(emptyList()))
+
+    val confessions: StateFlow<UiState<List<DilKiBaatPost>>> =
+        repository.observeConfessions().toUiStateFlow()
 
     private val _optimisticRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
     private val _optimisticPrivateMessages = MutableStateFlow<Map<String, List<PrivateMessage>>>(emptyMap())
@@ -937,12 +946,76 @@ class MeraSukoonViewModel(
             }
 
             val mode = sendRes.getOrDefault("AI")
-            val sentTimestamp = System.currentTimeMillis()
             val historySnapshot = ((myHostMessages.value as? UiState.Success)?.data ?: emptyList())
                 .map { it.senderRole to it.text }
 
             if (mode == "AI") {
-                generateAndSaveAiReply(style, trimmed, historySnapshot, priv)
+                generateAndSaveAiReply(style, trimmed, historySnapshot, priv, audioBase64 = null)
+            }
+        }
+    }
+
+    fun sendDilSeVoiceMessage(
+        style: String,
+        audioBase64: String,
+        durationSec: Long,
+        onNeedRewardAd: () -> Unit,
+        onSent: () -> Unit = {}
+    ) {
+        val safeDuration = durationSec.coerceIn(1L, 15L)
+        if (audioBase64.isBlank() || audioBase64.length > 120_000) {
+            _statusBannerMessage.value = "Voice note 15 seconds ke andar honi chahiye."
+            return
+        }
+        if (remainingFreeMessagesToday() <= 0) {
+            onNeedRewardAd()
+            return
+        }
+
+        val myProfile = effectiveProfile()
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data
+        val messageId = UUID.randomUUID().toString()
+        val label = "🎤 Voice message (${formatAudioDuration(safeDuration)})"
+        val optimisticUserMsg = HostChatMessage(
+            id = messageId,
+            userId = currentUserId,
+            senderId = currentUserId,
+            senderName = myProfile.nickname.ifBlank { "Dost" },
+            senderRole = "USER",
+            style = style,
+            text = label,
+            audioBase64 = audioBase64,
+            durationSec = safeDuration,
+            createdAt = Timestamp.now()
+        )
+        _optimisticHostMessages.value = _optimisticHostMessages.value + optimisticUserMsg
+        onSent()
+
+        viewModelScope.launch {
+            val sendRes = repository.sendUserHostMessage(
+                myProfile = myProfile,
+                style = style,
+                rawText = label,
+                messageId = messageId,
+                audioBase64 = audioBase64,
+                durationSec = safeDuration
+            )
+            if (sendRes.isFailure) {
+                Log.w(TAG, "Host voice message Firestore save warning", sendRes.exceptionOrNull())
+            }
+
+            val mode = sendRes.getOrDefault("AI")
+            val historySnapshot = ((myHostMessages.value as? UiState.Success)?.data ?: emptyList())
+                .map { it.senderRole to it.text }
+
+            if (mode == "AI") {
+                generateAndSaveAiReply(
+                    style = style,
+                    userMessage = label,
+                    historySnapshot = historySnapshot,
+                    priv = priv,
+                    audioBase64 = audioBase64
+                )
             }
         }
     }
@@ -951,7 +1024,8 @@ class MeraSukoonViewModel(
         style: String,
         userMessage: String,
         historySnapshot: List<Pair<String, String>>,
-        priv: UserPrivateInfo?
+        priv: UserPrivateInfo?,
+        audioBase64: String? = null
     ) {
         _isAiGenerating.value = true
         _aiErrorMessage.value = null
@@ -961,6 +1035,7 @@ class MeraSukoonViewModel(
                 styleLabel = style,
                 userMessage = userMessage,
                 historyPairs = historySnapshot,
+                audioBase64 = audioBase64,
                 onChunk = { accumulated ->
                     _streamingAiText.value = accumulated
                 }
@@ -1078,6 +1153,254 @@ class MeraSukoonViewModel(
             } finally {
                 _isDeletingAccount.value = false
             }
+        }
+    }
+
+    // --- 24-Hour Personal Stories & Dil Ki Baat Quota / Rewards / VIP Frame ---
+
+    fun remainingDailyPostsAndStories(): Int {
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data ?: return FREE_DAILY_POST_LIMIT
+        val today = repository.todayDateString()
+        val isSameDay = priv.dailyStoryPostDate == today
+        val used = if (isSameDay) priv.dailyPostCount.toInt() else 0
+        val bonus = if (isSameDay) priv.extraPostBonus.toInt() else 0
+        return ((FREE_DAILY_POST_LIMIT + bonus) - used).coerceAtLeast(0)
+    }
+
+    fun hasActiveVipFrame(): Boolean {
+        val profile = (myPublicProfile.value as? UiState.Success)?.data ?: return false
+        return profile.hasActiveVipFrame()
+    }
+
+    fun vipFrameUntilMs(): Long {
+        return (myPublicProfile.value as? UiState.Success)?.data?.vipFrameUntilMs ?: 0L
+    }
+
+    private fun acceptedFollowerIds(): List<String> {
+        val acceptedChats = (privateChats.value as? UiState.Success)?.data.orEmpty()
+        return acceptedChats.mapNotNull { chat ->
+            val other = if (chat.user1Id == currentUserId) chat.user2Id else chat.user1Id
+            other.takeIf { it.isNotBlank() && it != currentUserId }
+        }.distinct()
+    }
+
+    fun postPhotoStory(
+        imageBase64: String,
+        caption: String,
+        visibility: String,
+        onNeedRewardAd: () -> Unit,
+        onPosted: () -> Unit
+    ) {
+        if (remainingDailyPostsAndStories() <= 0) {
+            onNeedRewardAd()
+            return
+        }
+        val myProfile = effectiveProfile()
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data
+        val allowedIds = if (visibility == "FOLLOWERS") acceptedFollowerIds() else emptyList()
+        viewModelScope.launch {
+            repository.createStory(
+                myProfile = myProfile,
+                storyType = "PHOTO",
+                imageBase64 = imageBase64,
+                caption = caption,
+                bgStyleIndex = 0L,
+                visibility = visibility,
+                allowedViewerIds = allowedIds
+            ).onSuccess {
+                repository.incrementDailyStoryOrPostCount(priv)
+                _statusBannerMessage.value = "Aapki 24-hour Story post ho gayi! ✨"
+                onPosted()
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Story post nahi ho saki."
+            }
+        }
+    }
+
+    fun postTextStory(
+        caption: String,
+        bgStyleIndex: Long,
+        visibility: String,
+        onNeedRewardAd: () -> Unit,
+        onPosted: () -> Unit
+    ) {
+        if (remainingDailyPostsAndStories() <= 0) {
+            onNeedRewardAd()
+            return
+        }
+        val myProfile = effectiveProfile()
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data
+        val allowedIds = if (visibility == "FOLLOWERS") acceptedFollowerIds() else emptyList()
+        viewModelScope.launch {
+            repository.createStory(
+                myProfile = myProfile,
+                storyType = "TEXT",
+                imageBase64 = null,
+                caption = caption,
+                bgStyleIndex = bgStyleIndex,
+                visibility = visibility,
+                allowedViewerIds = allowedIds
+            ).onSuccess {
+                repository.incrementDailyStoryOrPostCount(priv)
+                _statusBannerMessage.value = "Aapki 24-hour Shayari / Text Story post ho gayi! ✨"
+                onPosted()
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Story post nahi ho saki."
+            }
+        }
+    }
+
+    fun markStoryViewed(story: StoryItem) {
+        if (currentUserId in story.viewerIds) return
+        viewModelScope.launch {
+            repository.markStoryViewed(story.id)
+        }
+    }
+
+    fun deleteStory(storyId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteStory(storyId)
+                .onSuccess {
+                    _statusBannerMessage.value = "Story delete ho gayi."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Story delete nahi ho saki."
+                }
+        }
+    }
+
+    fun replyToStory(story: StoryItem, replyText: String, onDone: () -> Unit = {}) {
+        val trimmed = replyText.trim()
+        if (trimmed.isEmpty() || story.authorId == currentUserId) return
+        if (ProfanityFilter.containsProfanity(trimmed)) {
+            _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein."
+            return
+        }
+        val (status, _) = connectionStateFor(story.authorId)
+        val myProfile = effectiveProfile()
+        val targetProfile = UserPublicProfile(
+            userId = story.authorId,
+            nickname = story.authorName,
+            uniqueId = story.authorUniqueId,
+            avatarIndex = story.authorAvatarIndex,
+            avatarBase64 = story.authorAvatarBase64
+        )
+        viewModelScope.launch {
+            if (status == ConnectionStatus.ACCEPTED) {
+                repository.createOrGetPrivateChat(myProfile, targetProfile)
+                    .onSuccess { chatId ->
+                        val participants = listOf(currentUserId, story.authorId).sorted()
+                        val msgText = "Story reply: \"$trimmed\""
+                        repository.sendPrivateMessage(chatId, participants, myProfile, msgText)
+                            .onSuccess {
+                                _statusBannerMessage.value = "${story.authorName} ko story reply bhej diya gaya! 💬"
+                                onDone()
+                            }
+                            .onFailure { err ->
+                                _statusBannerMessage.value = err.localizedMessage ?: "Reply nahi bheja ja saka."
+                            }
+                    }
+                    .onFailure { err ->
+                        _statusBannerMessage.value = err.localizedMessage ?: "Chat open nahi ho saki."
+                    }
+            } else if (status == ConnectionStatus.NONE) {
+                repository.sendChatRequest(myProfile, targetProfile)
+                    .onSuccess {
+                        _statusBannerMessage.value = "${story.authorName} ko Follow Request bheji gayi hai. Accept hone par aap reply chat kar sakte hain!"
+                        onDone()
+                    }
+                    .onFailure { err ->
+                        _statusBannerMessage.value = err.localizedMessage ?: "Request nahi bheji ja saki."
+                    }
+            } else {
+                _statusBannerMessage.value = "Aapki Follow Request abhi pending hai — accept hone par story reply chat khul jayegi."
+            }
+        }
+    }
+
+    fun postConfession(
+        text: String,
+        category: String,
+        onNeedRewardAd: () -> Unit,
+        onPosted: () -> Unit
+    ) {
+        if (remainingDailyPostsAndStories() <= 0) {
+            onNeedRewardAd()
+            return
+        }
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            repository.createConfession(text, category)
+                .onSuccess {
+                    repository.incrementDailyStoryOrPostCount(priv)
+                    _statusBannerMessage.value = "Aapki Dil Ki Baat anonymously share ho gayi! ✨"
+                    onPosted()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Post share nahi ho saki."
+                }
+        }
+    }
+
+    fun toggleConfessionReaction(post: DilKiBaatPost, reactionType: String) {
+        val (field, active) = when (reactionType) {
+            "HEART" -> "heartUserIds" to (currentUserId in post.heartUserIds)
+            "HUG" -> "hugUserIds" to (currentUserId in post.hugUserIds)
+            else -> "sparkleUserIds" to (currentUserId in post.sparkleUserIds)
+        }
+        viewModelScope.launch {
+            repository.toggleConfessionReaction(post.id, field, active)
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reaction update failed."
+                }
+        }
+    }
+
+    fun highlightConfessionGold(confessionId: String) {
+        viewModelScope.launch {
+            repository.highlightConfessionGold(confessionId)
+                .onSuccess {
+                    _statusBannerMessage.value = "✨ Aapki post 2 hours ke liye Gold me top par highlight ho gayi!"
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Highlight failed."
+                }
+        }
+    }
+
+    fun deleteConfession(confessionId: String) {
+        viewModelScope.launch {
+            repository.deleteConfession(confessionId)
+                .onSuccess { _statusBannerMessage.value = "Post delete ho gayi." }
+                .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Delete failed." }
+        }
+    }
+
+    fun unlockExtraDailyPostsReward(onUnlocked: () -> Unit = {}) {
+        val priv = (myPrivateInfo.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            repository.grantExtraDailyPostsReward(priv)
+                .onSuccess {
+                    _statusBannerMessage.value = "🎉 +3 Extra Stories / Dil Ki Baat posts unlocked for today!"
+                    onUnlocked()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reward unlock failed."
+                }
+        }
+    }
+
+    fun unlockGoldenVipFrame(onUnlocked: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.unlockVipProfileFrame()
+                .onSuccess {
+                    _statusBannerMessage.value = "👑 24-Hour Golden VIP Profile Frame Unlocked!"
+                    onUnlocked()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "VIP frame unlock failed."
+                }
         }
     }
 }

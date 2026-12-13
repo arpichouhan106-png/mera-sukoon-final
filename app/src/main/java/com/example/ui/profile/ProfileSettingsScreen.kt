@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.foundation.shape.CircleShape
@@ -70,11 +71,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
+import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CommunityRulesDialog
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.components.PrivacyPolicyDialog
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Star
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,17 +95,29 @@ fun ProfileSettingsScreen(
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
     onRemoveConnection: (FollowConnectionItem) -> Unit,
     onEditProfile: () -> Unit,
+    onUnlockVipFrame: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
+    val hasVipFrame = profile?.hasActiveVipFrame() == true
     var showRulesDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
+    var showVipRewardAdDialog by remember { mutableStateOf(false) }
     var activeConnectionModalTitle by remember { mutableStateOf<String?>(null) }
+
+    if (showVipRewardAdDialog) {
+        RewardedVideoAdDialog(
+            rewardTitle = "Watch 1 Ad to Unlock 24-Hour Golden VIP Profile Frame 👑",
+            onRewardEarned = { onUnlockVipFrame() },
+            onDismiss = { showVipRewardAdDialog = false }
+        )
+    }
 
     if (showGuestGoogleDialog) {
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
@@ -221,10 +237,22 @@ fun ProfileSettingsScreen(
                         )
                     }
                 },
+                actions = {
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("profile_header_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings"
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
+                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary
                 )
             )
         }
@@ -275,7 +303,8 @@ fun ProfileSettingsScreen(
                                     avatarBase64 = profile?.avatarBase64,
                                     size = 82.dp,
                                     showOnlineDot = true,
-                                    isOnline = true
+                                    isOnline = true,
+                                    isVip = hasVipFrame
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
@@ -391,6 +420,54 @@ fun ProfileSettingsScreen(
                                     text = "Edit Profile (Nickname, @Username & DP)",
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (hasVipFrame) Color(0xFFFFB300).copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFA000),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = if (hasVipFrame) "👑 Golden VIP Frame Active!" else "24h Golden VIP Frame 👑",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (hasVipFrame) Color(0xFFD48806) else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (hasVipFrame) "Aapki DP par 24 ghante tak Golden VIP ring chamak rahi hai" else "1 Rewarded Ad dekhkar 24h Golden VIP DP frame paayein",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (!hasVipFrame) {
+                                        TextButton(
+                                            onClick = { showVipRewardAdDialog = true },
+                                            modifier = Modifier.testTag("unlock_vip_frame_button")
+                                        ) {
+                                            Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Unlock Free", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

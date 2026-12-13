@@ -1,5 +1,10 @@
 package com.example.ui.home
 
+import android.app.Activity
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.text.input.ImeAction
@@ -24,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,14 +45,17 @@ import com.example.data.PUBLIC_CHAT_ROOMS
 import com.example.data.PrivateChat
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
+import com.example.data.appStringsFor
 import com.example.ui.MeraSukoonViewModel
-import com.example.ui.ads.InterstitialAdDialog
+import com.example.ui.ads.BannerAdView
 import com.example.ui.components.AvatarBadge
-import com.example.ui.components.CommunityRulesDialog
-import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.components.GuestGoogleGateDialog
-import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.confessions.DilKiBaatTab
+import com.example.ui.stories.StoriesBar
+import com.example.ui.stories.StoryCreatorDialog
+import com.example.ui.stories.StoryViewerDialog
+import com.example.ui.stories.groupStoriesByAuthor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,10 +69,30 @@ fun HomeScreen(
     onOpenPrivateChat: (String, String, String, Long, String) -> Unit,
     onOpenAiChat: (String?) -> Unit,
     onOpenHostPanel: () -> Unit,
-    onOpenProfileSettings: () -> Unit
+    onOpenProfileSettings: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
-    // Tab 0: GupShup Room | Tab 1: Dil Se Sukoon | Tab 2: Meri Chats
+    val context = LocalContext.current
+    val strings = remember(appLanguage) { appStringsFor(appLanguage) }
+
+    // Tab 0: GupShup Room | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: Meri Chats
     var selectedTab by remember { mutableIntStateOf(0) }
+    var lastBackPressTime by remember { mutableLongStateOf(0L) }
+
+    BackHandler {
+        if (selectedTab != 0) {
+            selectedTab = 0
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBackPressTime <= 2000L) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackPressTime = now
+                Toast.makeText(context, strings.pressBackAgainToExit, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val profileState by viewModel.myPublicProfile.collectAsState()
     val privateChatsState by viewModel.privateChats.collectAsState()
     val chatRequestsState by viewModel.chatRequests.collectAsState()
@@ -81,7 +109,6 @@ fun HomeScreen(
         it.status == "PENDING" && it.requesterId == viewModel.currentUserId && it.receiverId !in blockedIds
     }
 
-    var showRulesDialog by remember { mutableStateOf(false) }
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var confirmActionDialog by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
@@ -93,7 +120,9 @@ fun HomeScreen(
         }
     }
 
-    var pendingNavigationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val activeStoriesState by viewModel.activeStories.collectAsState()
+    var showStoryCreator by remember { mutableStateOf(false) }
+    var viewerInitialGroupIndex by remember { mutableStateOf<Int?>(null) }
 
     // Name or Username/ID Search state
     var searchIdQuery by remember { mutableStateOf("") }
@@ -121,13 +150,6 @@ fun HomeScreen(
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
     }
 
-    if (showRulesDialog) {
-        CommunityRulesDialog(
-            selectedLanguage = appLanguage,
-            onDismiss = { showRulesDialog = false }
-        )
-    }
-
     confirmActionDialog?.let { (message, action) ->
         AlertDialog(
             onDismissRequest = { confirmActionDialog = null },
@@ -152,13 +174,45 @@ fun HomeScreen(
         )
     }
 
-    if (pendingNavigationAction != null) {
-        InterstitialAdDialog(
-            onDismiss = {
-                val action = pendingNavigationAction
-                pendingNavigationAction = null
-                action?.invoke()
-            }
+    val visibleStories = ((activeStoriesState as? UiState.Success)?.data.orEmpty())
+        .filter { it.authorId !in blockedIds }
+    val storyGroups = remember(visibleStories, viewModel.currentUserId) {
+        groupStoriesByAuthor(visibleStories, viewModel.currentUserId)
+    }
+
+    if (showStoryCreator) {
+        @Suppress("UNUSED_VARIABLE")
+        val privForQuota = (privateInfoState as? UiState.Success)?.data
+        StoryCreatorDialog(
+            remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
+            onPostPhotoStory = { b64, caption, visibility, onNeedAd, onDone ->
+                viewModel.postPhotoStory(b64, caption, visibility, onNeedAd, onDone)
+            },
+            onPostTextStory = { caption, bgIdx, visibility, onNeedAd, onDone ->
+                viewModel.postTextStory(caption, bgIdx, visibility, onNeedAd, onDone)
+            },
+            onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },
+            onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+            onDismiss = { showStoryCreator = false }
+        )
+    }
+
+    viewerInitialGroupIndex?.let { initialIdx ->
+        StoryViewerDialog(
+            storyGroups = storyGroups,
+            initialGroupIndex = initialIdx,
+            currentUserId = viewModel.currentUserId,
+            onMarkViewed = { story -> viewModel.markStoryViewed(story) },
+            onReplyToStory = { story, replyText, onDone ->
+                viewModel.replyToStory(story, replyText, onDone)
+            },
+            onDeleteStory = { storyId, onDone ->
+                viewModel.deleteStory(storyId, onDone)
+            },
+            onFetchViewerProfile = { uid, cb ->
+                viewModel.fetchUserProfile(uid, cb)
+            },
+            onClose = { viewerInitialGroupIndex = null }
         )
     }
 
@@ -218,15 +272,13 @@ fun HomeScreen(
                                     onClick = {
                                         searchResultUser = null
                                         viewModel.startPrivateChatWith(foundUser) { chatId ->
-                                            pendingNavigationAction = {
-                                                onOpenPrivateChat(
-                                                    chatId,
-                                                    foundUser.userId,
-                                                    foundUser.nickname,
-                                                    foundUser.avatarIndex,
-                                                    foundUser.uniqueId
-                                                )
-                                            }
+                                            onOpenPrivateChat(
+                                                chatId,
+                                                foundUser.userId,
+                                                foundUser.nickname,
+                                                foundUser.avatarIndex,
+                                                foundUser.uniqueId
+                                            )
                                         }
                                     },
                                     modifier = Modifier
@@ -355,6 +407,16 @@ fun HomeScreen(
                     }
 
                     IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("home_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = strings.settingsTitle
+                        )
+                    }
+
+                    IconButton(
                         onClick = onOpenProfileSettings,
                         modifier = Modifier.testTag("edit_profile_icon_button")
                     ) {
@@ -363,7 +425,8 @@ fun HomeScreen(
                             avatarBase64 = myProfile?.avatarBase64,
                             size = 34.dp,
                             showOnlineDot = true,
-                            isOnline = true
+                            isOnline = true,
+                            isVip = myProfile?.hasActiveVipFrame() == true
                         )
                     }
                 },
@@ -382,20 +445,27 @@ fun HomeScreen(
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Forum, contentDescription = "GupShup Room") },
-                    label = { Text("GupShup") },
+                    icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
+                    label = { Text(strings.tabGupShup, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("tab_chat_rooms")
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Favorite, contentDescription = "Dil Se Sukoon") },
-                    label = { Text("Dil Se Sukoon") },
-                    modifier = Modifier.testTag("tab_dil_se_saathi")
+                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = strings.tabDilKiBaat) },
+                    label = { Text(strings.tabDilKiBaat, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("tab_dil_ki_baat")
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.Favorite, contentDescription = strings.tabDilSeSukoon) },
+                    label = { Text(strings.tabDilSeSukoon, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("tab_dil_se_saathi")
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = {
                         BadgedBox(
                             badge = {
@@ -404,10 +474,10 @@ fun HomeScreen(
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.People, contentDescription = "Meri Chats")
+                            Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
                         }
                     },
-                    label = { Text("Meri Chats") },
+                    label = { Text(strings.tabMeriChats, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("tab_meri_chats")
                 )
             }
@@ -443,13 +513,13 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            text = "Ek Live Public Adda",
+                                            text = strings.livePublicAddaTitle,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "Sabhi users ek saath GupShup Room me judte hain — naye dost banayein aur sukoon bhari baatein karein.",
+                                            text = strings.livePublicAddaSubtitle,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -464,9 +534,7 @@ fun HomeScreen(
                                     .fillMaxWidth()
                                     .testTag("room_card_${room.id}")
                                     .clickable {
-                                        pendingNavigationAction = {
-                                            onOpenChatRoom(room.id, room.title)
-                                        }
+                                        onOpenChatRoom(room.id, room.title)
                                     },
                                 shape = RoundedCornerShape(22.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -520,55 +588,89 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.height(14.dp))
                                     Button(
                                         onClick = {
-                                            pendingNavigationAction = {
-                                                onOpenChatRoom(room.id, room.title)
-                                            }
+                                            onOpenChatRoom(room.id, room.title)
                                         },
                                         modifier = Modifier.fillMaxWidth().height(48.dp),
                                         shape = RoundedCornerShape(14.dp)
                                     ) {
-                                        Text("Join GupShup Room 💬", fontWeight = FontWeight.Bold)
+                                        Text(strings.joinGupShupCta, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
                         }
 
                         item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(16.dp),
+                            // Warm, soothing Welcome Card with soft glowing pastel/teal gradient border
+                            Card(
+                                shape = RoundedCornerShape(22.dp),
+                                border = BorderStroke(
+                                    width = 1.6.dp,
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                            Color(0xFF7AD7C9).copy(alpha = 0.7f),
+                                            Color(0xFFC5B4E3).copy(alpha = 0.65f)
+                                        )
+                                    )
+                                ),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { showRulesDialog = true }
-                                    .testTag("home_community_rules_card")
+                                    .testTag("home_welcome_card")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                                    Color(0xFFE6F4F1).copy(alpha = if (isDarkTheme) 0.08f else 0.7f),
+                                                    Color(0xFFF3ECFA).copy(alpha = if (isDarkTheme) 0.10f else 0.65f)
+                                                )
+                                            )
+                                        )
+                                        .padding(18.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Shield,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Community Rules (Suraksha Niyam)",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Gali-galoch aur personal phone number share karna sakht mana hai. Niyam padhne ke liye tap karein.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    Row(
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.radialGradient(
+                                                        colors = listOf(
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                                                        )
+                                                    )
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("💚", fontSize = 22.sp)
+                                        }
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Dil Se Swagat Hai ✨",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "Yahan koi bheed nahi, koi judge nahi karta—bas dil ki baatein, pyari gupshup aur ek sachcha saathi jo hamesha aapke saath hai. Aapka har pal sukoon bhara rahe! 🌿",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                lineHeight = 19.sp
+                                            )
+                                        }
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Read rules",
-                                        tint = MaterialTheme.colorScheme.outline
-                                    )
                                 }
                             }
                         }
@@ -576,7 +678,12 @@ fun HomeScreen(
                 }
 
                 1 -> {
-                    // Tab 1 (Second Main Tab): Dil Se Sukoon (Gemini AI + Live Owner)
+                    // Tab 1: Dil Ki Baat (Anonymous Confession Wall)
+                    DilKiBaatTab(viewModel = viewModel)
+                }
+
+                2 -> {
+                    // Tab 2: Dil Se Sukoon (Gemini AI + Live Owner)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -631,7 +738,7 @@ fun HomeScreen(
                                                 color = Color.White
                                             )
                                             Text(
-                                                text = "Always Online • Gemini AI + Live Owner",
+                                                text = strings.dilSeSubtitle,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Color.White.copy(alpha = 0.9f)
                                             )
@@ -704,7 +811,7 @@ fun HomeScreen(
                                     ) {
                                         Icon(Icons.Default.Favorite, contentDescription = null)
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Dil Se Baat Shuru Karein ✨", fontWeight = FontWeight.Bold)
+                                        Text(strings.dilSeCta, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -712,17 +819,30 @@ fun HomeScreen(
                     }
                 }
 
-                2 -> {
-                    // Tab 2: Meri Chats (Direct Google Sign-In Gate for Guests; Chat Requests + Friends for Google users)
+                3 -> {
+                    // Tab 3: Meri Chats (Direct Google Sign-In Gate for Guests; 24h Stories + Search + Requests + Friends + Banner Ad)
                     if (viewModel.isGuestMode) {
                         GuestGoogleCenteredGate()
                     } else {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        OutlinedTextField(
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            StoriesBar(
+                                myProfile = myProfile,
+                                storyGroups = storyGroups,
+                                onAddStoryClick = { showStoryCreator = true },
+                                onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx }
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedTextField(
                             value = searchIdQuery,
                             onValueChange = {
                                 searchIdQuery = it
@@ -731,7 +851,7 @@ fun HomeScreen(
                                     viewModel.clearSearchResults()
                                 }
                             },
-                            placeholder = { Text("Search by Name or Username (@id)") },
+                            placeholder = { Text(strings.searchPlaceholder) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             trailingIcon = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -767,7 +887,7 @@ fun HomeScreen(
                                             },
                                             modifier = Modifier.testTag("search_unique_id_button")
                                         ) {
-                                            Text("Find", fontWeight = FontWeight.Bold)
+                                            Text(strings.findLabel, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -801,12 +921,12 @@ fun HomeScreen(
 
                         when (val state = privateChatsState) {
                             is UiState.Loading -> {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator()
                                 }
                             }
                             is UiState.Error -> {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     Text(
                                         text = state.message,
                                         color = MaterialTheme.colorScheme.error,
@@ -950,7 +1070,7 @@ fun HomeScreen(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = "Chat Requests (Accept / Reject)",
+                                                        text = strings.chatRequestsTitle,
                                                         style = MaterialTheme.typography.titleSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         color = MaterialTheme.colorScheme.primary
@@ -1018,7 +1138,7 @@ fun HomeScreen(
 
                                     item {
                                         Text(
-                                            text = "Meri Chats (Accepted Friends)",
+                                            text = strings.meriChatsFriendsTitle,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary,
@@ -1092,6 +1212,8 @@ fun HomeScreen(
                                 }
                             }
                         }
+                        }
+                        BannerAdView()
                     }
                     }
                 }
@@ -1229,7 +1351,8 @@ private fun PrivateChatRow(
                 avatarBase64 = cachedFriendProfile?.avatarBase64,
                 size = 48.dp,
                 showOnlineDot = true,
-                isOnline = isOnline
+                isOnline = isOnline,
+                isVip = cachedFriendProfile?.hasActiveVipFrame() == true
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1325,7 +1448,8 @@ private fun UserSearchResultRow(
                 avatarBase64 = user.avatarBase64,
                 size = 44.dp,
                 showOnlineDot = true,
-                isOnline = user.online
+                isOnline = user.online,
+                isVip = user.hasActiveVipFrame()
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {

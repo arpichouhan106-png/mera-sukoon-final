@@ -379,6 +379,36 @@ test("Host chats protect mode toggle to verified owner email only", async () => 
       createdAt: nowTs(),
     })
   );
+
+  // User can send a valid <=15s voice message in Dil Se Sukoon
+  await assertSucceeds(
+    aliceDb.collection("host_chats").doc(ALICE_UID).collection("messages").doc("hm_voice_ok").set({
+      userId: ALICE_UID,
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderRole: "USER",
+      style: "Dil Se Sukoon",
+      text: "🎤 Voice message (0:07)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 7,
+      createdAt: nowTs(),
+    })
+  );
+
+  // Host voice message >15s fails
+  await assertFails(
+    aliceDb.collection("host_chats").doc(ALICE_UID).collection("messages").doc("hm_voice_too_long").set({
+      userId: ALICE_UID,
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderRole: "USER",
+      style: "Dil Se Sukoon",
+      text: "🎤 Voice message (0:20)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 20,
+      createdAt: nowTs(),
+    })
+  );
 });
 
 test("User reports can be created by signed-in users and only read by verified owner", async () => {
@@ -469,4 +499,128 @@ test("Users can delete their own account data but cannot delete others", async (
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("private").doc("info").delete());
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
 });
+
+test("24-hour Personal Stories enforce visibility, viewer tracking, and author-only delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowTs();
+  const createdMs = Date.now() - 1000;
+  const expiresMs = createdMs + 86400000;
+
+  // Alice posts a followers-only story allowing only Alice (not Bob)
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_followers_1").set({
+      authorId: ALICE_UID,
+      authorName: "AliceDost",
+      authorUniqueId: "@alice_01",
+      authorAvatarIndex: 2,
+      storyType: "TEXT",
+      caption: "Chai aur sukoon",
+      bgStyleIndex: 1,
+      visibility: "FOLLOWERS",
+      allowedViewerIds: [ALICE_UID],
+      viewerIds: [],
+      createdAtMs: createdMs,
+      expiresAtMs: expiresMs,
+      createdAt: ts,
+    })
+  );
+
+  // Bob cannot read or list followers-only story he isn't allowed on
+  await assertFails(bobDb.collection("stories").doc("story_followers_1").get());
+
+  // Alice posts an EVERYONE photo story
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_public_1").set({
+      authorId: ALICE_UID,
+      authorName: "AliceDost",
+      authorUniqueId: "@alice_01",
+      authorAvatarIndex: 2,
+      storyType: "PHOTO",
+      imageBase64: "dGVzdF9iYXNlNjRfaW1hZ2U=",
+      caption: "Evening sunset",
+      bgStyleIndex: 0,
+      visibility: "EVERYONE",
+      allowedViewerIds: [],
+      viewerIds: [],
+      createdAtMs: createdMs,
+      expiresAtMs: expiresMs,
+      createdAt: ts,
+    })
+  );
+
+  // Bob can query EVERYONE stories and mark viewed
+  await assertSucceeds(bobDb.collection("stories").where("visibility", "==", "EVERYONE").get());
+  await assertSucceeds(
+    bobDb.collection("stories").doc("story_public_1").update({
+      viewerIds: [BOB_UID],
+    })
+  );
+
+  // Bob cannot delete Alice's story; Alice can
+  await assertFails(bobDb.collection("stories").doc("story_public_1").delete());
+  await assertSucceeds(aliceDb.collection("stories").doc("story_public_1").delete());
+});
+
+test("Dil Ki Baat anonymous wall enforces alias, reactions, gold highlight, and deletion", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowTs();
+  const createdMs = Date.now() - 1000;
+
+  // Non-anonymous alias fails
+  await assertFails(
+    aliceDb.collection("confessions").doc("conf_bad_alias").set({
+      authorId: ALICE_UID,
+      displayAlias: "AliceReal",
+      text: "Hello",
+      category: "Dil Ki Baat",
+      heartUserIds: [],
+      hugUserIds: [],
+      sparkleUserIds: [],
+      goldHighlightUntilMs: 0,
+      createdAtMs: createdMs,
+      createdAt: ts,
+    })
+  );
+
+  // Valid anonymous post succeeds
+  await assertSucceeds(
+    aliceDb.collection("confessions").doc("conf_1").set({
+      authorId: ALICE_UID,
+      displayAlias: "Ek Anjaan Saathi",
+      text: "Aaj dil halka karne ka mann tha.",
+      category: "Dil Ki Baat",
+      heartUserIds: [],
+      hugUserIds: [],
+      sparkleUserIds: [],
+      goldHighlightUntilMs: 0,
+      createdAtMs: createdMs,
+      createdAt: ts,
+    })
+  );
+
+  // Bob can read and react, cannot tamper with goldHighlightUntilMs or delete
+  await assertSucceeds(bobDb.collection("confessions").get());
+  await assertSucceeds(
+    bobDb.collection("confessions").doc("conf_1").update({
+      heartUserIds: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("confessions").doc("conf_1").update({
+      goldHighlightUntilMs: createdMs + 7200000,
+    })
+  );
+  await assertFails(bobDb.collection("confessions").doc("conf_1").delete());
+
+  // Alice can gold-highlight and delete her own confession
+  await assertSucceeds(
+    aliceDb.collection("confessions").doc("conf_1").update({
+      goldHighlightUntilMs: createdMs + 7200000,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("confessions").doc("conf_1").delete());
+});
+
 

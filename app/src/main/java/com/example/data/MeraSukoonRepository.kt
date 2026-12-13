@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -94,6 +95,9 @@ class MeraSukoonRepository(
             extraMessagesUnlocked = false,
             dailyAiCount = 0L,
             dailyAiDate = todayDateString(),
+            dailyStoryPostDate = guestStore?.getDailyStoryPostDate() ?: todayDateString(),
+            dailyPostCount = guestStore?.getDailyPostCount() ?: 0L,
+            extraPostBonus = guestStore?.getExtraPostBonus() ?: 0L,
             createdAt = Timestamp.now(),
             updatedAt = Timestamp.now()
         )
@@ -108,6 +112,8 @@ class MeraSukoonRepository(
     private val guestHostMessages = MutableStateFlow<List<HostChatMessage>>(
         guestStore?.loadCachedHostMessages() ?: emptyList()
     )
+    private val guestStories = MutableStateFlow<List<StoryItem>>(emptyList())
+    private val guestConfessions = MutableStateFlow<List<DilKiBaatPost>>(emptyList())
 
     fun pairIdFor(uid1: String, uid2: String): String {
         val sorted = listOf(uid1, uid2).sorted()
@@ -493,6 +499,10 @@ class MeraSukoonRepository(
                     )
                     if (!msg.style.isNullOrBlank()) {
                         payload["style"] = msg.style
+                    }
+                    if (!msg.audioBase64.isNullOrBlank()) {
+                        payload["audioBase64"] = msg.audioBase64
+                        payload["durationSec"] = msg.durationSec.coerceIn(0L, 15L)
                     }
                     if (msg.senderRole == "OWNER" && firestoreGuestMsgs.any { it.id == msg.id }) {
                         payload["migratedFromGuestId"] = pendingGuestId
@@ -1645,13 +1655,20 @@ class MeraSukoonRepository(
         myProfile: UserPublicProfile,
         style: String,
         rawText: String,
-        messageId: String = UUID.randomUUID().toString()
+        messageId: String = UUID.randomUUID().toString(),
+        audioBase64: String? = null,
+        durationSec: Long = 0L
     ): Result<String> {
+        val isVoice = !audioBase64.isNullOrBlank()
+        val safeDuration = durationSec.coerceIn(0L, 15L)
+        if (isVoice && audioBase64!!.length > 120_000) {
+            return Result.failure(IllegalArgumentException("Voice note size limit (15 seconds) se zyada hai."))
+        }
         val trimmed = rawText.trim()
         if (trimmed.isEmpty() || trimmed.length > 2000) {
             return Result.failure(IllegalArgumentException("Message 1 se 2000 characters ke beech hona chahiye."))
         }
-        if (ProfanityFilter.containsProfanity(trimmed)) {
+        if (!isVoice && ProfanityFilter.containsProfanity(trimmed)) {
             return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
         }
         val uid = requireUserId()
@@ -1678,6 +1695,8 @@ class MeraSukoonRepository(
                 senderRole = "USER",
                 style = style,
                 text = trimmed,
+                audioBase64 = if (isVoice) audioBase64 else null,
+                durationSec = if (isVoice) safeDuration else 0L,
                 createdAt = Timestamp.now()
             )
             val updated = guestHostMessages.value + msg
@@ -1732,17 +1751,20 @@ class MeraSukoonRepository(
 
             val msgRef = threadRef.collection("messages").document(messageId)
             path = msgRef.path
-            msgRef.set(
-                mapOf(
-                    "userId" to uid,
-                    "senderId" to uid,
-                    "senderName" to myProfile.nickname.ifBlank { "Dost" },
-                    "senderRole" to "USER",
-                    "style" to style,
-                    "text" to trimmed,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val msgPayload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "senderId" to uid,
+                "senderName" to myProfile.nickname.ifBlank { "Dost" },
+                "senderRole" to "USER",
+                "style" to style,
+                "text" to trimmed,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (isVoice) {
+                msgPayload["audioBase64"] = audioBase64!!
+                msgPayload["durationSec"] = safeDuration
+            }
+            msgRef.set(msgPayload).await()
 
             Result.success(activeMode)
         } catch (e: CancellationException) {
@@ -2108,7 +2130,21 @@ class MeraSukoonRepository(
                 }
             }
 
-            // 3. Delete private PII & public profile
+            // 3. Delete user's stories and Dil Ki Baat confessions
+            runCatching {
+                val storySnaps = firestore.collection("stories").whereEqualTo("authorId", uid).get().await()
+                for (doc in storySnaps.documents) {
+                    doc.reference.delete().await()
+                }
+            }
+            runCatching {
+                val confessionSnaps = firestore.collection("confessions").whereEqualTo("authorId", uid).get().await()
+                for (doc in confessionSnaps.documents) {
+                    doc.reference.delete().await()
+                }
+            }
+
+            // 4. Delete private PII & public profile
             val privateRef = firestore.collection("users").document(uid).collection("private").document("info")
             if (privateRef.get().await().exists()) {
                 path = privateRef.path
@@ -2125,6 +2161,466 @@ class MeraSukoonRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- 24-Hour Personal Stories (Base64 photo or Text/Shayari — NO Firebase Storage) ---
+
+    fun observeActiveStories(): Flow<List<StoryItem>> {
+        if (isGuestMode || db == null) {
+            return guestStories.map { list ->
+                val now = System.currentTimeMillis()
+                list.filter { it.expiresAtMs > now }.sortedBy { it.createdAtMs }
+            }
+        }
+        return flow {
+            val uid = requireUserId()
+            val firestore = requireDb()
+            val storiesCol = firestore.collection("stories")
+            val publicFlow = storiesCol
+                .whereEqualTo("visibility", "EVERYONE")
+                .limit(100)
+                .snapshots()
+                .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamErrors(OperationType.LIST, "stories", uid)
+
+            val ownFlow = storiesCol
+                .whereEqualTo("authorId", uid)
+                .limit(30)
+                .snapshots()
+                .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamErrors(OperationType.LIST, "stories", uid)
+
+            val followersFlow = storiesCol
+                .whereArrayContains("allowedViewerIds", uid)
+                .limit(100)
+                .snapshots()
+                .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleStreamErrors(OperationType.LIST, "stories", uid)
+
+            emitAll(
+                combine(publicFlow, ownFlow, followersFlow) { pubList, ownList, folList ->
+                    val now = System.currentTimeMillis()
+                    val merged = LinkedHashMap<String, StoryItem>()
+                    (pubList + ownList + folList).forEach { story ->
+                        if (story.id.isNotBlank() && story.expiresAtMs > now) {
+                            merged[story.id] = story
+                        }
+                    }
+                    merged.values.sortedBy { it.createdAtMs }
+                }
+            )
+        }
+    }
+
+    suspend fun createStory(
+        myProfile: UserPublicProfile,
+        storyType: String,
+        imageBase64: String?,
+        caption: String,
+        bgStyleIndex: Long,
+        visibility: String,
+        allowedViewerIds: List<String>
+    ): Result<Unit> {
+        val cleanType = if (storyType == "PHOTO") "PHOTO" else "TEXT"
+        val cleanCaption = caption.trim().take(300)
+        if (cleanType == "TEXT" && cleanCaption.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Kripya apni shayari ya status text likhein."))
+        }
+        if (cleanType == "PHOTO") {
+            if (imageBase64.isNullOrBlank()) {
+                return Result.failure(IllegalArgumentException("Kripya ek photo select karein."))
+            }
+            if (imageBase64.length > 140_000) {
+                return Result.failure(IllegalArgumentException("Story photo size limit se badi hai. Kripya doosri photo chunein."))
+            }
+        }
+        if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
+            return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+        }
+
+        val cleanVisibility = if (visibility == "FOLLOWERS") "FOLLOWERS" else "EVERYONE"
+        val cleanAllowed = if (cleanVisibility == "FOLLOWERS") allowedViewerIds.distinct().take(200) else emptyList()
+        val nowMs = System.currentTimeMillis()
+        val expiresAtMs = nowMs + STORY_LIFETIME_MS
+        val storyId = UUID.randomUUID().toString()
+        val safeBg = bgStyleIndex.coerceIn(0L, 10L)
+
+        val uid = requireUserId()
+        if (isGuestMode || db == null) {
+            val item = StoryItem(
+                id = storyId,
+                authorId = uid,
+                authorName = myProfile.nickname.ifBlank { "Dost" },
+                authorUniqueId = myProfile.uniqueId.ifBlank { "#SUK0000" },
+                authorAvatarIndex = myProfile.avatarIndex,
+                authorAvatarBase64 = myProfile.avatarBase64,
+                authorVipUntilMs = myProfile.vipFrameUntilMs,
+                storyType = cleanType,
+                imageBase64 = if (cleanType == "PHOTO") imageBase64 else null,
+                caption = cleanCaption,
+                bgStyleIndex = safeBg,
+                visibility = cleanVisibility,
+                allowedViewerIds = cleanAllowed,
+                viewerIds = emptyList(),
+                createdAtMs = nowMs,
+                expiresAtMs = expiresAtMs,
+                createdAt = Timestamp.now()
+            )
+            guestStories.value = guestStories.value + item
+            return Result.success(Unit)
+        }
+
+        var path = "stories"
+        return try {
+            val ref = requireDb().collection("stories").document(storyId)
+            path = ref.path
+            val payload = mutableMapOf<String, Any>(
+                "authorId" to uid,
+                "authorName" to myProfile.nickname.ifBlank { "Dost" },
+                "authorUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
+                "authorAvatarIndex" to myProfile.avatarIndex,
+                "authorVipUntilMs" to myProfile.vipFrameUntilMs.coerceAtLeast(0L),
+                "storyType" to cleanType,
+                "caption" to cleanCaption,
+                "bgStyleIndex" to safeBg,
+                "visibility" to cleanVisibility,
+                "allowedViewerIds" to cleanAllowed,
+                "viewerIds" to emptyList<String>(),
+                "createdAtMs" to nowMs,
+                "expiresAtMs" to expiresAtMs,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (!myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= 45_000) {
+                payload["authorAvatarBase64"] = myProfile.avatarBase64
+            }
+            if (cleanType == "PHOTO" && !imageBase64.isNullOrBlank()) {
+                payload["imageBase64"] = imageBase64
+            }
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markStoryViewed(storyId: String): Result<Unit> {
+        val uid = requireUserId()
+        if (isGuestMode || db == null) {
+            guestStories.value = guestStories.value.map { story ->
+                if (story.id == storyId && uid !in story.viewerIds) {
+                    story.copy(viewerIds = story.viewerIds + uid)
+                } else story
+            }
+            return Result.success(Unit)
+        }
+        val path = "stories/$storyId"
+        return try {
+            requireDb().collection("stories").document(storyId)
+                .update("viewerIds", FieldValue.arrayUnion(uid))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestStories.value = guestStories.value.filter { it.id != storyId }
+            return Result.success(Unit)
+        }
+        val path = "stories/$storyId"
+        return try {
+            requireUserId()
+            requireDb().collection("stories").document(storyId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Dil Ki Baat (Anonymous Confession Wall) ---
+
+    fun observeConfessions(): Flow<List<DilKiBaatPost>> {
+        if (isGuestMode || db == null) {
+            return guestConfessions.map { list ->
+                list.sortedWith(
+                    compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
+                        .thenByDescending { it.createdAtMs }
+                )
+            }
+        }
+        return flow {
+            val uid = requireUserId()
+            val path = "confessions"
+            emitAll(
+                requireDb().collection("confessions")
+                    .orderBy("createdAtMs", Query.Direction.DESCENDING)
+                    .limit(100)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(DilKiBaatPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedWith(
+                                compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
+                                    .thenByDescending { it.createdAtMs }
+                            )
+                    }
+                    .handleStreamErrors(OperationType.LIST, path, uid)
+            )
+        }
+    }
+
+    suspend fun createConfession(rawText: String, category: String): Result<String> {
+        val trimmed = rawText.trim()
+        if (trimmed.length < 2 || trimmed.length > 600) {
+            return Result.failure(IllegalArgumentException("Dil ki baat 2 se 600 characters ke beech honi chahiye."))
+        }
+        if (ProfanityFilter.containsProfanity(trimmed)) {
+            return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+        }
+        val cleanCategory = category.trim().ifBlank { "Dil Ki Baat" }.take(30)
+        val nowMs = System.currentTimeMillis()
+        val confessionId = UUID.randomUUID().toString()
+        val uid = requireUserId()
+
+        if (isGuestMode || db == null) {
+            val post = DilKiBaatPost(
+                id = confessionId,
+                authorId = uid,
+                displayAlias = "Ek Anjaan Saathi",
+                text = trimmed,
+                category = cleanCategory,
+                goldHighlightUntilMs = 0L,
+                createdAtMs = nowMs,
+                createdAt = Timestamp.now()
+            )
+            guestConfessions.value = listOf(post) + guestConfessions.value
+            return Result.success(confessionId)
+        }
+
+        val path = "confessions/$confessionId"
+        return try {
+            requireDb().collection("confessions").document(confessionId).set(
+                mapOf(
+                    "authorId" to uid,
+                    "displayAlias" to "Ek Anjaan Saathi",
+                    "text" to trimmed,
+                    "category" to cleanCategory,
+                    "heartUserIds" to emptyList<String>(),
+                    "hugUserIds" to emptyList<String>(),
+                    "sparkleUserIds" to emptyList<String>(),
+                    "goldHighlightUntilMs" to 0L,
+                    "createdAtMs" to nowMs,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(confessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleConfessionReaction(
+        confessionId: String,
+        reactionField: String,
+        currentlyActive: Boolean
+    ): Result<Unit> {
+        val allowedField = when (reactionField) {
+            "heartUserIds", "hugUserIds", "sparkleUserIds" -> reactionField
+            else -> return Result.failure(IllegalArgumentException("Invalid reaction type"))
+        }
+        val uid = requireUserId()
+        if (isGuestMode || db == null) {
+            guestConfessions.value = guestConfessions.value.map { post ->
+                if (post.id != confessionId) post
+                else when (allowedField) {
+                    "heartUserIds" -> post.copy(
+                        heartUserIds = if (currentlyActive) post.heartUserIds - uid else (post.heartUserIds + uid).distinct()
+                    )
+                    "hugUserIds" -> post.copy(
+                        hugUserIds = if (currentlyActive) post.hugUserIds - uid else (post.hugUserIds + uid).distinct()
+                    )
+                    else -> post.copy(
+                        sparkleUserIds = if (currentlyActive) post.sparkleUserIds - uid else (post.sparkleUserIds + uid).distinct()
+                    )
+                }
+            }
+            return Result.success(Unit)
+        }
+        val path = "confessions/$confessionId"
+        return try {
+            val op = if (currentlyActive) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
+            requireDb().collection("confessions").document(confessionId)
+                .update(allowedField, op)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun highlightConfessionGold(confessionId: String): Result<Unit> {
+        val untilMs = System.currentTimeMillis() + GOLD_POST_HIGHLIGHT_MS
+        if (isGuestMode || db == null) {
+            guestConfessions.value = guestConfessions.value.map { post ->
+                if (post.id == confessionId) post.copy(goldHighlightUntilMs = untilMs) else post
+            }
+            return Result.success(Unit)
+        }
+        val path = "confessions/$confessionId"
+        return try {
+            requireUserId()
+            requireDb().collection("confessions").document(confessionId)
+                .update("goldHighlightUntilMs", untilMs)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteConfession(confessionId: String): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestConfessions.value = guestConfessions.value.filter { it.id != confessionId }
+            return Result.success(Unit)
+        }
+        val path = "confessions/$confessionId"
+        return try {
+            requireUserId()
+            requireDb().collection("confessions").document(confessionId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Daily Story / Dil Ki Baat Quota & Rewarded Ad Unlocks ---
+
+    suspend fun incrementDailyStoryOrPostCount(currentPrivateInfo: UserPrivateInfo?): Result<Unit> {
+        val today = todayDateString()
+        val isSameDay = currentPrivateInfo?.dailyStoryPostDate == today
+        val newCount = (if (isSameDay) currentPrivateInfo?.dailyPostCount ?: 0L else 0L) + 1L
+        val keptBonus = if (isSameDay) currentPrivateInfo?.extraPostBonus ?: 0L else 0L
+
+        if (isGuestMode || db == null) {
+            guestStore?.saveDailyPostQuota(today, newCount, keptBonus)
+            guestPrivateInfo.value = (guestPrivateInfo.value ?: UserPrivateInfo(id = "info", userId = guestId)).copy(
+                dailyStoryPostDate = today,
+                dailyPostCount = newCount,
+                extraPostBonus = keptBonus,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/private/info"
+            requireDb().collection("users").document(uid).collection("private").document("info")
+                .update(
+                    mapOf(
+                        "dailyStoryPostDate" to today,
+                        "dailyPostCount" to newCount,
+                        "extraPostBonus" to keptBonus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun grantExtraDailyPostsReward(currentPrivateInfo: UserPrivateInfo?): Result<Unit> {
+        val today = todayDateString()
+        val isSameDay = currentPrivateInfo?.dailyStoryPostDate == today
+        val currentCount = if (isSameDay) currentPrivateInfo?.dailyPostCount ?: 0L else 0L
+        val newBonus = (if (isSameDay) currentPrivateInfo?.extraPostBonus ?: 0L else 0L) + 3L
+
+        if (isGuestMode || db == null) {
+            guestStore?.saveDailyPostQuota(today, currentCount, newBonus)
+            guestPrivateInfo.value = (guestPrivateInfo.value ?: UserPrivateInfo(id = "info", userId = guestId)).copy(
+                dailyStoryPostDate = today,
+                dailyPostCount = currentCount,
+                extraPostBonus = newBonus,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/private/info"
+            requireDb().collection("users").document(uid).collection("private").document("info")
+                .update(
+                    mapOf(
+                        "dailyStoryPostDate" to today,
+                        "dailyPostCount" to currentCount,
+                        "extraPostBonus" to newBonus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unlockVipProfileFrame(): Result<Long> {
+        val untilMs = System.currentTimeMillis() + VIP_FRAME_DURATION_MS
+        if (isGuestMode || db == null) {
+            guestStore?.setVipFrameUntilMs(untilMs)
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                vipFrameUntilMs = untilMs,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(untilMs)
+        }
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid"
+            requireDb().collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "vipFrameUntilMs" to untilMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(untilMs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
