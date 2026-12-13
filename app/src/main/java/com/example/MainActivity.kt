@@ -141,12 +141,12 @@ class MainActivity : ComponentActivity() {
         val themePrefs = ThemePreferences(applicationContext)
 
         setContent {
+            var showSplash by rememberSaveable { mutableStateOf(true) }
             val savedDarkPref by themePrefs.isDarkMode.collectAsStateWithLifecycle(initialValue = null)
             val appLanguage by themePrefs.appLanguage.collectAsStateWithLifecycle(initialValue = "Hinglish")
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = savedDarkPref ?: systemDark
             val coroutineScope = rememberCoroutineScope()
-            var showSplash by rememberSaveable { mutableStateOf(true) }
 
             MeraSukoonTheme(darkTheme = isDarkTheme) {
                 Crossfade(
