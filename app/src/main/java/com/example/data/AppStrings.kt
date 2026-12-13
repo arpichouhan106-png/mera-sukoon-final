@@ -66,7 +66,10 @@ data class AppStrings(
     val signOutLabel: String,
     val exitGuestLabel: String,
     val deleteAccountLabel: String,
-    val backLabel: String
+    val backLabel: String,
+    val notificationsTitle: String,
+    val notificationsOnSubtitle: String,
+    val notificationsOffSubtitle: String
 )
 
 fun appStringsFor(language: String): AppStrings {
@@ -101,7 +104,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "साइन आउट (Sign Out)",
             exitGuestLabel = "गेस्ट से बाहर निकलें / Google लॉगिन",
             deleteAccountLabel = "मेरा अकाउंट डिलीट करें",
-            backLabel = "वापस"
+            backLabel = "वापस",
+            notificationsTitle = "नोटिफिकेशन (Notifications)",
+            notificationsOnSubtitle = "चालू • नए मैसेज, वॉइस नोट और रिक्वेस्ट अलर्ट",
+            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन म्यूट हैं"
         )
         "English" -> AppStrings(
             tabGupShup = "GupShup",
@@ -133,7 +139,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "Sign Out",
             exitGuestLabel = "Exit Guest / Google Login",
             deleteAccountLabel = "Delete My Account",
-            backLabel = "Back"
+            backLabel = "Back",
+            notificationsTitle = "Notifications",
+            notificationsOnSubtitle = "ON • Real-time alerts for messages & requests",
+            notificationsOffSubtitle = "OFF • Status bar notifications muted"
         )
         "Marathi" -> AppStrings(
             tabGupShup = "गप्पागोष्टी",
@@ -165,7 +174,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "साइन आउट (Sign Out)",
             exitGuestLabel = "गेस्ट बाहेर पडा / Google लॉगिन",
             deleteAccountLabel = "माझे अकाउंट डिलीट करा",
-            backLabel = "मागे"
+            backLabel = "मागे",
+            notificationsTitle = "नोटिफिकेशन्स (Notifications)",
+            notificationsOnSubtitle = "चालू • नवीन मेसेज, व्हॉईस नोट व विनंती अलर्ट",
+            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन्स म्युट आहेत"
         )
         "Gujarati" -> AppStrings(
             tabGupShup = "ગપશપ",
@@ -197,7 +209,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "સાઇન આઉટ (Sign Out)",
             exitGuestLabel = "ગેસ્ટ બહાર નીકળો / Google લોગિન",
             deleteAccountLabel = "મારું એકાઉન્ટ ડિલીટ કરો",
-            backLabel = "પાછા"
+            backLabel = "પાછા",
+            notificationsTitle = "નોટિફિકેશન્સ (Notifications)",
+            notificationsOnSubtitle = "ચાલુ • નવા મેસેજ, વોઇસ નોટ અને વિનંતી એલર્ટ",
+            notificationsOffSubtitle = "બંદ • સિસ્ટમ નોટિફિકેશન મ્યૂટ છે"
         )
         "Punjabi" -> AppStrings(
             tabGupShup = "ਗੱਪਸ਼ੱਪ",
@@ -229,7 +244,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "ਸਾਈਨ ਆਊਟ (Sign Out)",
             exitGuestLabel = "ਗੈਸਟ ਬਾਹਰ ਜਾਓ / Google ਲੌਗਇਨ",
             deleteAccountLabel = "ਮੇਰਾ ਅਕਾਊਂਟ ਡਿਲੀਟ ਕਰੋ",
-            backLabel = "ਪਿੱਛੇ"
+            backLabel = "ਪਿੱਛੇ",
+            notificationsTitle = "ਨੋਟੀਫਿਕੇਸ਼ਨ (Notifications)",
+            notificationsOnSubtitle = "ਚਾਲੂ • ਨਵੇਂ ਮੈਸੇਜ, ਵੌਇਸ ਨੋਟ ਤੇ ਬੇਨਤੀ ਅਲਰਟ",
+            notificationsOffSubtitle = "ਬੰਦ • ਸਿਸਟਮ ਨੋਟੀਫਿਕੇਸ਼ਨ ਮਿਊਟ ਹਨ"
         )
         "Bengali" -> AppStrings(
             tabGupShup = "গল্পগুজব",
@@ -261,7 +279,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "সাইন আউট (Sign Out)",
             exitGuestLabel = "গেস্ট ছাড়ুন / Google লগইন",
             deleteAccountLabel = "আমার অ্যাকাউন্ট ডিলিট করুন",
-            backLabel = "ফিরে যান"
+            backLabel = "ফিরে যান",
+            notificationsTitle = "নোটিফিকেশন (Notifications)",
+            notificationsOnSubtitle = "চালু • নতুন মেসেজ, ভয়েস নোট ও রিকোয়েস্ট অ্যালার্ট",
+            notificationsOffSubtitle = "বন্ধ • সিস্টেম নোটিফিকেশন মিউট করা আছে"
         )
         "Tamil" -> AppStrings(
             tabGupShup = "உரையாடல்",
@@ -293,7 +314,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "வெளியேறு (Sign Out)",
             exitGuestLabel = "விருந்தினர் வெளியேறு / Google உள்நுழைவு",
             deleteAccountLabel = "என் கணக்கை நீக்கு",
-            backLabel = "பின்செல்"
+            backLabel = "பின்செல்",
+            notificationsTitle = "அறிவிப்புகள் (Notifications)",
+            notificationsOnSubtitle = "இயக்கப்பட்டது • புதிய செய்திகள் & கோரிக்கைகள்",
+            notificationsOffSubtitle = "நிறுத்தப்பட்டது • அறிவிப்புகள் முடக்கப்பட்டுள்ளன"
         )
         else -> AppStrings(
             tabGupShup = "GupShup",
@@ -325,7 +349,10 @@ fun appStringsFor(language: String): AppStrings {
             signOutLabel = "Sign Out",
             exitGuestLabel = "Exit Guest / Google Login",
             deleteAccountLabel = "Delete My Account",
-            backLabel = "Back"
+            backLabel = "Back",
+            notificationsTitle = "Notifications",
+            notificationsOnSubtitle = "ON • Naye messages, voice notes aur requests ki alert",
+            notificationsOffSubtitle = "OFF • Phone system notifications muted hain"
         )
     }
 }

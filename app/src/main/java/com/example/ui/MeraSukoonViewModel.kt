@@ -1,9 +1,11 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatHelper
+import com.example.notifications.SukoonNotificationHelper
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
 import com.example.data.DilKiBaatPost
@@ -67,11 +69,18 @@ class MeraSukoonViewModel(
     val currentUserId: String,
     val currentUserEmail: String,
     private val currentUserGoogleName: String,
-    private val guestStore: GuestSessionStore? = null
+    private val guestStore: GuestSessionStore? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val isGuestMode: Boolean = repository.isGuestMode
     val isOwner: Boolean = !isGuestMode && currentUserEmail.equals(OWNER_EMAIL, ignoreCase = true)
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
+
+    @Volatile
+    private var isMeriChatsOpen: Boolean = false
 
     private val _migratedGuestIds = MutableStateFlow(guestStore?.getMigratedGuestIds().orEmpty())
     val migratedGuestIds: StateFlow<Set<String>> = _migratedGuestIds.asStateFlow()
@@ -167,6 +176,118 @@ class MeraSukoonViewModel(
 
     init {
         runBootstrapCheck()
+        if (!isGuestMode && appContext != null) {
+            startRealTimeNotificationObservers(appContext.applicationContext)
+        }
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+    }
+
+    fun setMeriChatsOpen(isOpen: Boolean) {
+        isMeriChatsOpen = isOpen
+    }
+
+    private fun startRealTimeNotificationObservers(context: Context) {
+        SukoonNotificationHelper.ensureNotificationChannel(context)
+
+        // 1. Real-time personal chat messages & voice notes observer
+        viewModelScope.launch {
+            var initialized = false
+            val lastKnownChats = mutableMapOf<String, Pair<Long, String>>()
+            repository.observeMyPrivateChats()
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Notification private chats listener error", error)
+                }
+                .collect { chats ->
+                    val blockedIds = (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+                    if (!initialized) {
+                        chats.forEach { chat ->
+                            val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
+                            lastKnownChats[chat.id] = updatedMs to chat.lastMessage
+                        }
+                        initialized = true
+                        return@collect
+                    }
+
+                    chats.forEach { chat ->
+                        val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
+                        val prev = lastKnownChats[chat.id]
+                        val isIncoming = chat.lastSenderId.isNotBlank() &&
+                            chat.lastSenderId != currentUserId &&
+                            chat.lastSenderId !in blockedIds &&
+                            chat.lastMessage.isNotBlank()
+                        val hasChanged = prev == null ||
+                            updatedMs > prev.first ||
+                            (chat.lastMessage != prev.second && updatedMs >= prev.first)
+
+                        lastKnownChats[chat.id] = updatedMs to chat.lastMessage
+
+                        if (isIncoming && hasChanged) {
+                            val isViewingThisChat = isAppInForeground && _activePrivateChatId.value == chat.id
+                            if (!isViewingThisChat) {
+                                val isUser1Sender = chat.user1Id == chat.lastSenderId
+                                val senderName = if (isUser1Sender) chat.user1Name else chat.user2Name
+                                val senderUniqueId = if (isUser1Sender) chat.user1UniqueId else chat.user2UniqueId
+                                val senderAvatar = if (isUser1Sender) chat.user1AvatarIndex else chat.user2AvatarIndex
+                                SukoonNotificationHelper.showPrivateMessageNotification(
+                                    context = context,
+                                    chatId = chat.id,
+                                    friendId = chat.lastSenderId,
+                                    senderName = senderName,
+                                    senderUniqueId = senderUniqueId,
+                                    friendAvatarIndex = senderAvatar,
+                                    rawPreview = chat.lastMessage
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+
+        // 2. Real-time incoming Follow / Chat Requests observer
+        viewModelScope.launch {
+            var initialized = false
+            val knownPendingIds = mutableSetOf<String>()
+            repository.observeChatRequests()
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Notification requests listener error", error)
+                }
+                .collect { requests ->
+                    val blockedIds = (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+                    val incomingPending = requests.filter {
+                        it.status == "PENDING" &&
+                            it.receiverId == currentUserId &&
+                            it.requesterId !in blockedIds
+                    }
+                    val currentIds = incomingPending.mapTo(HashSet()) { it.id }
+
+                    if (!initialized) {
+                        knownPendingIds.addAll(currentIds)
+                        initialized = true
+                        return@collect
+                    }
+
+                    incomingPending.forEach { req ->
+                        if (req.id !in knownPendingIds) {
+                            knownPendingIds.add(req.id)
+                            val isViewingRequests = isAppInForeground && isMeriChatsOpen
+                            if (!isViewingRequests) {
+                                SukoonNotificationHelper.showFollowRequestNotification(
+                                    context = context,
+                                    pairId = req.id,
+                                    requesterName = req.requesterName,
+                                    requesterUniqueId = req.requesterUniqueId
+                                )
+                            }
+                        }
+                    }
+                    knownPendingIds.retainAll(currentIds)
+                }
+        }
     }
 
     fun retryBootstrap() {
@@ -1188,10 +1309,11 @@ class MeraSukoonViewModel(
         imageBase64: String,
         caption: String,
         visibility: String,
+        bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
     ) {
-        if (remainingDailyPostsAndStories() <= 0) {
+        if (!bypassDailyQuota && remainingDailyPostsAndStories() <= 0) {
             onNeedRewardAd()
             return
         }
@@ -1221,10 +1343,11 @@ class MeraSukoonViewModel(
         caption: String,
         bgStyleIndex: Long,
         visibility: String,
+        bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
     ) {
-        if (remainingDailyPostsAndStories() <= 0) {
+        if (!bypassDailyQuota && remainingDailyPostsAndStories() <= 0) {
             onNeedRewardAd()
             return
         }

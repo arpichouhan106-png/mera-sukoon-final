@@ -331,8 +331,8 @@ fun StoriesBar(
 @Composable
 fun StoryCreatorDialog(
     remainingPostsToday: Int,
-    onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit,
-    onPostTextStory: (caption: String, bgIndex: Long, visibility: String, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit,
+    onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit,
+    onPostTextStory: (caption: String, bgIndex: Long, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit,
     onUnlockExtraPostsReward: () -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit
@@ -343,11 +343,13 @@ fun StoryCreatorDialog(
     var storyMode by remember { mutableStateOf("TEXT") } // "PHOTO" or "TEXT"
     var selectedImageBase64 by remember { mutableStateOf<String?>(null) }
     var isCompressingImage by remember { mutableStateOf(false) }
+    var isPublishing by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf("") }
     var bgIndex by remember { mutableLongStateOf(0L) }
     var visibility by remember { mutableStateOf("EVERYONE") } // "EVERYONE" or "FOLLOWERS"
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var showRewardAdDialog by remember { mutableStateOf(false) }
+    var showManualExtraAdDialog by remember { mutableStateOf(false) }
+    var pendingDirectPublishAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -402,11 +404,26 @@ fun StoryCreatorDialog(
         }
     }
 
-    if (showRewardAdDialog) {
+    if (showManualExtraAdDialog) {
         RewardedVideoAdDialog(
             rewardTitle = "Watch 1 Ad to Unlock +3 Extra Daily Stories / Posts",
             onRewardEarned = { onUnlockExtraPostsReward() },
-            onDismiss = { showRewardAdDialog = false }
+            onDismiss = { showManualExtraAdDialog = false }
+        )
+    }
+
+    if (pendingDirectPublishAction != null) {
+        RewardedVideoAdDialog(
+            rewardTitle = "Publishing your 24h Story ✨",
+            autoCompleteFallback = true,
+            onRewardEarned = {
+                val publishNow = pendingDirectPublishAction
+                pendingDirectPublishAction = null
+                publishNow?.invoke()
+            },
+            onDismiss = {
+                pendingDirectPublishAction = null
+            }
         )
     }
 
@@ -456,19 +473,21 @@ fun StoryCreatorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (remainingPostsToday > 0) "Aaj $remainingPostsToday free post/story baaki hai" else "Aaj ki free limit poori hui!",
+                            text = if (remainingPostsToday > 0) "Aaj $remainingPostsToday free story/post baaki hai" else "2 free stories complete • Share par 1 Ad chalega ✨",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
-                            onClick = { showRewardAdDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("story_creator_unlock_extra_button")
-                        ) {
-                            Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("+3 Extra", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        if (remainingPostsToday > 0) {
+                            TextButton(
+                                onClick = { showManualExtraAdDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("story_creator_unlock_extra_button")
+                            ) {
+                                Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("+3 Extra", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -658,29 +677,96 @@ fun StoryCreatorDialog(
 
                 Button(
                     onClick = {
+                        if (isPublishing) return@Button
                         if (storyMode == "PHOTO") {
                             val b64 = selectedImageBase64
                             if (b64.isNullOrBlank()) {
                                 onShowMessage("Pehle Gallery ya Camera se photo chunein.")
                             } else {
-                                onPostPhotoStory(b64, caption, visibility, { showRewardAdDialog = true }, onDismiss)
+                                val publishPhoto: (Boolean) -> Unit = { bypassQuota ->
+                                    isPublishing = true
+                                    onPostPhotoStory(
+                                        b64,
+                                        caption,
+                                        visibility,
+                                        bypassQuota,
+                                        {
+                                            isPublishing = false
+                                            pendingDirectPublishAction = {
+                                                isPublishing = true
+                                                onPostPhotoStory(b64, caption, visibility, true, {}) {
+                                                    isPublishing = false
+                                                    onDismiss()
+                                                }
+                                            }
+                                        },
+                                        {
+                                            isPublishing = false
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                                if (remainingPostsToday <= 0) {
+                                    // 3rd+ story: directly play Rewarded Video Ad with NO confirmation popup
+                                    pendingDirectPublishAction = { publishPhoto(true) }
+                                } else {
+                                    publishPhoto(false)
+                                }
                             }
                         } else {
                             if (caption.trim().isEmpty()) {
                                 onShowMessage("Kripya apni shayari ya text likhein.")
                             } else {
-                                onPostTextStory(caption, bgIndex, visibility, { showRewardAdDialog = true }, onDismiss)
+                                val publishText: (Boolean) -> Unit = { bypassQuota ->
+                                    isPublishing = true
+                                    onPostTextStory(
+                                        caption,
+                                        bgIndex,
+                                        visibility,
+                                        bypassQuota,
+                                        {
+                                            isPublishing = false
+                                            pendingDirectPublishAction = {
+                                                isPublishing = true
+                                                onPostTextStory(caption, bgIndex, visibility, true, {}) {
+                                                    isPublishing = false
+                                                    onDismiss()
+                                                }
+                                            }
+                                        },
+                                        {
+                                            isPublishing = false
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                                if (remainingPostsToday <= 0) {
+                                    // 3rd+ story: directly play Rewarded Video Ad with NO confirmation popup
+                                    pendingDirectPublishAction = { publishText(true) }
+                                } else {
+                                    publishText(false)
+                                }
                             }
                         }
                     },
-                    enabled = !isCompressingImage,
+                    enabled = !isCompressingImage && !isPublishing,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
                         .testTag("publish_story_button")
                 ) {
-                    Text("Share 24h Story ✨", fontWeight = FontWeight.Bold)
+                    if (isPublishing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Publishing Story...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("Share 24h Story ✨", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

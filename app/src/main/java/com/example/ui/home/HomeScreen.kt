@@ -52,6 +52,9 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.confessions.DilKiBaatTab
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.stories.StoriesBar
 import com.example.ui.stories.StoryCreatorDialog
 import com.example.ui.stories.StoryViewerDialog
@@ -65,6 +68,8 @@ fun HomeScreen(
     onToggleTheme: () -> Unit,
     appLanguage: String = "Hinglish",
     onSelectLanguage: (String) -> Unit = {},
+    requestedTab: Int? = null,
+    onRequestedTabConsumed: () -> Unit = {},
     onOpenChatRoom: (String, String) -> Unit,
     onOpenPrivateChat: (String, String, String, Long, String) -> Unit,
     onOpenAiChat: (String?) -> Unit,
@@ -73,11 +78,39 @@ fun HomeScreen(
     onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val strings = remember(appLanguage) { appStringsFor(appLanguage) }
 
     // Tab 0: GupShup Room | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: Meri Chats
     var selectedTab by remember { mutableIntStateOf(0) }
+    var isScreenResumed by remember { mutableStateOf(true) }
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            selectedTab = requestedTab.coerceIn(0, 3)
+            onRequestedTabConsumed()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isScreenResumed = true
+                Lifecycle.Event.ON_PAUSE -> isScreenResumed = false
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setMeriChatsOpen(false)
+        }
+    }
+
+    LaunchedEffect(isScreenResumed, selectedTab) {
+        viewModel.setMeriChatsOpen(isScreenResumed && selectedTab == 3)
+    }
 
     BackHandler {
         if (selectedTab != 0) {
@@ -185,11 +218,11 @@ fun HomeScreen(
         val privForQuota = (privateInfoState as? UiState.Success)?.data
         StoryCreatorDialog(
             remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
-            onPostPhotoStory = { b64, caption, visibility, onNeedAd, onDone ->
-                viewModel.postPhotoStory(b64, caption, visibility, onNeedAd, onDone)
+            onPostPhotoStory = { b64, caption, visibility, bypassQuota, onNeedAd, onDone ->
+                viewModel.postPhotoStory(b64, caption, visibility, bypassQuota, onNeedAd, onDone)
             },
-            onPostTextStory = { caption, bgIdx, visibility, onNeedAd, onDone ->
-                viewModel.postTextStory(caption, bgIdx, visibility, onNeedAd, onDone)
+            onPostTextStory = { caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone ->
+                viewModel.postTextStory(caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone)
             },
             onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },
             onShowMessage = { msg -> viewModel.showStatusBanner(msg) },

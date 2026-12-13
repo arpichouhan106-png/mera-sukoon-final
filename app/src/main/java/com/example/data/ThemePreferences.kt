@@ -9,6 +9,8 @@ private const val THEME_PREFS_NAME = "mera_sukoon_settings_prefs"
 private const val KEY_DARK_MODE_SET = "dark_mode_is_set"
 private const val KEY_DARK_MODE_ENABLED = "dark_mode_enabled"
 private const val KEY_APP_LANGUAGE = "app_language"
+private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+private const val KEY_NOTIF_PERMISSION_PROMPTED = "notification_permission_prompted"
 
 class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
@@ -32,6 +34,9 @@ class ThemePreferences(context: Context) {
     private val _appLanguage = MutableStateFlow(readLanguage())
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
+    private val _notificationsEnabled = MutableStateFlow(prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true))
+    val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
+
     fun setDarkMode(enabled: Boolean) {
         prefs.edit()
             .putBoolean(KEY_DARK_MODE_SET, true)
@@ -46,5 +51,20 @@ class ThemePreferences(context: Context) {
             .putString(KEY_APP_LANGUAGE, normalized)
             .apply()
         _appLanguage.value = normalized
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled)
+            .apply()
+        _notificationsEnabled.value = enabled
+    }
+
+    fun isNotificationsEnabledNow(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+
+    fun hasAskedNotificationPermission(): Boolean = prefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+
+    fun markAskedNotificationPermission() {
+        prefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
     }
 }

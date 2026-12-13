@@ -1,13 +1,17 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,11 +23,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -41,6 +53,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ai.AiChatHelper
+import com.example.notifications.NotificationDeepLink
+import com.example.notifications.SukoonNotificationHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
 import com.example.data.ChatRequest
@@ -133,6 +147,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
 class MainActivity : ComponentActivity() {
     private var showSplash by mutableStateOf(true)
+    private var pendingDeepLink by mutableStateOf<NotificationDeepLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,8 +158,12 @@ class MainActivity : ComponentActivity() {
             showSplash = false
         }
 
-        // STEP 1: Configure App Check & AdMob safely before any UI, ViewModels, or Firebase ops
+        pendingDeepLink = SukoonNotificationHelper.parseDeepLink(intent)
+        SukoonNotificationHelper.clearDeepLinkExtras(intent)
+
+        // STEP 1: Configure App Check, Notification Channel & AdMob safely before any UI, ViewModels, or Firebase ops
         configureAppCheck(this, intent)
+        SukoonNotificationHelper.ensureNotificationChannel(this)
         AdMobConfig.initializeSafely(this)
 
         enableEdgeToEdge()
@@ -154,6 +173,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val savedDarkPref by themePrefs.isDarkMode.collectAsStateWithLifecycle()
             val appLanguage by themePrefs.appLanguage.collectAsStateWithLifecycle()
+            val notificationsEnabled by themePrefs.notificationsEnabled.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = savedDarkPref ?: systemDark
 
@@ -173,14 +193,32 @@ class MainActivity : ComponentActivity() {
                             onToggleTheme = {
                                 themePrefs.setDarkMode(!isDarkTheme)
                             },
+                            notificationsEnabled = notificationsEnabled,
+                            onToggleNotifications = { enabled ->
+                                themePrefs.setNotificationsEnabled(enabled)
+                            },
+                            themePrefs = themePrefs,
                             appLanguage = appLanguage,
                             onSelectLanguage = { lang ->
                                 themePrefs.setAppLanguage(lang)
-                            }
+                            },
+                            pendingDeepLink = pendingDeepLink,
+                            onConsumeDeepLink = { pendingDeepLink = null }
                         )
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = SukoonNotificationHelper.parseDeepLink(intent)
+        if (link != null) {
+            showSplash = false
+            pendingDeepLink = link
+            SukoonNotificationHelper.clearDeepLinkExtras(intent)
         }
     }
 
@@ -200,8 +238,13 @@ class MainActivity : ComponentActivity() {
 fun AppContent(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    notificationsEnabled: Boolean,
+    onToggleNotifications: (Boolean) -> Unit,
+    themePrefs: ThemePreferences,
     appLanguage: String,
-    onSelectLanguage: (String) -> Unit
+    onSelectLanguage: (String) -> Unit,
+    pendingDeepLink: NotificationDeepLink?,
+    onConsumeDeepLink: () -> Unit
 ) {
     val auth = remember { runCatching { Firebase.auth }.getOrNull() }
     val currentUser by (auth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null))
@@ -258,8 +301,13 @@ fun AppContent(
                 savedAccounts = savedAccounts,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
+                notificationsEnabled = notificationsEnabled,
+                onToggleNotifications = onToggleNotifications,
+                themePrefs = themePrefs,
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
+                pendingDeepLink = pendingDeepLink,
+                onConsumeDeepLink = onConsumeDeepLink,
                 onSwitchToGuestAccount = { targetGuestId ->
                     guestStore.switchToGuestId(targetGuestId)
                     isGuestMode = true
@@ -298,14 +346,20 @@ private fun AuthenticatedApp(
     savedAccounts: List<SavedAccount>,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    notificationsEnabled: Boolean,
+    onToggleNotifications: (Boolean) -> Unit,
+    themePrefs: ThemePreferences,
     appLanguage: String,
     onSelectLanguage: (String) -> Unit,
+    pendingDeepLink: NotificationDeepLink?,
+    onConsumeDeepLink: () -> Unit,
     onSwitchToGuestAccount: (String) -> Unit,
     onAddNewGuestAccount: () -> Unit,
     onGoogleAccountSelected: (String) -> Unit,
     onExitToLogin: (String?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val scope = rememberCoroutineScope()
     val sessionKey = user?.uid ?: guestStore.getOrCreateGuestId()
@@ -325,11 +379,26 @@ private fun AuthenticatedApp(
                     currentUserId = sessionKey,
                     currentUserEmail = user?.email.orEmpty(),
                     currentUserGoogleName = user?.displayName.orEmpty(),
-                    guestStore = guestStore
+                    guestStore = guestStore,
+                    appContext = context.applicationContext
                 )
             }
         }
     )
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val isCheckingBootstrap by viewModel.isCheckingBootstrap.collectAsStateWithLifecycle()
     val bootstrapError by viewModel.bootstrapError.collectAsStateWithLifecycle()
@@ -429,6 +498,93 @@ private fun AuthenticatedApp(
     }
 
     val navController = rememberNavController()
+    var requestedHomeTab by remember { mutableStateOf<Int?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            viewModel.showStatusBanner("Notifications off hain. Aap Settings se kabhi bhi ON kar sakte hain.")
+        }
+    }
+
+    var showNotificationRationale by remember {
+        mutableStateOf(
+            !isGuestMode &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !SukoonNotificationHelper.hasNotificationPermission(context) &&
+                !themePrefs.hasAskedNotificationPermission()
+        )
+    }
+
+    if (showNotificationRationale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AlertDialog(
+            onDismissRequest = {
+                themePrefs.markAskedNotificationPermission()
+                showNotificationRationale = false
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.NotificationsActive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text("Notifications On Karein? 🔔", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Naye personal messages, voice notes aur Follow Requests ki alert turant paane ke liye notification permission allow karein."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        themePrefs.markAskedNotificationPermission()
+                        showNotificationRationale = false
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                ) {
+                    Text("Allow Notifications", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        themePrefs.markAskedNotificationPermission()
+                        showNotificationRationale = false
+                    }
+                ) {
+                    Text("Abhi Nahi")
+                }
+            }
+        )
+    }
+
+    LaunchedEffect(pendingDeepLink, isGuestMode) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        if (isGuestMode) {
+            onConsumeDeepLink()
+            return@LaunchedEffect
+        }
+        when (link) {
+            is NotificationDeepLink.FollowRequests -> {
+                requestedHomeTab = 3
+                navController.popBackStack("home", inclusive = false)
+            }
+            is NotificationDeepLink.PrivateChat -> {
+                requestedHomeTab = 3
+                navController.popBackStack("home", inclusive = false)
+                val encName = Uri.encode(link.friendName)
+                val encUnique = Uri.encode(link.friendUniqueId)
+                navController.navigate("private_chat/${link.chatId}/${link.friendId}/$encName/${link.friendAvatarIndex}/$encUnique") {
+                    launchSingleTop = true
+                }
+            }
+        }
+        onConsumeDeepLink()
+    }
 
     NavHost(navController = navController, startDestination = "home") {
         composable("home") {
@@ -438,6 +594,8 @@ private fun AuthenticatedApp(
                 onToggleTheme = onToggleTheme,
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
+                requestedTab = requestedHomeTab,
+                onRequestedTabConsumed = { requestedHomeTab = null },
                 onOpenChatRoom = { roomId, roomTitle ->
                     val encodedTitle = Uri.encode(roomTitle)
                     navController.navigate("chat_room/$roomId/$encodedTitle")
@@ -538,6 +696,8 @@ private fun AuthenticatedApp(
                 savedAccounts = savedAccounts,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
+                notificationsEnabled = notificationsEnabled,
+                onToggleNotifications = onToggleNotifications,
                 appLanguage = appLanguage,
                 onSelectLanguage = onSelectLanguage,
                 isDeletingAccount = isDeletingAccount,

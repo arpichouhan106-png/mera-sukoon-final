@@ -1,0 +1,233 @@
+package com.example.notifications
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.ThemePreferences
+
+sealed interface NotificationDeepLink {
+    data class PrivateChat(
+        val chatId: String,
+        val friendId: String,
+        val friendName: String,
+        val friendAvatarIndex: Long,
+        val friendUniqueId: String
+    ) : NotificationDeepLink
+
+    data object FollowRequests : NotificationDeepLink
+}
+
+object SukoonNotificationHelper {
+    const val CHANNEL_ID = "mera_sukoon_messages"
+    const val CHANNEL_NAME = "Mera Sukoon Messages & Requests"
+
+    private const val EXTRA_NOTIF_TYPE = "sukoon_notif_type"
+    private const val EXTRA_CHAT_ID = "sukoon_chat_id"
+    private const val EXTRA_FRIEND_ID = "sukoon_friend_id"
+    private const val EXTRA_FRIEND_NAME = "sukoon_friend_name"
+    private const val EXTRA_FRIEND_AVATAR = "sukoon_friend_avatar"
+    private const val EXTRA_FRIEND_UNIQUE = "sukoon_friend_unique"
+
+    private const val TYPE_PRIVATE_CHAT = "PRIVATE_CHAT"
+    private const val TYPE_FOLLOW_REQUEST = "FOLLOW_REQUEST"
+
+    fun ensureNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Real-time personal chat messages, voice notes, and follow request alerts."
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
+                setSound(soundUri, audioAttrs)
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun parseDeepLink(intent: Intent?): NotificationDeepLink? {
+        if (intent == null) return null
+        return when (intent.getStringExtra(EXTRA_NOTIF_TYPE)) {
+            TYPE_PRIVATE_CHAT -> {
+                val chatId = intent.getStringExtra(EXTRA_CHAT_ID).orEmpty()
+                val friendId = intent.getStringExtra(EXTRA_FRIEND_ID).orEmpty()
+                if (chatId.isBlank() || friendId.isBlank()) return null
+                NotificationDeepLink.PrivateChat(
+                    chatId = chatId,
+                    friendId = friendId,
+                    friendName = intent.getStringExtra(EXTRA_FRIEND_NAME).orEmpty().ifBlank { "Dost" },
+                    friendAvatarIndex = intent.getLongExtra(EXTRA_FRIEND_AVATAR, 0L),
+                    friendUniqueId = intent.getStringExtra(EXTRA_FRIEND_UNIQUE).orEmpty().ifBlank { "#SUK0000" }
+                )
+            }
+            TYPE_FOLLOW_REQUEST -> NotificationDeepLink.FollowRequests
+            else -> null
+        }
+    }
+
+    fun clearDeepLinkExtras(intent: Intent?) {
+        intent?.removeExtra(EXTRA_NOTIF_TYPE)
+        intent?.removeExtra(EXTRA_CHAT_ID)
+        intent?.removeExtra(EXTRA_FRIEND_ID)
+        intent?.removeExtra(EXTRA_FRIEND_NAME)
+        intent?.removeExtra(EXTRA_FRIEND_AVATAR)
+        intent?.removeExtra(EXTRA_FRIEND_UNIQUE)
+    }
+
+    private fun resolveNotificationIconRes(context: Context): Int {
+        val customLogoId = context.resources.getIdentifier("app_logo", "drawable", context.packageName)
+        return if (customLogoId != 0) customLogoId else R.mipmap.ic_launcher
+    }
+
+    fun showPrivateMessageNotification(
+        context: Context,
+        chatId: String,
+        friendId: String,
+        senderName: String,
+        senderUniqueId: String,
+        friendAvatarIndex: Long,
+        rawPreview: String
+    ) {
+        val appContext = context.applicationContext
+        if (!ThemePreferences(appContext).isNotificationsEnabledNow()) return
+        if (!hasNotificationPermission(appContext)) return
+        ensureNotificationChannel(appContext)
+
+        val preview = when {
+            rawPreview.startsWith("🎤 Voice message", ignoreCase = true) ||
+                rawPreview.contains("Voice message", ignoreCase = true) && rawPreview.contains("🎤") -> {
+                "New Voice Message 🎙️"
+            }
+            else -> rawPreview.ifBlank { "Naya message aaya hai 💬" }
+        }
+
+        val title = if (senderUniqueId.isNotBlank()) "$senderName ($senderUniqueId)" else senderName.ifBlank { "Dost" }
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_PRIVATE_CHAT)
+            putExtra(EXTRA_CHAT_ID, chatId)
+            putExtra(EXTRA_FRIEND_ID, friendId)
+            putExtra(EXTRA_FRIEND_NAME, senderName.ifBlank { "Dost" })
+            putExtra(EXTRA_FRIEND_AVATAR, friendAvatarIndex)
+            putExtra(EXTRA_FRIEND_UNIQUE, senderUniqueId)
+        }
+        val requestCode = ("chat_$chatId").hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val iconRes = resolveNotificationIconRes(appContext)
+        val largeBitmap = runCatching { BitmapFactory.decodeResource(appContext.resources, iconRes) }.getOrNull()
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(iconRes)
+            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .setContentTitle(title)
+            .setContentText(preview)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(requestCode, notification)
+        } catch (_: SecurityException) {
+            // Ignored gracefully if permission was revoked at runtime
+        }
+    }
+
+    fun showFollowRequestNotification(
+        context: Context,
+        pairId: String,
+        requesterName: String,
+        requesterUniqueId: String
+    ) {
+        val appContext = context.applicationContext
+        if (!ThemePreferences(appContext).isNotificationsEnabledNow()) return
+        if (!hasNotificationPermission(appContext)) return
+        ensureNotificationChannel(appContext)
+
+        val title = if (requesterUniqueId.isNotBlank()) {
+            "$requesterName ($requesterUniqueId)"
+        } else {
+            requesterName.ifBlank { "New Dost" }
+        }
+        val preview = "Sent you a Follow Request 💚"
+
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_FOLLOW_REQUEST)
+        }
+        val requestCode = ("req_$pairId").hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val iconRes = resolveNotificationIconRes(appContext)
+        val largeBitmap = runCatching { BitmapFactory.decodeResource(appContext.resources, iconRes) }.getOrNull()
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(iconRes)
+            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .setContentTitle(title)
+            .setContentText(preview)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(requestCode, notification)
+        } catch (_: SecurityException) {
+            // Ignored gracefully if permission was revoked at runtime
+        }
+    }
+}

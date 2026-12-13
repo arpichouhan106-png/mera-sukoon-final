@@ -371,13 +371,23 @@ fun InterstitialAdDialog(onDismiss: () -> Unit) {
 @Composable
 fun RewardedVideoAdDialog(
     rewardTitle: String = "Unlock Dil Se / Sukoon Mode & Unlimited Free Messages",
+    autoCompleteFallback: Boolean = false,
     onRewardEarned: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var showFallbackUi by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(5) }
+    var rewardDispatched by remember { mutableStateOf(false) }
     val isComplete = secondsLeft <= 0
+
+    fun dispatchRewardAndClose() {
+        if (!rewardDispatched) {
+            rewardDispatched = true
+            onRewardEarned()
+            onDismiss()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val activity = context as? Activity
@@ -397,8 +407,11 @@ fun RewardedVideoAdDialog(
                         var earned = false
                         rewardedAd.fullScreenContentCallback = object : FullScreenContentCallback() {
                             override fun onAdDismissedFullScreenContent() {
-                                if (earned) onRewardEarned()
-                                onDismiss()
+                                if (earned) {
+                                    dispatchRewardAndClose()
+                                } else {
+                                    onDismiss()
+                                }
                             }
 
                             override fun onAdFailedToShowFullScreenContent(error: AdError) {
@@ -433,6 +446,9 @@ fun RewardedVideoAdDialog(
             while (secondsLeft > 0) {
                 delay(1000)
                 secondsLeft--
+            }
+            if (autoCompleteFallback) {
+                dispatchRewardAndClose()
             }
         }
     }
@@ -556,10 +572,7 @@ fun RewardedVideoAdDialog(
                 Spacer(modifier = Modifier.height(18.dp))
                 if (isComplete) {
                     Button(
-                        onClick = {
-                            onRewardEarned()
-                            onDismiss()
-                        },
+                        onClick = { dispatchRewardAndClose() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
