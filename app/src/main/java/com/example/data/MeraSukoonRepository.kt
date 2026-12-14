@@ -2267,6 +2267,7 @@ class MeraSukoonRepository(
         musicDurationMs: Long = 0L,
         overlayText: String? = null,
         overlayTextColor: Long = 0xFFFFFFFFL,
+        overlayTextFont: String = "CLASSIC_SANS",
         overlayTextX: Double = 0.5,
         overlayTextY: Double = 0.5,
         caption: String,
@@ -2324,6 +2325,8 @@ class MeraSukoonRepository(
         val safeX = overlayTextX.coerceIn(0.05, 0.95)
         val safeY = overlayTextY.coerceIn(0.08, 0.92)
 
+        val cleanFont = overlayTextFont.trim().take(32).ifBlank { "CLASSIC_SANS" }
+
         val uid = requireUserId()
         if (isGuestMode || db == null) {
             val stitchedGuestVideo = videoBase64 ?: videoChunks.joinToString("").takeIf { it.isNotBlank() }
@@ -2349,6 +2352,7 @@ class MeraSukoonRepository(
                 musicDurationMs = musicDurationMs.coerceIn(0L, 30_000L),
                 overlayText = cleanOverlay,
                 overlayTextColor = overlayTextColor,
+                overlayTextFont = cleanFont,
                 overlayTextX = safeX,
                 overlayTextY = safeY,
                 caption = cleanCaption,
@@ -2415,6 +2419,7 @@ class MeraSukoonRepository(
             if (!cleanOverlay.isNullOrBlank()) {
                 payload["overlayText"] = cleanOverlay
                 payload["overlayTextColor"] = overlayTextColor
+                payload["overlayTextFont"] = cleanFont
                 payload["overlayTextX"] = safeX
                 payload["overlayTextY"] = safeY
             }

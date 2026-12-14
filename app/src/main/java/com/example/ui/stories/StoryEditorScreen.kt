@@ -1,8 +1,13 @@
 package com.example.ui.stories
 
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
@@ -16,9 +21,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Public
@@ -30,16 +38,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -55,6 +68,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -80,21 +94,12 @@ data class StoryPublishRequest(
     val musicDurationMs: Long = 0L,
     val overlayText: String? = null,
     val overlayTextColor: Long = 0xFFFFFFFFL,
+    val overlayTextFont: String = "CLASSIC_SANS",
     val overlayTextX: Double = 0.5,
     val overlayTextY: Double = 0.5,
     val caption: String = "",
     val bgStyleIndex: Long = 0L,
     val visibility: String = "EVERYONE"
-)
-
-private val OVERLAY_TEXT_COLORS = listOf(
-    Color.White,
-    Color(0xFFFFD54F),
-    Color(0xFF80CBC4),
-    Color(0xFFFF8A80),
-    Color(0xFF82B1FF),
-    Color(0xFFFFAB40),
-    Color(0xFF212121)
 )
 
 @OptIn(UnstableApi::class)
@@ -118,12 +123,14 @@ fun StoryEditorDialog(
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
 
-    // "Aa" Draggable Overlay Text state
+    // "Aa" Draggable Overlay Text state (live color & stylish font)
     var overlayText by remember { mutableStateOf("") }
-    var overlayColor by remember { mutableStateOf(Color.White) }
+    var overlayColor by remember { mutableStateOf(STORY_OVERLAY_COLORS.first().color) }
+    var overlayFont by remember { mutableStateOf(StoryOverlayFontStyle.CLASSIC_SANS) }
     var overlayXNorm by remember { mutableFloatStateOf(0.5f) }
     var overlayYNorm by remember { mutableFloatStateOf(0.45f) }
     var showTextOverlayInput by remember { mutableStateOf(false) }
+    var showCanvasStyleBar by remember { mutableStateOf(true) }
 
     // Photo state
     var loadedPhoto by remember(mediaUri) { mutableStateOf<Bitmap?>(null) }
@@ -230,72 +237,6 @@ fun StoryEditorDialog(
         )
     }
 
-    if (showTextOverlayInput) {
-        var draftText by remember { mutableStateOf(overlayText) }
-        var draftColor by remember { mutableStateOf(overlayColor) }
-        AlertDialog(
-            onDismissRequest = { showTextOverlayInput = false },
-            title = { Text("Add Story Text (Aa)", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = draftText,
-                        onValueChange = { if (it.length <= 160) draftText = it },
-                        placeholder = { Text("Write text on your story...") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OVERLAY_TEXT_COLORS.forEach { c ->
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(c)
-                                    .border(
-                                        width = if (draftColor == c) 3.dp else 1.dp,
-                                        color = if (draftColor == c) MaterialTheme.colorScheme.primary else Color.Gray,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { draftColor = c }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        overlayText = draftText.trim()
-                        overlayColor = draftColor
-                        showTextOverlayInput = false
-                    }
-                ) {
-                    Text("Done")
-                }
-            },
-            dismissButton = {
-                if (overlayText.isNotBlank()) {
-                    TextButton(
-                        onClick = {
-                            overlayText = ""
-                            showTextOverlayInput = false
-                        }
-                    ) {
-                        Text("Remove Text", color = MaterialTheme.colorScheme.error)
-                    }
-                } else {
-                    TextButton(onClick = { showTextOverlayInput = false }) { Text("Cancel") }
-                }
-            }
-        )
-    }
-
     Dialog(
         onDismissRequest = { if (!isExporting && !isPublishing) onCancel() },
         properties = DialogProperties(
@@ -305,20 +246,82 @@ fun StoryEditorDialog(
         )
     ) {
         val dialogView = LocalView.current
-        SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
+        val density = LocalDensity.current
+        var detectedImeBottomPx by remember { mutableIntStateOf(0) }
+
+        DisposableEffect(dialogView) {
+            val window = (dialogView as? DialogWindowProvider ?: dialogView.parent as? DialogWindowProvider)?.window
             if (window != null) {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                        WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                )
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                )
                 window.setLayout(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT
                 )
                 @Suppress("DEPRECATION")
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                ViewCompat.requestApplyInsets(dialogView)
+                ViewCompat.requestApplyInsets(window.decorView)
+            }
+
+            val hostActivity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+                .filterIsInstance<ComponentActivity>()
+                .firstOrNull()
+            val decorView = window?.decorView ?: dialogView
+            val activityDecorView = hostActivity?.window?.decorView
+
+            val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+                val decorH = decorView.height
+                val activityH = activityDecorView?.height ?: decorH
+                // If the dialog window was already physically shrunk above the IME by the OS, no extra fallback padding is needed
+                val dialogAlreadyShrunk = activityH > 0 && decorH > 0 && decorH < activityH - (100 * decorView.resources.displayMetrics.density).toInt()
+                if (dialogAlreadyShrunk) {
+                    detectedImeBottomPx = 0
+                } else {
+                    val dialogImePx = ViewCompat.getRootWindowInsets(decorView)
+                        ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                    val activityImePx = activityDecorView?.let {
+                        ViewCompat.getRootWindowInsets(it)
+                            ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom
+                    } ?: 0
+                    val rect = Rect()
+                    decorView.getWindowVisibleDisplayFrame(rect)
+                    val navBarPx = ViewCompat.getRootWindowInsets(decorView)
+                        ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                    val minKeyboardThresholdPx = navBarPx + (80 * decorView.resources.displayMetrics.density).toInt()
+                    val frameDiffPx = if (decorH > 0 && rect.bottom in 1 until decorH) {
+                        val diff = decorH - rect.bottom
+                        if (diff > minKeyboardThresholdPx) diff else 0
+                    } else {
+                        0
+                    }
+                    detectedImeBottomPx = maxOf(dialogImePx, activityImePx, frameDiffPx)
+                }
+            }
+
+            decorView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+            activityDecorView?.viewTreeObserver?.addOnGlobalLayoutListener(layoutListener)
+            onDispose {
+                decorView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
+                activityDecorView?.viewTreeObserver?.removeOnGlobalLayoutListener(layoutListener)
             }
         }
-        Scaffold(
+
+        val composeImeBottomPx = WindowInsets.ime.getBottom(density)
+        val composeNavBottomPx = WindowInsets.navigationBars.getBottom(density)
+        val extraImeFallbackPx = (detectedImeBottomPx - maxOf(composeImeBottomPx, composeNavBottomPx)).coerceAtLeast(0)
+        val extraImeFallbackDp = with(density) { extraImeFallbackPx.toDp() }
+        val isImeOpen = composeImeBottomPx > composeNavBottomPx || extraImeFallbackPx > 0
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("story_full_editor_screen"),
@@ -411,18 +414,20 @@ fun StoryEditorDialog(
                 }
             },
             bottomBar = {
-                // 3. Dedicated Scaffold Bottom Bar (safely above navigation bar & IME keyboard with 24.dp breathing room)
+                // 3. Dedicated Scaffold Bottom Bar (lifts smoothly right above the IME keyboard when typing)
                 Surface(
                     color = Color(0xFF0F151A),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(bottom = extraImeFallbackDp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .imePadding()
                             .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .padding(bottom = 24.dp),
+                            .padding(bottom = if (isImeOpen) 8.dp else 24.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (initialMode == "VIDEO" && videoMeta != null) {
@@ -547,6 +552,7 @@ fun StoryEditorDialog(
                                                         musicDurationMs = selectedMusic?.durationMs ?: 0L,
                                                         overlayText = overlayText.takeIf { it.isNotBlank() },
                                                         overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
+                                                        overlayTextFont = overlayFont.id,
                                                         overlayTextX = overlayXNorm.toDouble(),
                                                         overlayTextY = overlayYNorm.toDouble(),
                                                         caption = caption,
@@ -583,6 +589,7 @@ fun StoryEditorDialog(
                                                         musicDurationMs = selectedMusic?.durationMs ?: 0L,
                                                         overlayText = overlayText.takeIf { it.isNotBlank() },
                                                         overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
+                                                        overlayTextFont = overlayFont.id,
                                                         overlayTextX = overlayXNorm.toDouble(),
                                                         overlayTextY = overlayYNorm.toDouble(),
                                                         caption = caption,
@@ -707,23 +714,304 @@ fun StoryEditorDialog(
                                     overlayYNorm = (overlayYNorm + dragAmount.y / canvasHeightPx).coerceIn(0.10f, 0.88f)
                                 }
                             }
-                            .clickable { showTextOverlayInput = true }
-                            .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clickable {
+                                showCanvasStyleBar = true
+                                showTextOverlayInput = true
+                            }
+                            .background(overlayFont.backdropColorFor(overlayColor), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = overlayText,
-                            color = overlayColor,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            style = TextStyle(
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.7f),
-                                    offset = Offset(1f, 2f),
-                                    blurRadius = 6f
-                                )
+                            style = overlayFont.buildTextStyle(
+                                textColor = overlayColor,
+                                fontSize = 24.sp
                             )
+                        )
+                    }
+                }
+
+                // Live Quick Font & Color Style Toolbar right on the canvas whenever overlay text is placed
+                if (overlayText.isNotBlank() && showCanvasStyleBar && !showTextOverlayInput && !isImeOpen) {
+                    Surface(
+                        color = Color(0xFF10181F).copy(alpha = 0.86f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("story_canvas_text_style_bar")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Text Style & Color",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Edit Text",
+                                        color = Color(0xFF80CBC4),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clickable { showTextOverlayInput = true }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = "Hide",
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .clickable { showCanvasStyleBar = false }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            StoryTextStyleControls(
+                                selectedFont = overlayFont,
+                                selectedColor = overlayColor,
+                                onSelectFont = { overlayFont = it },
+                                onSelectColor = { overlayColor = it }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+            // Translucent Full-Screen "T / Aa" Text Overlay Editor (live color & font preview directly over canvas)
+            if (showTextOverlayInput) {
+                BackHandler {
+                    overlayText = overlayText.trim()
+                    showTextOverlayInput = false
+                }
+                val focusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    runCatching { focusRequester.requestFocus() }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(bottom = extraImeFallbackDp)
+                        .testTag("story_text_overlay_live_editor")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Top bar: Remove / Cancel & Done
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (overlayText.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        overlayText = ""
+                                        showTextOverlayInput = false
+                                    },
+                                    modifier = Modifier.testTag("story_overlay_remove_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Remove Text",
+                                        tint = Color(0xFFFF8A80),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Remove", color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { showTextOverlayInput = false },
+                                    modifier = Modifier.testTag("story_overlay_cancel_button")
+                                ) {
+                                    Text("Cancel", color = Color.White.copy(alpha = 0.85f))
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    overlayText = overlayText.trim()
+                                    showCanvasStyleBar = true
+                                    showTextOverlayInput = false
+                                },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF008069),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("story_overlay_done_button")
+                            ) {
+                                Text("Done", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // Center live styled BasicTextField directly over the canvas
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val liveStyle = overlayFont.buildTextStyle(
+                                textColor = overlayColor,
+                                fontSize = 28.sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        color = if (overlayText.isNotBlank()) overlayFont.backdropColorFor(overlayColor) else Color.Transparent,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (overlayText.isEmpty()) {
+                                    Text(
+                                        text = "Apne dil ki baat likhein...",
+                                        style = liveStyle.copy(
+                                            color = overlayColor.copy(alpha = 0.52f)
+                                        )
+                                    )
+                                }
+                                BasicTextField(
+                                    value = overlayText,
+                                    onValueChange = { if (it.length <= 160) overlayText = it },
+                                    textStyle = liveStyle,
+                                    cursorBrush = SolidColor(overlayColor),
+                                    maxLines = 5,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(focusRequester)
+                                        .testTag("story_overlay_text_field")
+                                )
+                            }
+                        }
+
+                        // Bottom Font & Color Picker Dock right above the keyboard
+                        Surface(
+                            color = Color(0xFF0F151A).copy(alpha = 0.92f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StoryTextStyleControls(
+                                    selectedFont = overlayFont,
+                                    selectedColor = overlayColor,
+                                    onSelectFont = { overlayFont = it },
+                                    onSelectColor = { overlayColor = it }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryTextStyleControls(
+    selectedFont: StoryOverlayFontStyle,
+    selectedColor: Color,
+    onSelectFont: (StoryOverlayFontStyle) -> Unit,
+    onSelectColor: (Color) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. Stylish Font Selector row above the colors (6 distinct font styles)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("story_overlay_font_selector"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StoryOverlayFontStyle.entries.forEach { fontOption ->
+                val isSelected = selectedFont == fontOption
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (isSelected) Color(0xFF008069) else Color.White.copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.25f)
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSelectFont(fontOption) }
+                        .testTag("story_font_${fontOption.id}")
+                ) {
+                    Text(
+                        text = fontOption.label,
+                        color = Color.White,
+                        fontFamily = fontOption.fontFamily,
+                        fontWeight = fontOption.fontWeight,
+                        fontStyle = fontOption.fontStyle,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        // 2. Text Color Picker row (8 swatches: White, Black, Pink, Gold, Teal, Red, Purple, Sky Blue)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("story_overlay_color_picker"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            STORY_OVERLAY_COLORS.forEach { swatch ->
+                val isSelected = selectedColor == swatch.color
+                val checkTint = if (swatch.color.luminance() > 0.55f) Color.Black else Color.White
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(swatch.color)
+                        .border(
+                            width = if (isSelected) 3.dp else 1.5.dp,
+                            color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.55f),
+                            shape = CircleShape
+                        )
+                        .clickable { onSelectColor(swatch.color) }
+                        .testTag("story_color_${swatch.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "${swatch.label} selected",
+                            tint = checkTint,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

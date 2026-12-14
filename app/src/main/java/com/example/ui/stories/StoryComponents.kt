@@ -1294,6 +1294,8 @@ fun StoryViewerDialog(
                 if (!overlay.isNullOrBlank()) {
                     val xPx = (currentStory.overlayTextX.toFloat() * viewerWidthPx).roundToInt()
                     val yPx = (currentStory.overlayTextY.toFloat() * viewerHeightPx).roundToInt()
+                    val overlayColor = Color(currentStory.overlayTextColor.toInt())
+                    val overlayFontStyle = StoryOverlayFontStyle.fromId(currentStory.overlayTextFont)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -1303,21 +1305,17 @@ fun StoryViewerDialog(
                                     (yPx - 28).coerceIn(90, (viewerHeightPx - 120).toInt().coerceAtLeast(90))
                                 )
                             }
-                            .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                            .background(
+                                overlayFontStyle.backdropColorFor(overlayColor),
+                                RoundedCornerShape(10.dp)
+                            )
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = overlay,
-                            color = Color(currentStory.overlayTextColor.toInt()),
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            style = TextStyle(
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.7f),
-                                    offset = Offset(1f, 2f),
-                                    blurRadius = 6f
-                                )
+                            style = overlayFontStyle.buildTextStyle(
+                                textColor = overlayColor,
+                                fontSize = 23.sp
                             )
                         )
                     }

@@ -39,6 +39,7 @@ import androidx.core.view.WindowCompat
 import com.example.data.DilKiBaatPost
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.RewardedVideoAdDialog
 
 private val CONFESSION_CATEGORIES = listOf("Dil Ki Baat", "Shayari", "Sukoon", "Pyar", "Dost")
@@ -131,60 +132,6 @@ fun DilKiBaatTab(
                             }
                         }
                     }
-                },
-                bottomBar = {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .imePadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    viewModel.postConfession(
-                                        text = confessionText,
-                                        category = selectedCategory,
-                                        bypassDailyQuota = false,
-                                        onNeedRewardAd = {
-                                            rewardAdTitle = "Publishing your Dil Ki Baat ✨"
-                                            rewardAutoComplete = true
-                                            pendingRewardAction = {
-                                                viewModel.unlockExtraDailyPostsReward()
-                                                viewModel.postConfession(
-                                                    text = confessionText,
-                                                    category = selectedCategory,
-                                                    bypassDailyQuota = true,
-                                                    onNeedRewardAd = {},
-                                                    onPosted = {
-                                                        confessionText = ""
-                                                        showComposer = false
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        onPosted = {
-                                            confessionText = ""
-                                            showComposer = false
-                                        }
-                                    )
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("publish_confession_button")
-                            ) {
-                                Text("Anonymously Share Karein ✨", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
                 }
             ) { innerPadding ->
                 Column(
@@ -192,7 +139,10 @@ fun DilKiBaatTab(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                        .padding(bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     FlowRow(
@@ -226,6 +176,46 @@ fun DilKiBaatTab(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
                     )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Button(
+                        onClick = {
+                            viewModel.postConfession(
+                                text = confessionText,
+                                category = selectedCategory,
+                                bypassDailyQuota = false,
+                                onNeedRewardAd = {
+                                    rewardAdTitle = "Publishing your Dil Ki Baat ✨"
+                                    rewardAutoComplete = true
+                                    pendingRewardAction = {
+                                        viewModel.unlockExtraDailyPostsReward()
+                                        viewModel.postConfession(
+                                            text = confessionText,
+                                            category = selectedCategory,
+                                            bypassDailyQuota = true,
+                                            onNeedRewardAd = {},
+                                            onPosted = {
+                                                confessionText = ""
+                                                showComposer = false
+                                            }
+                                        )
+                                    }
+                                },
+                                onPosted = {
+                                    confessionText = ""
+                                    showComposer = false
+                                }
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("publish_confession_button")
+                    ) {
+                        Text("Anonymously Share Karein ✨", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -380,6 +370,12 @@ fun DilKiBaatTab(
                 }
             }
         }
+
+        BannerAdView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dil_ki_baat_banner_ad")
+        )
     }
 }
 

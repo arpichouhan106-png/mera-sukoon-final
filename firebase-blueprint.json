@@ -190,6 +190,7 @@
         "musicDurationMs": { "type": "integer" },
         "overlayText": { "type": "string" },
         "overlayTextColor": { "type": "integer" },
+        "overlayTextFont": { "type": "string" },
         "overlayTextX": { "type": "number" },
         "overlayTextY": { "type": "number" },
         "caption": { "type": "string" },

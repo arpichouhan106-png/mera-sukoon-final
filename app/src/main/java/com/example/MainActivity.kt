@@ -678,6 +678,7 @@ private fun AuthenticatedApp(
                         musicDurationMs = request.musicDurationMs,
                         overlayText = request.overlayText,
                         overlayTextColor = request.overlayTextColor,
+                        overlayTextFont = request.overlayTextFont,
                         overlayTextX = request.overlayTextX,
                         overlayTextY = request.overlayTextY,
                         caption = request.caption,

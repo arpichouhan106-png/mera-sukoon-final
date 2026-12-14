@@ -241,6 +241,7 @@ fun HomeScreen(
                     musicDurationMs = request.musicDurationMs,
                     overlayText = request.overlayText,
                     overlayTextColor = request.overlayTextColor,
+                    overlayTextFont = request.overlayTextFont,
                     overlayTextX = request.overlayTextX,
                     overlayTextY = request.overlayTextY,
                     caption = request.caption,
@@ -966,7 +967,7 @@ fun HomeScreen(
                                     viewModel.clearSearchResults()
                                 }
                             },
-                            placeholder = { Text(strings.searchPlaceholder) },
+                            placeholder = { Text(strings.searchPlaceholder, maxLines = 1) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             trailingIcon = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -593,6 +593,7 @@ test("24-hour Personal Stories enforce visibility, viewer tracking, and author-o
       musicDurationMs: 15000,
       overlayText: "Sukoon",
       overlayTextColor: 0xFFFFFFFF,
+      overlayTextFont: "ITALIC_SHAYARI",
       overlayTextX: 0.5,
       overlayTextY: 0.4,
       caption: "Peaceful evening video",

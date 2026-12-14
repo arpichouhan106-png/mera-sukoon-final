@@ -217,6 +217,7 @@ data class StoryItem(
     val musicDurationMs: Long = 0L,
     val overlayText: String? = null,
     val overlayTextColor: Long = 0xFFFFFFFFL,
+    val overlayTextFont: String = "CLASSIC_SANS",
     val overlayTextX: Double = 0.5,
     val overlayTextY: Double = 0.5,
     val caption: String = "",
