@@ -63,6 +63,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.stories.GlowingAddStoryBadge
 import com.example.ui.stories.StoryCreatorDialog
+import com.example.ui.stories.StoryPublishRequest
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,6 +93,12 @@ fun ProfileSettingsScreen(
         onNeedAd: () -> Unit,
         onDone: () -> Unit
     ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
+    onPostRichStory: ((
+        request: StoryPublishRequest,
+        bypassDailyQuota: Boolean,
+        onNeedAd: () -> Unit,
+        onDone: () -> Unit
+    ) -> Unit)? = null,
     onUnlockExtraPostsReward: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -105,10 +112,22 @@ fun ProfileSettingsScreen(
 
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var showStoryCreator by remember { mutableStateOf(false) }
+    var showFullHdDpViewer by remember { mutableStateOf(false) }
     var activeConnectionModalTitle by remember { mutableStateOf<String?>(null) }
 
     if (showGuestGoogleDialog) {
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
+    }
+
+    if (showFullHdDpViewer) {
+        FullHdDpViewerDialog(
+            nickname = profile?.nickname ?: "Dost",
+            uniqueId = profile?.uniqueId ?: "@username",
+            avatarIndex = profile?.avatarIndex ?: 0L,
+            avatarBase64 = profile?.avatarBase64,
+            isVip = hasVipFrame,
+            onDismiss = { showFullHdDpViewer = false }
+        )
     }
 
     if (showStoryCreator) {
@@ -116,6 +135,7 @@ fun ProfileSettingsScreen(
             remainingPostsToday = remainingPostsToday,
             onPostPhotoStory = onPostPhotoStory,
             onPostTextStory = onPostTextStory,
+            onPostRichStory = onPostRichStory,
             onUnlockExtraPostsReward = onUnlockExtraPostsReward,
             onShowMessage = { msg ->
                 onShowMessage(msg)
@@ -282,13 +302,27 @@ fun ProfileSettingsScreen(
                                     modifier = Modifier.size(102.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    AvatarBadge(
-                                        avatarIndex = profile?.avatarIndex ?: 0L,
-                                        avatarBase64 = profile?.avatarBase64,
-                                        size = 90.dp,
-                                        showOnlineDot = false,
-                                        isVip = hasVipFrame
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(90.dp)
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                role = Role.Image,
+                                                onClickLabel = "View Full HD Profile Photo"
+                                            ) {
+                                                showFullHdDpViewer = true
+                                            }
+                                            .testTag("profile_dp_fullhd_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AvatarBadge(
+                                            avatarIndex = profile?.avatarIndex ?: 0L,
+                                            avatarBase64 = profile?.avatarBase64,
+                                            size = 90.dp,
+                                            showOnlineDot = false,
+                                            isVip = hasVipFrame
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)

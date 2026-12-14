@@ -662,6 +662,30 @@ private fun AuthenticatedApp(
                 onPostTextStory = { caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone ->
                     viewModel.postTextStory(caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone)
                 },
+                onPostRichStory = { request, bypassQuota, onNeedAd, onDone ->
+                    viewModel.postRichStory(
+                        storyType = request.storyType,
+                        imageBase64 = request.imageBase64,
+                        videoBase64 = request.videoBase64,
+                        videoChunks = request.videoChunks,
+                        videoDurationMs = request.videoDurationMs,
+                        musicTitle = request.musicTitle,
+                        musicArtist = request.musicArtist,
+                        musicUrl = request.musicUrl,
+                        musicAudioBase64 = request.musicAudioBase64,
+                        musicStartMs = request.musicStartMs,
+                        overlayText = request.overlayText,
+                        overlayTextColor = request.overlayTextColor,
+                        overlayTextX = request.overlayTextX,
+                        overlayTextY = request.overlayTextY,
+                        caption = request.caption,
+                        bgStyleIndex = request.bgStyleIndex,
+                        visibility = request.visibility,
+                        bypassDailyQuota = bypassQuota,
+                        onNeedRewardAd = onNeedAd,
+                        onPosted = onDone
+                    )
+                },
                 onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },
                 onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
                 onBack = { navController.popBackStack() },

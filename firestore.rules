@@ -67,7 +67,7 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
-             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 45000)) &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 360000)) &&
              (!('vipFrameUntilMs' in data) || (data.vipFrameUntilMs is int && data.vipFrameUntilMs >= 0));
     }
 
@@ -105,7 +105,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
              isValidUniqueId(data.senderUniqueId) &&
              data.senderAvatarIndex is int && data.senderAvatarIndex >= 0 && data.senderAvatarIndex <= 6 &&
-             (!('senderAvatarBase64' in data) || (data.senderAvatarBase64 is string && data.senderAvatarBase64.size() <= 45000)) &&
+             (!('senderAvatarBase64' in data) || (data.senderAvatarBase64 is string && data.senderAvatarBase64.size() <= 360000)) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
              (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 120000)) &&
              (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 15)) &&
@@ -452,13 +452,29 @@ service cloud.firestore {
              data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 30 &&
              isValidUniqueId(data.authorUniqueId) &&
              data.authorAvatarIndex is int && data.authorAvatarIndex >= 0 && data.authorAvatarIndex <= 6 &&
-             (!('authorAvatarBase64' in data) || (data.authorAvatarBase64 is string && data.authorAvatarBase64.size() <= 45000)) &&
+             (!('authorAvatarBase64' in data) || (data.authorAvatarBase64 is string && data.authorAvatarBase64.size() <= 360000)) &&
              (!('authorVipUntilMs' in data) || (data.authorVipUntilMs is int && data.authorVipUntilMs >= 0)) &&
-             data.storyType in ['PHOTO', 'TEXT'] &&
-             (data.storyType == 'TEXT' || ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 140000)) &&
-             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 140000)) &&
+             data.storyType in ['PHOTO', 'TEXT', 'VIDEO'] &&
+             (data.storyType != 'PHOTO' || ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 750000)) &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 750000)) &&
+             (data.storyType != 'VIDEO' || (
+               ('videoBase64' in data && data.videoBase64 is string && data.videoBase64.size() >= 10 && data.videoBase64.size() <= 760000) ||
+               ('videoChunkCount' in data && data.videoChunkCount is int && data.videoChunkCount >= 1 && data.videoChunkCount <= 30)
+             )) &&
+             (!('videoBase64' in data) || (data.videoBase64 is string && data.videoBase64.size() <= 760000)) &&
+             (!('videoChunkCount' in data) || (data.videoChunkCount is int && data.videoChunkCount >= 0 && data.videoChunkCount <= 30)) &&
+             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 30000)) &&
+             (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 100)) &&
+             (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 80)) &&
+             (!('musicUrl' in data) || (data.musicUrl is string && data.musicUrl.size() <= 500)) &&
+             (!('musicAudioBase64' in data) || (data.musicAudioBase64 is string && data.musicAudioBase64.size() <= 500000)) &&
+             (!('musicStartMs' in data) || (data.musicStartMs is int && data.musicStartMs >= 0 && data.musicStartMs <= 3600000)) &&
+             (!('overlayText' in data) || (data.overlayText is string && data.overlayText.size() <= 200)) &&
+             (!('overlayTextColor' in data) || (data.overlayTextColor is int)) &&
+             (!('overlayTextX' in data) || (data.overlayTextX is number && data.overlayTextX >= 0 && data.overlayTextX <= 1)) &&
+             (!('overlayTextY' in data) || (data.overlayTextY is number && data.overlayTextY >= 0 && data.overlayTextY <= 1)) &&
              data.caption is string && data.caption.size() <= 300 &&
-             (data.storyType == 'PHOTO' || data.caption.size() >= 1) &&
+             (data.storyType != 'TEXT' || data.caption.size() >= 1) &&
              data.bgStyleIndex is int && data.bgStyleIndex >= 0 && data.bgStyleIndex <= 10 &&
              data.visibility in ['EVERYONE', 'FOLLOWERS'] &&
              data.allowedViewerIds is list && data.allowedViewerIds.size() <= 200 &&
@@ -469,7 +485,7 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // 8. 24-Hour Personal Stories (Base64 photo or Text/Shayari)
+    // 8. 24-Hour Personal Stories (Full HD Photo, Video up to 30s, or Text/Shayari)
     match /stories/{storyId} {
       allow get: if isSignedIn() && isValidId(storyId) && (
                      existing().visibility == 'EVERYONE' ||
@@ -485,7 +501,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'overlayText', 'overlayTextColor', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&
@@ -497,6 +513,33 @@ service cloud.firestore {
                        request.auth.uid in incoming().viewerIds;
 
       allow delete: if isSignedIn() && isValidId(storyId) && (existing().authorId == request.auth.uid || isAdmin());
+
+      match /video_chunks/{chunkId} {
+        allow get, list: if isSignedIn() && isValidId(storyId) &&
+                           exists(/databases/$(database)/documents/stories/$(storyId)) && (
+                             get(/databases/$(database)/documents/stories/$(storyId)).data.visibility == 'EVERYONE' ||
+                             get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid ||
+                             request.auth.uid in get(/databases/$(database)/documents/stories/$(storyId)).data.allowedViewerIds
+                           );
+
+        allow create: if isSignedIn() && isValidId(storyId) && isValidId(chunkId) &&
+                         exists(/databases/$(database)/documents/stories/$(storyId)) &&
+                         get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid &&
+                         incoming().keys().hasAll(['authorId', 'chunkIndex', 'data', 'createdAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'chunkIndex', 'data', 'createdAt']) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex < 30 &&
+                         incoming().data is string && incoming().data.size() >= 1 && incoming().data.size() <= 600000 &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(storyId) && isValidId(chunkId) && (
+                          !exists(/databases/$(database)/documents/stories/$(storyId)) ||
+                          get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid ||
+                          isAdmin()
+                        );
+      }
     }
 
     function isValidConfession(data) {

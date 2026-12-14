@@ -1305,10 +1305,27 @@ class MeraSukoonViewModel(
         }.distinct()
     }
 
-    fun postPhotoStory(
-        imageBase64: String,
+    fun firestoreForMedia(): com.google.firebase.firestore.FirebaseFirestore? =
+        repository.firestoreInstanceOrNull()
+
+    fun postRichStory(
+        storyType: String,
+        imageBase64: String? = null,
+        videoBase64: String? = null,
+        videoChunks: List<String> = emptyList(),
+        videoDurationMs: Long = 0L,
+        musicTitle: String? = null,
+        musicArtist: String? = null,
+        musicUrl: String? = null,
+        musicAudioBase64: String? = null,
+        musicStartMs: Long = 0L,
+        overlayText: String? = null,
+        overlayTextColor: Long = 0xFFFFFFFFL,
+        overlayTextX: Double = 0.5,
+        overlayTextY: Double = 0.5,
         caption: String,
-        visibility: String,
+        bgStyleIndex: Long = 0L,
+        visibility: String = "EVERYONE",
         bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
@@ -1323,20 +1340,56 @@ class MeraSukoonViewModel(
         viewModelScope.launch {
             repository.createStory(
                 myProfile = myProfile,
-                storyType = "PHOTO",
+                storyType = storyType,
                 imageBase64 = imageBase64,
+                videoBase64 = videoBase64,
+                videoChunks = videoChunks,
+                videoDurationMs = videoDurationMs,
+                musicTitle = musicTitle,
+                musicArtist = musicArtist,
+                musicUrl = musicUrl,
+                musicAudioBase64 = musicAudioBase64,
+                musicStartMs = musicStartMs,
+                overlayText = overlayText,
+                overlayTextColor = overlayTextColor,
+                overlayTextX = overlayTextX,
+                overlayTextY = overlayTextY,
                 caption = caption,
-                bgStyleIndex = 0L,
+                bgStyleIndex = bgStyleIndex,
                 visibility = visibility,
                 allowedViewerIds = allowedIds
             ).onSuccess {
                 repository.incrementDailyStoryOrPostCount(priv)
-                _statusBannerMessage.value = "Aapki 24-hour Story post ho gayi! ✨"
+                _statusBannerMessage.value = when (storyType) {
+                    "VIDEO" -> "Aapki 24-hour Video Story post ho gayi! 🎥✨"
+                    "PHOTO" -> "Aapki Full HD 24-hour Story post ho gayi! ✨"
+                    else -> "Aapki 24-hour Shayari / Text Story post ho gayi! ✨"
+                }
                 onPosted()
             }.onFailure { err ->
                 _statusBannerMessage.value = err.localizedMessage ?: "Story post nahi ho saki."
+                onPosted()
             }
         }
+    }
+
+    fun postPhotoStory(
+        imageBase64: String,
+        caption: String,
+        visibility: String,
+        bypassDailyQuota: Boolean = false,
+        onNeedRewardAd: () -> Unit,
+        onPosted: () -> Unit
+    ) {
+        postRichStory(
+            storyType = "PHOTO",
+            imageBase64 = imageBase64,
+            caption = caption,
+            visibility = visibility,
+            bypassDailyQuota = bypassDailyQuota,
+            onNeedRewardAd = onNeedRewardAd,
+            onPosted = onPosted
+        )
     }
 
     fun postTextStory(
@@ -1347,30 +1400,15 @@ class MeraSukoonViewModel(
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
     ) {
-        if (!bypassDailyQuota && remainingDailyPostsAndStories() <= 0) {
-            onNeedRewardAd()
-            return
-        }
-        val myProfile = effectiveProfile()
-        val priv = (myPrivateInfo.value as? UiState.Success)?.data
-        val allowedIds = if (visibility == "FOLLOWERS") acceptedFollowerIds() else emptyList()
-        viewModelScope.launch {
-            repository.createStory(
-                myProfile = myProfile,
-                storyType = "TEXT",
-                imageBase64 = null,
-                caption = caption,
-                bgStyleIndex = bgStyleIndex,
-                visibility = visibility,
-                allowedViewerIds = allowedIds
-            ).onSuccess {
-                repository.incrementDailyStoryOrPostCount(priv)
-                _statusBannerMessage.value = "Aapki 24-hour Shayari / Text Story post ho gayi! ✨"
-                onPosted()
-            }.onFailure { err ->
-                _statusBannerMessage.value = err.localizedMessage ?: "Story post nahi ho saki."
-            }
-        }
+        postRichStory(
+            storyType = "TEXT",
+            caption = caption,
+            bgStyleIndex = bgStyleIndex,
+            visibility = visibility,
+            bypassDailyQuota = bypassDailyQuota,
+            onNeedRewardAd = onNeedRewardAd,
+            onPosted = onPosted
+        )
     }
 
     fun markStoryViewed(story: StoryItem) {

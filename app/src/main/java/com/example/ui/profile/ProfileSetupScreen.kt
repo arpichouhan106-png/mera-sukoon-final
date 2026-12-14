@@ -1,8 +1,9 @@
 package com.example.ui.profile
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -25,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -32,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
 import com.example.ui.components.AvatarBadge
@@ -39,7 +44,7 @@ import com.example.ui.components.BUILT_IN_AVATARS
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.components.PrivacyPolicyDialog
-import java.io.ByteArrayOutputStream
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +85,35 @@ fun ProfileSetupScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var activeConnectionModalTitle by remember { mutableStateOf<String?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraDpUri by remember { mutableStateOf<Uri?>(null) }
+    var showFullHdDpViewer by remember { mutableStateOf(false) }
+
+    pendingCropUri?.let { cropUri ->
+        DpCropEditorDialog(
+            sourceUri = cropUri,
+            onCancel = { pendingCropUri = null },
+            onSaveDp = { base64 ->
+                customAvatarBase64 = base64
+                removePhotoFlag = false
+                pendingCropUri = null
+            },
+            onError = { errMsg ->
+                localUsernameError = errMsg
+            }
+        )
+    }
+
+    if (showFullHdDpViewer) {
+        FullHdDpViewerDialog(
+            nickname = nickname.ifBlank { profile?.nickname ?: "Dost" },
+            uniqueId = profile?.uniqueId ?: customUsername.ifBlank { "@username" },
+            avatarIndex = selectedAvatar,
+            avatarBase64 = if (removePhotoFlag) null else customAvatarBase64,
+            isVip = profile?.hasActiveVipFrame() == true,
+            onDismiss = { showFullHdDpViewer = false }
+        )
+    }
 
     if (showGuestGoogleDialog) {
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
@@ -170,24 +204,35 @@ fun ProfileSetupScreen(
         )
     }
 
-    // Zero-permission Android Photo Picker per Google Play Policy
+    // Zero-permission Android Photo Picker per Google Play Policy -> opens interactive Full HD Crop Editor
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val decoded = BitmapFactory.decodeStream(stream)
-                    if (decoded != null) {
-                        val scaled = Bitmap.createScaledBitmap(decoded, 112, 112, true)
-                        val out = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
-                        customAvatarBase64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                        removePhotoFlag = false
-                    }
-                }
-            } catch (_: Exception) {
+            pendingCropUri = uri
+        }
+    }
+
+    val cameraDpLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraDpUri
+        if (success && uri != null) {
+            pendingCropUri = uri
+        }
+    }
+
+    val cameraDpPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val uri = createTempDpCameraUri(context)
+            if (uri != null) {
+                pendingCameraDpUri = uri
+                cameraDpLauncher.launch(uri)
             }
+        } else {
+            localUsernameError = "Camera permission zaroori hai photo click karne ke liye."
         }
     }
 
@@ -341,17 +386,27 @@ fun ProfileSetupScreen(
 
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    AvatarBadge(
-                        avatarIndex = selectedAvatar,
-                        avatarBase64 = if (removePhotoFlag) null else customAvatarBase64,
-                        size = 84.dp,
-                        showOnlineDot = true,
-                        isOnline = true
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { showFullHdDpViewer = true }
+                            .testTag("profile_setup_dp_preview")
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = selectedAvatar,
+                            avatarBase64 = if (removePhotoFlag) null else customAvatarBase64,
+                            size = 92.dp,
+                            showOnlineDot = true,
+                            isOnline = true
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 photoPickerLauncher.launch(
@@ -363,18 +418,42 @@ fun ProfileSetupScreen(
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Upload DP", fontSize = 12.sp)
+                            Text("Gallery DP", fontSize = 12.sp)
                         }
 
-                        if (!customAvatarBase64.isNullOrBlank() && !removePhotoFlag) {
-                            TextButton(
-                                onClick = {
-                                    customAvatarBase64 = null
-                                    removePhotoFlag = true
+                        OutlinedButton(
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    val uri = createTempDpCameraUri(context)
+                                    if (uri != null) {
+                                        pendingCameraDpUri = uri
+                                        cameraDpLauncher.launch(uri)
+                                    }
+                                } else {
+                                    cameraDpPermissionLauncher.launch(Manifest.permission.CAMERA)
                                 }
-                            ) {
-                                Text("Remove Photo", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            },
+                            modifier = Modifier.testTag("camera_dp_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Camera", fontSize = 12.sp)
+                        }
+                    }
+
+                    if (!customAvatarBase64.isNullOrBlank() && !removePhotoFlag) {
+                        TextButton(
+                            onClick = {
+                                customAvatarBase64 = null
+                                removePhotoFlag = true
                             }
+                        ) {
+                            Text("Remove Photo", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                         }
                     }
 
@@ -587,5 +666,15 @@ fun ProfileSetupScreen(
                 }
             }
         }
+    }
+}
+
+private fun createTempDpCameraUri(context: Context): Uri? {
+    return try {
+        val dir = File(context.cacheDir, "dp_captures").apply { mkdirs() }
+        val file = File(dir, "dp_${System.currentTimeMillis()}.jpg")
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    } catch (_: Exception) {
+        null
     }
 }

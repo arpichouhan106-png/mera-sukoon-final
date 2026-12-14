@@ -51,6 +51,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.confessions.DilKiBaatTab
+import com.example.ui.profile.FullHdDpViewerDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -223,6 +224,30 @@ fun HomeScreen(
             onPostTextStory = { caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone ->
                 viewModel.postTextStory(caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone)
             },
+            onPostRichStory = { request, bypassQuota, onNeedAd, onDone ->
+                viewModel.postRichStory(
+                    storyType = request.storyType,
+                    imageBase64 = request.imageBase64,
+                    videoBase64 = request.videoBase64,
+                    videoChunks = request.videoChunks,
+                    videoDurationMs = request.videoDurationMs,
+                    musicTitle = request.musicTitle,
+                    musicArtist = request.musicArtist,
+                    musicUrl = request.musicUrl,
+                    musicAudioBase64 = request.musicAudioBase64,
+                    musicStartMs = request.musicStartMs,
+                    overlayText = request.overlayText,
+                    overlayTextColor = request.overlayTextColor,
+                    overlayTextX = request.overlayTextX,
+                    overlayTextY = request.overlayTextY,
+                    caption = request.caption,
+                    bgStyleIndex = request.bgStyleIndex,
+                    visibility = request.visibility,
+                    bypassDailyQuota = bypassQuota,
+                    onNeedRewardAd = onNeedAd,
+                    onPosted = onDone
+                )
+            },
             onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },
             onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
             onDismiss = { showStoryCreator = false }
@@ -234,6 +259,7 @@ fun HomeScreen(
             storyGroups = storyGroups,
             initialGroupIndex = initialIdx,
             currentUserId = viewModel.currentUserId,
+            firestore = viewModel.firestoreForMedia(),
             onMarkViewed = { story -> viewModel.markStoryViewed(story) },
             onReplyToStory = { story, replyText, onDone ->
                 viewModel.replyToStory(story, replyText, onDone)
@@ -245,6 +271,18 @@ fun HomeScreen(
                 viewModel.fetchUserProfile(uid, cb)
             },
             onClose = { viewerInitialGroupIndex = null }
+        )
+    }
+
+    var fullHdUserPreview by remember { mutableStateOf<UserPublicProfile?>(null) }
+    fullHdUserPreview?.let { previewUser ->
+        FullHdDpViewerDialog(
+            nickname = previewUser.nickname,
+            uniqueId = previewUser.uniqueId,
+            avatarIndex = previewUser.avatarIndex,
+            avatarBase64 = previewUser.avatarBase64,
+            isVip = previewUser.hasActiveVipFrame(),
+            onDismiss = { fullHdUserPreview = null }
         )
     }
 
@@ -260,13 +298,20 @@ fun HomeScreen(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AvatarBadge(
-                        avatarIndex = foundUser.avatarIndex,
-                        avatarBase64 = foundUser.avatarBase64,
-                        size = 76.dp,
-                        showOnlineDot = true,
-                        isOnline = foundUser.online
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { fullHdUserPreview = foundUser }
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = foundUser.avatarIndex,
+                            avatarBase64 = foundUser.avatarBase64,
+                            size = 76.dp,
+                            showOnlineDot = true,
+                            isOnline = foundUser.online,
+                            isVip = foundUser.hasActiveVipFrame()
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = foundUser.nickname,

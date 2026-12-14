@@ -33,9 +33,13 @@ import com.example.data.UserPublicProfile
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.InterstitialAdDialog
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CommunityRulesDialog
 import com.example.ui.components.GuestGoogleGateDialog
+import com.example.ui.profile.FullHdDpViewerDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,6 +119,17 @@ fun ChatRoomScreen(
         )
     }
 
+    var fullHdMsgDpPreview by remember { mutableStateOf<RoomMessage?>(null) }
+    fullHdMsgDpPreview?.let { msgPreview ->
+        FullHdDpViewerDialog(
+            nickname = msgPreview.senderName,
+            uniqueId = msgPreview.senderUniqueId,
+            avatarIndex = msgPreview.senderAvatarIndex,
+            avatarBase64 = msgPreview.senderAvatarBase64,
+            onDismiss = { fullHdMsgDpPreview = null }
+        )
+    }
+
     // Mini-Profile Card (ONLY Nickname, DP, Unique ID — Instagram Follow/Request gated)
     selectedMessageForProfile?.let { msg ->
         // Re-read chatRequestsState so button reflects live request state
@@ -132,13 +147,19 @@ fun ChatRoomScreen(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AvatarBadge(
-                        avatarIndex = msg.senderAvatarIndex,
-                        avatarBase64 = msg.senderAvatarBase64,
-                        size = 76.dp,
-                        showOnlineDot = true,
-                        isOnline = true
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { fullHdMsgDpPreview = msg }
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = msg.senderAvatarIndex,
+                            avatarBase64 = msg.senderAvatarBase64,
+                            size = 76.dp,
+                            showOnlineDot = true,
+                            isOnline = true
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = msg.senderName,

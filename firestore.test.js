@@ -560,6 +560,83 @@ test("24-hour Personal Stories enforce visibility, viewer tracking, and author-o
   // Bob cannot delete Alice's story; Alice can
   await assertFails(bobDb.collection("stories").doc("story_public_1").delete());
   await assertSucceeds(aliceDb.collection("stories").doc("story_public_1").delete());
+
+  // Full HD DP up to 220KB succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nickname: "AliceDost",
+      uniqueId: "@alice_01",
+      avatarIndex: 2,
+      avatarBase64: "A".repeat(200000),
+      online: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Flexible Video Story <= 30s with music & video_chunks succeeds
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_video_1").set({
+      authorId: ALICE_UID,
+      authorName: "AliceDost",
+      authorUniqueId: "@alice_01",
+      authorAvatarIndex: 2,
+      storyType: "VIDEO",
+      videoChunkCount: 1,
+      videoDurationMs: 12000,
+      musicTitle: "Bansuri Sukoon",
+      musicArtist: "Mera Sukoon Studio",
+      musicUrl: "https://example.com/bansuri.mp3",
+      overlayText: "Sukoon",
+      overlayTextColor: 0xFFFFFFFF,
+      overlayTextX: 0.5,
+      overlayTextY: 0.4,
+      caption: "Peaceful evening video",
+      bgStyleIndex: 0,
+      visibility: "FOLLOWERS",
+      allowedViewerIds: [BOB_UID],
+      viewerIds: [],
+      createdAtMs: createdMs,
+      expiresAtMs: expiresMs,
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_video_1").collection("video_chunks").doc("chunk_0").set({
+      authorId: ALICE_UID,
+      chunkIndex: 0,
+      data: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      createdAt: ts,
+    })
+  );
+
+  // Allowed follower Bob can read chunk; outsider Charlie cannot
+  const charlieDb = testEnv.authenticatedContext("charlie_303").firestore();
+  await assertSucceeds(bobDb.collection("stories").doc("story_video_1").collection("video_chunks").get());
+  await assertFails(charlieDb.collection("stories").doc("story_video_1").collection("video_chunks").get());
+
+  // Video story > 30000 ms is rejected
+  await assertFails(
+    aliceDb.collection("stories").doc("story_video_too_long").set({
+      authorId: ALICE_UID,
+      authorName: "AliceDost",
+      authorUniqueId: "@alice_01",
+      authorAvatarIndex: 2,
+      storyType: "VIDEO",
+      videoBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      videoDurationMs: 45000,
+      caption: "Too long",
+      bgStyleIndex: 0,
+      visibility: "EVERYONE",
+      allowedViewerIds: [],
+      viewerIds: [],
+      createdAtMs: createdMs,
+      expiresAtMs: expiresMs,
+      createdAt: ts,
+    })
+  );
 });
 
 test("Dil Ki Baat anonymous wall enforces alias, reactions, gold highlight, and deletion", async () => {

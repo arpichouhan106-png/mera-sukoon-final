@@ -651,7 +651,7 @@ class MeraSukoonRepository(
             val firestore = requireDb()
 
             if (!avatarBase64.isNullOrBlank() && !removeCustomPhoto) {
-                require(avatarBase64.length <= 45000) { "Photo is too large." }
+                require(avatarBase64.length <= 360_000) { "Photo is too large." }
             }
 
             // Pre-check uniqueness in unique_ids and users collections
@@ -1145,7 +1145,7 @@ class MeraSukoonRepository(
                 "roomId" to roomId,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (!profile.avatarBase64.isNullOrBlank() && profile.avatarBase64.length <= 45000) {
+            if (!profile.avatarBase64.isNullOrBlank() && profile.avatarBase64.length <= 360_000) {
                 payload["senderAvatarBase64"] = profile.avatarBase64
             }
             if (isVoice) {
@@ -2249,17 +2249,36 @@ class MeraSukoonRepository(
         }
     }
 
+    fun firestoreInstanceOrNull(): FirebaseFirestore? = if (isGuestMode) null else db
+
     suspend fun createStory(
         myProfile: UserPublicProfile,
         storyType: String,
-        imageBase64: String?,
+        imageBase64: String? = null,
+        videoBase64: String? = null,
+        videoChunks: List<String> = emptyList(),
+        videoDurationMs: Long = 0L,
+        musicTitle: String? = null,
+        musicArtist: String? = null,
+        musicUrl: String? = null,
+        musicAudioBase64: String? = null,
+        musicStartMs: Long = 0L,
+        overlayText: String? = null,
+        overlayTextColor: Long = 0xFFFFFFFFL,
+        overlayTextX: Double = 0.5,
+        overlayTextY: Double = 0.5,
         caption: String,
         bgStyleIndex: Long,
         visibility: String,
         allowedViewerIds: List<String>
     ): Result<Unit> {
-        val cleanType = if (storyType == "PHOTO") "PHOTO" else "TEXT"
+        val cleanType = when (storyType) {
+            "PHOTO" -> "PHOTO"
+            "VIDEO" -> "VIDEO"
+            else -> "TEXT"
+        }
         val cleanCaption = caption.trim().take(300)
+        val cleanOverlay = overlayText?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
         if (cleanType == "TEXT" && cleanCaption.isEmpty()) {
             return Result.failure(IllegalArgumentException("Kripya apni shayari ya status text likhein."))
         }
@@ -2267,11 +2286,28 @@ class MeraSukoonRepository(
             if (imageBase64.isNullOrBlank()) {
                 return Result.failure(IllegalArgumentException("Kripya ek photo select karein."))
             }
-            if (imageBase64.length > 140_000) {
+            if (imageBase64.length > 750_000) {
                 return Result.failure(IllegalArgumentException("Story photo size limit se badi hai. Kripya doosri photo chunein."))
             }
         }
+        if (cleanType == "VIDEO") {
+            if (videoBase64.isNullOrBlank() && videoChunks.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Kripya ek video select karein."))
+            }
+            if (!videoBase64.isNullOrBlank() && videoBase64.length > 760_000) {
+                return Result.failure(IllegalArgumentException("Video size limit se bada hai."))
+            }
+            if (videoChunks.size > 30) {
+                return Result.failure(IllegalArgumentException("Video 30 second limit ya size se badi hai."))
+            }
+            if (videoDurationMs > 30_000L) {
+                return Result.failure(IllegalArgumentException("Video max 30 seconds ki hi post ki ja sakti hai."))
+            }
+        }
         if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
+            return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+        }
+        if (!cleanOverlay.isNullOrEmpty() && ProfanityFilter.containsProfanity(cleanOverlay)) {
             return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
         }
 
@@ -2281,9 +2317,14 @@ class MeraSukoonRepository(
         val expiresAtMs = nowMs + STORY_LIFETIME_MS
         val storyId = UUID.randomUUID().toString()
         val safeBg = bgStyleIndex.coerceIn(0L, 10L)
+        val safeMusicAudio = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 500_000 }
+        val safeDurationMs = videoDurationMs.coerceIn(0L, 30_000L)
+        val safeX = overlayTextX.coerceIn(0.05, 0.95)
+        val safeY = overlayTextY.coerceIn(0.08, 0.92)
 
         val uid = requireUserId()
         if (isGuestMode || db == null) {
+            val stitchedGuestVideo = videoBase64 ?: videoChunks.joinToString("").takeIf { it.isNotBlank() }
             val item = StoryItem(
                 id = storyId,
                 authorId = uid,
@@ -2294,6 +2335,18 @@ class MeraSukoonRepository(
                 authorVipUntilMs = myProfile.vipFrameUntilMs,
                 storyType = cleanType,
                 imageBase64 = if (cleanType == "PHOTO") imageBase64 else null,
+                videoBase64 = if (cleanType == "VIDEO") stitchedGuestVideo else null,
+                videoChunkCount = 0L,
+                videoDurationMs = safeDurationMs,
+                musicTitle = musicTitle?.take(100),
+                musicArtist = musicArtist?.take(80),
+                musicUrl = musicUrl?.take(500),
+                musicAudioBase64 = safeMusicAudio,
+                musicStartMs = musicStartMs.coerceIn(0L, 3_600_000L),
+                overlayText = cleanOverlay,
+                overlayTextColor = overlayTextColor,
+                overlayTextX = safeX,
+                overlayTextY = safeY,
                 caption = cleanCaption,
                 bgStyleIndex = safeBg,
                 visibility = cleanVisibility,
@@ -2309,7 +2362,8 @@ class MeraSukoonRepository(
 
         var path = "stories"
         return try {
-            val ref = requireDb().collection("stories").document(storyId)
+            val firestore = requireDb()
+            val ref = firestore.collection("stories").document(storyId)
             path = ref.path
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
@@ -2327,13 +2381,53 @@ class MeraSukoonRepository(
                 "expiresAtMs" to expiresAtMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (!myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= 45_000) {
+            // Keep total Firestore doc comfortably under 1 MiB
+            val mediaSize = (imageBase64?.length ?: 0) + (videoBase64?.length ?: 0) + (safeMusicAudio?.length ?: 0)
+            val maxSafeAvatarChars = (850_000 - mediaSize).coerceAtLeast(0).coerceAtMost(360_000)
+            if (!myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= maxSafeAvatarChars) {
                 payload["authorAvatarBase64"] = myProfile.avatarBase64
             }
             if (cleanType == "PHOTO" && !imageBase64.isNullOrBlank()) {
                 payload["imageBase64"] = imageBase64
             }
+            if (cleanType == "VIDEO") {
+                payload["videoDurationMs"] = safeDurationMs
+                if (!videoBase64.isNullOrBlank()) {
+                    payload["videoBase64"] = videoBase64
+                    payload["videoChunkCount"] = 0L
+                } else {
+                    payload["videoChunkCount"] = videoChunks.size.toLong()
+                }
+            }
+            if (!musicTitle.isNullOrBlank()) {
+                payload["musicTitle"] = musicTitle.take(100)
+                if (!musicArtist.isNullOrBlank()) payload["musicArtist"] = musicArtist.take(80)
+                if (!musicUrl.isNullOrBlank()) payload["musicUrl"] = musicUrl.take(500)
+                if (!safeMusicAudio.isNullOrBlank()) payload["musicAudioBase64"] = safeMusicAudio
+                if (musicStartMs > 0L) payload["musicStartMs"] = musicStartMs.coerceIn(0L, 3_600_000L)
+            }
+            if (!cleanOverlay.isNullOrBlank()) {
+                payload["overlayText"] = cleanOverlay
+                payload["overlayTextColor"] = overlayTextColor
+                payload["overlayTextX"] = safeX
+                payload["overlayTextY"] = safeY
+            }
+
             ref.set(payload).await()
+
+            if (cleanType == "VIDEO" && videoBase64.isNullOrBlank() && videoChunks.isNotEmpty()) {
+                videoChunks.forEachIndexed { idx, chunkData ->
+                    val chunkRef = ref.collection("video_chunks").document("chunk_$idx")
+                    chunkRef.set(
+                        mapOf(
+                            "authorId" to uid,
+                            "chunkIndex" to idx,
+                            "data" to chunkData,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2375,7 +2469,12 @@ class MeraSukoonRepository(
         val path = "stories/$storyId"
         return try {
             requireUserId()
-            requireDb().collection("stories").document(storyId).delete().await()
+            val storyRef = requireDb().collection("stories").document(storyId)
+            runCatching {
+                val chunks = storyRef.collection("video_chunks").get().await()
+                chunks.documents.forEach { it.reference.delete().await() }
+            }
+            storyRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

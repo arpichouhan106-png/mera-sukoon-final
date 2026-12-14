@@ -3,14 +3,12 @@ package com.example.ui.stories
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,10 +34,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,34 +49,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.example.data.StoryItem
 import com.example.data.UserPublicProfile
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.decodeBase64Bitmap
-import kotlinx.coroutines.Dispatchers
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -128,59 +137,11 @@ fun groupStoriesByAuthor(
     )
 }
 
-private suspend fun compressStoryImageToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-    try {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        }
-        val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-        var sampleSize = 1
-        while (maxDim / sampleSize > 1200) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return@withContext null
-
-        val targetWidth = 600
-        var workingBitmap = if (decoded.width > targetWidth) {
-            val scaledHeight = ((decoded.height.toFloat() / decoded.width.toFloat()) * targetWidth).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(decoded, targetWidth, scaledHeight, true).also {
-                if (it != decoded) decoded.recycle()
-            }
-        } else {
-            decoded
-        }
-
-        val baos = ByteArrayOutputStream()
-        var quality = 55
-        workingBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-        while (baos.size() > 95_000 && quality > 30) {
-            baos.reset()
-            quality -= 10
-            workingBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-        }
-        if (baos.size() > 100_000 && workingBitmap.width > 420) {
-            val smallerHeight = ((workingBitmap.height.toFloat() / workingBitmap.width.toFloat()) * 420).roundToInt().coerceAtLeast(1)
-            val smaller = Bitmap.createScaledBitmap(workingBitmap, 420, smallerHeight, true)
-            if (smaller != workingBitmap) workingBitmap.recycle()
-            workingBitmap = smaller
-            baos.reset()
-            workingBitmap.compress(Bitmap.CompressFormat.JPEG, 45, baos)
-        }
-        workingBitmap.recycle()
-        Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun createTempCameraUri(context: Context): Uri? {
+private fun createTempCameraUri(context: Context, isVideo: Boolean = false): Uri? {
     return try {
         val dir = File(context.cacheDir, "story_captures").apply { mkdirs() }
-        val file = File(dir, "story_${System.currentTimeMillis()}.jpg")
+        val ext = if (isVideo) "mp4" else "jpg"
+        val file = File(dir, "story_${System.currentTimeMillis()}.$ext")
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     } catch (_: Exception) {
         null
@@ -398,60 +359,64 @@ fun StoriesBar(
 @Composable
 fun StoryCreatorDialog(
     remainingPostsToday: Int,
-    onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit,
-    onPostTextStory: (caption: String, bgIndex: Long, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit,
+    onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
+    onPostTextStory: (caption: String, bgIndex: Long, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
+    onPostRichStory: ((request: StoryPublishRequest, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
     onUnlockExtraPostsReward: () -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
-    var storyMode by remember { mutableStateOf("TEXT") } // "PHOTO" or "TEXT"
-    var selectedImageBase64 by remember { mutableStateOf<String?>(null) }
-    var isCompressingImage by remember { mutableStateOf(false) }
+    var storyMode by remember { mutableStateOf("TEXT") } // "TEXT", "PHOTO", "VIDEO"
     var isPublishing by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf("") }
     var bgIndex by remember { mutableLongStateOf(0L) }
     var visibility by remember { mutableStateOf("EVERYONE") } // "EVERYONE" or "FOLLOWERS"
+    var selectedTextMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
+    var showTextMusicSheet by remember { mutableStateOf(false) }
+
+    var pendingEditorMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) } // "PHOTO"/"VIDEO" to Uri
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraAction by remember { mutableStateOf("PHOTO") } // "PHOTO" or "VIDEO"
     var showManualExtraAdDialog by remember { mutableStateOf(false) }
     var pendingDirectPublishAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    val galleryLauncher = rememberLauncherForActivityResult(
+    // 1. Photo Gallery Picker -> opens Full-Screen Story Editor (NEVER posts immediately)
+    val photoGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            isCompressingImage = true
-            scope.launch {
-                val encoded = compressStoryImageToBase64(context, uri)
-                isCompressingImage = false
-                if (encoded == null) {
-                    onShowMessage("Photo compress nahi ho saki. Kripya doosri photo chunein.")
-                } else {
-                    selectedImageBase64 = encoded
-                    storyMode = "PHOTO"
-                }
-            }
+            pendingEditorMedia = "PHOTO" to uri
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
+    // 2. Video Gallery Picker -> opens Full-Screen Story Editor (NEVER posts immediately)
+    val videoGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pendingEditorMedia = "VIDEO" to uri
+        }
+    }
+
+    // 3. Camera Photo Capture -> opens Full-Screen Story Editor
+    val cameraPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val capturedUri = pendingCameraUri
         if (success && capturedUri != null) {
-            isCompressingImage = true
-            scope.launch {
-                val encoded = compressStoryImageToBase64(context, capturedUri)
-                isCompressingImage = false
-                if (encoded == null) {
-                    onShowMessage("Camera photo process nahi ho saki.")
-                } else {
-                    selectedImageBase64 = encoded
-                    storyMode = "PHOTO"
-                }
-            }
+            pendingEditorMedia = "PHOTO" to capturedUri
+        }
+    }
+
+    // 4. Camera Video Capture -> opens Full-Screen Story Editor
+    val cameraVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success ->
+        val capturedUri = pendingCameraUri
+        if (success && capturedUri != null) {
+            pendingEditorMedia = "VIDEO" to capturedUri
         }
     }
 
@@ -459,15 +424,87 @@ fun StoryCreatorDialog(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            val uri = createTempCameraUri(context)
+            val isVid = pendingCameraAction == "VIDEO"
+            val uri = createTempCameraUri(context, isVideo = isVid)
             if (uri != null) {
                 pendingCameraUri = uri
-                cameraLauncher.launch(uri)
+                if (isVid) cameraVideoLauncher.launch(uri) else cameraPhotoLauncher.launch(uri)
             } else {
                 onShowMessage("Camera file tayyar nahi ho saki.")
             }
         } else {
-            onShowMessage("Camera permission zaroori hai photo click karne ke liye.")
+            onShowMessage("Camera permission zaroori hai photo ya video record karne ke liye.")
+        }
+    }
+
+    fun launchCamera(mode: String) {
+        pendingCameraAction = mode
+        val isVid = mode == "VIDEO"
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val uri = createTempCameraUri(context, isVideo = isVid)
+            if (uri != null) {
+                pendingCameraUri = uri
+                if (isVid) cameraVideoLauncher.launch(uri) else cameraPhotoLauncher.launch(uri)
+            } else {
+                onShowMessage("Camera file tayyar nahi ho saki.")
+            }
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun executePublish(request: StoryPublishRequest, bypassQuota: Boolean) {
+        val invokePublish: (Boolean) -> Unit = { bypass ->
+            isPublishing = true
+            val onNeedAdCallback = {
+                isPublishing = false
+                pendingDirectPublishAction = {
+                    isPublishing = true
+                    if (onPostRichStory != null) {
+                        onPostRichStory(request, true, {}) {
+                            isPublishing = false
+                            pendingEditorMedia = null
+                            onDismiss()
+                        }
+                    } else if (request.storyType == "PHOTO" && !request.imageBase64.isNullOrBlank()) {
+                        onPostPhotoStory(request.imageBase64, request.caption, request.visibility, true, {}) {
+                            isPublishing = false
+                            pendingEditorMedia = null
+                            onDismiss()
+                        }
+                    } else {
+                        onPostTextStory(request.caption, request.bgStyleIndex, request.visibility, true, {}) {
+                            isPublishing = false
+                            pendingEditorMedia = null
+                            onDismiss()
+                        }
+                    }
+                }
+            }
+            val onDoneCallback = {
+                isPublishing = false
+                pendingEditorMedia = null
+                onDismiss()
+            }
+
+            if (onPostRichStory != null) {
+                onPostRichStory(request, bypass, onNeedAdCallback, onDoneCallback)
+            } else if (request.storyType == "PHOTO" && !request.imageBase64.isNullOrBlank()) {
+                onPostPhotoStory(request.imageBase64, request.caption, request.visibility, bypass, onNeedAdCallback, onDoneCallback)
+            } else {
+                onPostTextStory(request.caption, request.bgStyleIndex, request.visibility, bypass, onNeedAdCallback, onDoneCallback)
+            }
+        }
+
+        if (!bypassQuota && remainingPostsToday <= 0) {
+            // 3rd+ story: directly play Rewarded Video Ad with NO confirmation popup when tapping Share
+            pendingDirectPublishAction = { invokePublish(true) }
+        } else {
+            invokePublish(bypassQuota)
         }
     }
 
@@ -491,6 +528,30 @@ fun StoryCreatorDialog(
             onDismiss = {
                 pendingDirectPublishAction = null
             }
+        )
+    }
+
+    if (showTextMusicSheet) {
+        StoryMusicPickerSheet(
+            currentSelection = selectedTextMusic,
+            onSelectMusic = { selectedTextMusic = it },
+            onDismiss = { showTextMusicSheet = false }
+        )
+    }
+
+    // Full-Screen Instagram-Style Story Editor for Photo & Video (opened immediately after picking)
+    val editorPair = pendingEditorMedia
+    if (editorPair != null) {
+        StoryEditorDialog(
+            initialMode = editorPair.first,
+            mediaUri = editorPair.second,
+            initialVisibility = visibility,
+            isPublishing = isPublishing,
+            onCancel = { pendingEditorMedia = null },
+            onShare = { publishRequest ->
+                executePublish(publishRequest, bypassQuota = false)
+            },
+            onError = { errMsg -> onShowMessage(errMsg) }
         )
     }
 
@@ -559,280 +620,269 @@ fun StoryCreatorDialog(
                     }
                 }
 
-                // Mode Tabs: Text/Shayari vs Photo
+                // 3 Mode Chips: Text/Shayari, Full HD Photo, Video (up to 30s)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
                         selected = storyMode == "TEXT",
                         onClick = { storyMode = "TEXT" },
-                        label = { Text("✍️ Shayari / Text") },
+                        label = { Text("✍️ Shayari", fontSize = 12.sp) },
                         modifier = Modifier.weight(1f).testTag("story_mode_text_chip")
                     )
                     FilterChip(
                         selected = storyMode == "PHOTO",
                         onClick = { storyMode = "PHOTO" },
-                        label = { Text("📷 Photo Story") },
+                        label = { Text("📷 Photo", fontSize = 12.sp) },
                         modifier = Modifier.weight(1f).testTag("story_mode_photo_chip")
                     )
+                    FilterChip(
+                        selected = storyMode == "VIDEO",
+                        onClick = { storyMode = "VIDEO" },
+                        label = { Text("🎥 Video", fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f).testTag("story_mode_video_chip")
+                    )
                 }
 
-                if (storyMode == "PHOTO") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                galleryLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                when (storyMode) {
+                    "PHOTO" -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "Full HD Photo Story Editor ✨",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                            },
-                            modifier = Modifier.weight(1f).testTag("story_gallery_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Gallery")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.CAMERA
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    val uri = createTempCameraUri(context)
-                                    if (uri != null) {
-                                        pendingCameraUri = uri
-                                        cameraLauncher.launch(uri)
+                                Text(
+                                    text = "Photo select karte hi Full-Screen Editor khulega jahan aap Zoom, Music 🎵 aur Text (Aa) add kar sakte hain.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            photoGalleryLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("story_gallery_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Gallery")
                                     }
-                                } else {
-                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    OutlinedButton(
+                                        onClick = { launchCamera("PHOTO") },
+                                        modifier = Modifier.weight(1f).testTag("story_camera_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Camera")
+                                    }
                                 }
-                            },
-                            modifier = Modifier.weight(1f).testTag("story_camera_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Camera")
+                            }
                         }
                     }
 
-                    if (isCompressingImage) {
+                    "VIDEO" -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "Video Story (5s to 30s Max) 🎥",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "30 seconds tak ki koi bhi video (5s, 10s, 20s, 30s) chunein ya record karein—Trim, Music 🎵 aur Text Editor ke saath!",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            videoGalleryLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("story_video_gallery_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Pick Video")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { launchCamera("VIDEO") },
+                                        modifier = Modifier.weight(1f).testTag("story_video_camera_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Record")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        val palette = STORY_TEXT_GRADIENTS[bgIndex.toInt().coerceIn(0, STORY_TEXT_GRADIENTS.lastIndex)]
                         Box(
-                            modifier = Modifier.fillMaxWidth().height(160.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(155.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Brush.linearGradient(palette))
+                                .padding(18.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text("Photo optimize ho rahi hai...", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    } else {
-                        val previewBmp = remember(selectedImageBase64) { decodeBase64Bitmap(selectedImageBase64) }
-                        if (previewBmp != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(190.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                            ) {
-                                Image(
-                                    bitmap = previewBmp.asImageBitmap(),
-                                    contentDescription = "Story preview",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                                ) {
-                                    val approxKb = ((selectedImageBase64?.length ?: 0) * 3 / 4) / 1024
-                                    Text(
-                                        text = "Optimized • ~${approxKb} KB ✓",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    val palette = STORY_TEXT_GRADIENTS[bgIndex.toInt().coerceIn(0, STORY_TEXT_GRADIENTS.lastIndex)]
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(155.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Brush.linearGradient(palette))
-                            .padding(18.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = caption.ifBlank { "Yahan aapki Shayari ya Dil Ki Baat chamkegi ✨" },
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 5,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        STORY_TEXT_GRADIENTS.forEachIndexed { idx, colors ->
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(colors))
-                                    .border(
-                                        width = if (bgIndex == idx.toLong()) 3.dp else 1.dp,
-                                        color = if (bgIndex == idx.toLong()) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { bgIndex = idx.toLong() }
+                            Text(
+                                text = caption.ifBlank { "Yahan aapki Shayari ya Dil Ki Baat chamkegi ✨" },
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                }
 
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { if (it.length <= 280) caption = it },
-                    label = {
-                        Text(if (storyMode == "PHOTO") "Caption (Optional)" else "Apni Shayari ya Status likhein")
-                    },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("story_caption_input")
-                )
-
-                // Visibility Choice
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = visibility == "EVERYONE",
-                        onClick = { visibility = "EVERYONE" },
-                        leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Everyone") },
-                        modifier = Modifier.weight(1f).testTag("story_visibility_everyone")
-                    )
-                    FilterChip(
-                        selected = visibility == "FOLLOWERS",
-                        onClick = { visibility = "FOLLOWERS" },
-                        leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Followers Only") },
-                        modifier = Modifier.weight(1f).testTag("story_visibility_followers")
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (isPublishing) return@Button
-                        if (storyMode == "PHOTO") {
-                            val b64 = selectedImageBase64
-                            if (b64.isNullOrBlank()) {
-                                onShowMessage("Pehle Gallery ya Camera se photo chunein.")
-                            } else {
-                                val publishPhoto: (Boolean) -> Unit = { bypassQuota ->
-                                    isPublishing = true
-                                    onPostPhotoStory(
-                                        b64,
-                                        caption,
-                                        visibility,
-                                        bypassQuota,
-                                        {
-                                            isPublishing = false
-                                            pendingDirectPublishAction = {
-                                                isPublishing = true
-                                                onPostPhotoStory(b64, caption, visibility, true, {}) {
-                                                    isPublishing = false
-                                                    onDismiss()
-                                                }
-                                            }
-                                        },
-                                        {
-                                            isPublishing = false
-                                            onDismiss()
-                                        }
-                                    )
-                                }
-                                if (remainingPostsToday <= 0) {
-                                    // 3rd+ story: directly play Rewarded Video Ad with NO confirmation popup
-                                    pendingDirectPublishAction = { publishPhoto(true) }
-                                } else {
-                                    publishPhoto(false)
-                                }
-                            }
-                        } else {
-                            if (caption.trim().isEmpty()) {
-                                onShowMessage("Kripya apni shayari ya text likhein.")
-                            } else {
-                                val publishText: (Boolean) -> Unit = { bypassQuota ->
-                                    isPublishing = true
-                                    onPostTextStory(
-                                        caption,
-                                        bgIndex,
-                                        visibility,
-                                        bypassQuota,
-                                        {
-                                            isPublishing = false
-                                            pendingDirectPublishAction = {
-                                                isPublishing = true
-                                                onPostTextStory(caption, bgIndex, visibility, true, {}) {
-                                                    isPublishing = false
-                                                    onDismiss()
-                                                }
-                                            }
-                                        },
-                                        {
-                                            isPublishing = false
-                                            onDismiss()
-                                        }
-                                    )
-                                }
-                                if (remainingPostsToday <= 0) {
-                                    // 3rd+ story: directly play Rewarded Video Ad with NO confirmation popup
-                                    pendingDirectPublishAction = { publishText(true) }
-                                } else {
-                                    publishText(false)
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            STORY_TEXT_GRADIENTS.forEachIndexed { idx, colors ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(colors))
+                                        .border(
+                                            width = if (bgIndex == idx.toLong()) 3.dp else 1.dp,
+                                            color = if (bgIndex == idx.toLong()) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { bgIndex = idx.toLong() }
+                                )
                             }
                         }
-                    },
-                    enabled = !isCompressingImage && !isPublishing,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("publish_story_button")
-                ) {
-                    if (isPublishing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+
+                        OutlinedButton(
+                            onClick = { showTextMusicSheet = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("story_text_music_button")
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = selectedTextMusic?.let { "Music: ${it.title} ✓" } ?: "Add Background Music 🎵",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = caption,
+                            onValueChange = { if (it.length <= 280) caption = it },
+                            label = { Text("Apni Shayari ya Status likhein") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("story_caption_input")
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Publishing Story...", fontWeight = FontWeight.Bold)
-                    } else {
-                        Text("Share 24h Story ✨", fontWeight = FontWeight.Bold)
+
+                        // Visibility Choice
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = visibility == "EVERYONE",
+                                onClick = { visibility = "EVERYONE" },
+                                leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Everyone") },
+                                modifier = Modifier.weight(1f).testTag("story_visibility_everyone")
+                            )
+                            FilterChip(
+                                selected = visibility == "FOLLOWERS",
+                                onClick = { visibility = "FOLLOWERS" },
+                                leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Followers Only") },
+                                modifier = Modifier.weight(1f).testTag("story_visibility_followers")
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                if (isPublishing) return@Button
+                                if (caption.trim().isEmpty()) {
+                                    onShowMessage("Kripya apni shayari ya text likhein.")
+                                } else {
+                                    executePublish(
+                                        StoryPublishRequest(
+                                            storyType = "TEXT",
+                                            musicTitle = selectedTextMusic?.title,
+                                            musicArtist = selectedTextMusic?.artist,
+                                            musicUrl = selectedTextMusic?.streamUrl,
+                                            musicAudioBase64 = selectedTextMusic?.audioBase64,
+                                            musicStartMs = selectedTextMusic?.startMs ?: 0L,
+                                            caption = caption,
+                                            bgStyleIndex = bgIndex,
+                                            visibility = visibility
+                                        ),
+                                        bypassQuota = false
+                                    )
+                                }
+                            },
+                            enabled = !isPublishing,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("publish_story_button")
+                        ) {
+                            if (isPublishing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Publishing Story...", fontWeight = FontWeight.Bold)
+                            } else {
+                                Text("Share 24h Story ✨", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -840,11 +890,13 @@ fun StoryCreatorDialog(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun StoryViewerDialog(
     storyGroups: List<AuthorStoryGroup>,
     initialGroupIndex: Int,
     currentUserId: String,
+    firestore: FirebaseFirestore? = null,
     onMarkViewed: (StoryItem) -> Unit,
     onReplyToStory: (StoryItem, String, () -> Unit) -> Unit,
     onDeleteStory: (String, () -> Unit) -> Unit,
@@ -856,6 +908,7 @@ fun StoryViewerDialog(
         return
     }
 
+    val context = LocalContext.current
     var groupIdx by remember { mutableIntStateOf(initialGroupIndex.coerceIn(0, storyGroups.lastIndex)) }
     var storyIdx by remember {
         val g = storyGroups[groupIdx]
@@ -880,6 +933,74 @@ fun StoryViewerDialog(
     val resolvedViewers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
     val isPaused = isHoldingPause || isReplyFocused || showViewersSheet || showStoryAd
+
+    // Music Playback Controller (for Online tracks + Phone Audio Clips)
+    val audioPlayer = remember { StoryAudioPlayerController(context) }
+    DisposableEffect(Unit) {
+        onDispose { audioPlayer.stop() }
+    }
+    LaunchedEffect(currentStory.id) {
+        val hasMusic = !currentStory.musicTitle.isNullOrBlank() ||
+            !currentStory.musicUrl.isNullOrBlank() ||
+            !currentStory.musicAudioBase64.isNullOrBlank()
+        if (hasMusic) {
+            val matchingTrackIdx = SOOTHING_ONLINE_TRACKS.indexOfFirst { it.title == currentStory.musicTitle }
+                .takeIf { it >= 0 } ?: 0
+            audioPlayer.start(
+                streamUrl = currentStory.musicUrl,
+                audioBase64 = currentStory.musicAudioBase64,
+                startMs = currentStory.musicStartMs,
+                synthPresetIndex = matchingTrackIdx
+            )
+        } else {
+            audioPlayer.stop()
+        }
+    }
+    LaunchedEffect(isPaused) {
+        audioPlayer.setPaused(isPaused)
+    }
+
+    // Video Story Resolution + ExoPlayer Setup
+    var resolvedVideoFile by remember(currentStory.id) { mutableStateOf<File?>(null) }
+    var isLoadingVideo by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
+    var videoPlayer by remember(currentStory.id) { mutableStateOf<ExoPlayer?>(null) }
+
+    LaunchedEffect(currentStory.id) {
+        if (currentStory.storyType == "VIDEO") {
+            isLoadingVideo = true
+            val file = resolveVideoFileForPlayback(context, currentStory, firestore)
+            resolvedVideoFile = file
+            isLoadingVideo = false
+        } else {
+            resolvedVideoFile = null
+            isLoadingVideo = false
+        }
+    }
+
+    DisposableEffect(currentStory.id, resolvedVideoFile) {
+        val file = resolvedVideoFile
+        if (currentStory.storyType == "VIDEO" && file != null) {
+            val player = ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                repeatMode = Player.REPEAT_MODE_OFF
+                // If background music was chosen alongside video, keep video audio muted so music shines
+                volume = if (!currentStory.musicTitle.isNullOrBlank()) 0f else 1f
+                playWhenReady = !isPaused
+                prepare()
+            }
+            videoPlayer = player
+            onDispose {
+                player.release()
+                if (videoPlayer === player) videoPlayer = null
+            }
+        } else {
+            onDispose { }
+        }
+    }
+
+    LaunchedEffect(videoPlayer, isPaused) {
+        videoPlayer?.playWhenReady = !isPaused
+    }
 
     fun advanceNext(fromSwipeOrTap: Boolean) {
         if (fromSwipeOrTap) {
@@ -912,6 +1033,7 @@ fun StoryViewerDialog(
             storyIdx = (storyGroups[groupIdx].stories.lastIndex).coerceAtLeast(0)
         } else {
             progress = 0f
+            videoPlayer?.seekTo(0L)
         }
     }
 
@@ -926,18 +1048,47 @@ fun StoryViewerDialog(
         onMarkViewed(currentStory)
     }
 
-    // 5-second auto-advance timer (pauses cleanly when holding, replying, viewing viewers, or viewing Story Ad)
-    LaunchedEffect(currentStory.id, isPaused) {
-        while (progress < 1f) {
-            if (isPaused) {
-                delay(80L)
-            } else {
-                delay(50L)
-                progress = (progress + 0.01f).coerceAtMost(1f)
+    // Dynamic Progress Bar Sync:
+    // - Video Stories sync cleanly to exact ExoPlayer position / duration (up to 30s)
+    // - Photo/Text Stories with Music run up to 15s (without music: 5s)
+    LaunchedEffect(currentStory.id, isPaused, videoPlayer, isLoadingVideo) {
+        if (currentStory.storyType == "VIDEO") {
+            val expectedDurationMs = currentStory.videoDurationMs.coerceIn(2_000L, 30_000L)
+            while (progress < 1f) {
+                if (isPaused || isLoadingVideo) {
+                    delay(80L)
+                } else {
+                    val vp = videoPlayer
+                    if (vp != null) {
+                        val dur = vp.duration.takeIf { it > 0L } ?: expectedDurationMs
+                        val pos = vp.currentPosition.coerceAtLeast(0L)
+                        progress = if (vp.playbackState == Player.STATE_ENDED) {
+                            1f
+                        } else {
+                            (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                        }
+                    }
+                    delay(50L)
+                }
             }
-        }
-        if (!isPaused && progress >= 1f) {
-            advanceNext(fromSwipeOrTap = false)
+            if (!isPaused && progress >= 1f) {
+                advanceNext(fromSwipeOrTap = false)
+            }
+        } else {
+            val totalMs = if (!currentStory.musicTitle.isNullOrBlank()) 15_000L else 5_000L
+            val stepMs = 50L
+            val delta = stepMs.toFloat() / totalMs.toFloat()
+            while (progress < 1f) {
+                if (isPaused) {
+                    delay(80L)
+                } else {
+                    delay(stepMs)
+                    progress = (progress + delta).coerceAtMost(1f)
+                }
+            }
+            if (!isPaused && progress >= 1f) {
+                advanceNext(fromSwipeOrTap = false)
+            }
         }
     }
 
@@ -1017,7 +1168,7 @@ fun StoryViewerDialog(
                 .testTag("story_viewer_dialog")
         ) {
             // Story Body + Left/Right Tap & Long-Press Pause
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(currentStory.id) {
@@ -1038,63 +1189,133 @@ fun StoryViewerDialog(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (currentStory.storyType == "PHOTO") {
-                    val bmp = remember(currentStory.imageBase64) { decodeBase64Bitmap(currentStory.imageBase64) }
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = currentStory.caption.ifBlank { "Photo Story" },
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text("Image unavailable", color = Color.White)
+                val viewerWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val viewerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+                when (currentStory.storyType) {
+                    "PHOTO" -> {
+                        val bmp = remember(currentStory.imageBase64) { decodeBase64Bitmap(currentStory.imageBase64) }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("Image unavailable", color = Color.White)
+                        }
                     }
-                    if (currentStory.caption.isNotBlank()) {
+
+                    "VIDEO" -> {
+                        val vp = videoPlayer
+                        if (isLoadingVideo) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = Color(0xFF26A69A))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Loading Video Story...", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                            }
+                        } else if (vp != null) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        player = vp
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    }
+                                },
+                                update = { view ->
+                                    if (view.player !== vp) view.player = vp
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("Video unavailable", color = Color.White)
+                        }
+                    }
+
+                    else -> {
+                        val palette = STORY_TEXT_GRADIENTS[currentStory.bgStyleIndex.toInt().coerceIn(0, STORY_TEXT_GRADIENTS.lastIndex)]
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 20.dp, vertical = 90.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black.copy(alpha = 0.58f))
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .fillMaxSize()
+                                .background(Brush.verticalGradient(palette))
+                                .padding(horizontal = 28.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = currentStory.caption,
                                 color = Color.White,
-                                style = MaterialTheme.typography.bodyLarge,
+                                fontSize = 24.sp,
+                                lineHeight = 32.sp,
+                                fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
                         }
                     }
-                } else {
-                    val palette = STORY_TEXT_GRADIENTS[currentStory.bgStyleIndex.toInt().coerceIn(0, STORY_TEXT_GRADIENTS.lastIndex)]
+                }
+
+                // Draggable "Aa" Text Overlay if present
+                val overlay = currentStory.overlayText
+                if (!overlay.isNullOrBlank()) {
+                    val xPx = (currentStory.overlayTextX.toFloat() * viewerWidthPx).roundToInt()
+                    val yPx = (currentStory.overlayTextY.toFloat() * viewerHeightPx).roundToInt()
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(palette))
-                            .padding(horizontal = 28.dp),
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.TopStart)
+                            .offset {
+                                IntOffset(
+                                    (xPx - 110).coerceIn(16, (viewerWidthPx - 140).toInt().coerceAtLeast(16)),
+                                    (yPx - 28).coerceIn(90, (viewerHeightPx - 120).toInt().coerceAtLeast(90))
+                                )
+                            }
+                            .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = overlay,
+                            color = Color(currentStory.overlayTextColor.toInt()),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.7f),
+                                    offset = Offset(1f, 2f),
+                                    blurRadius = 6f
+                                )
+                            )
+                        )
+                    }
+                }
+
+                // Bottom Caption for Photo / Video Stories
+                if (currentStory.storyType != "TEXT" && currentStory.caption.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 20.dp, vertical = 90.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Text(
                             text = currentStory.caption,
                             color = Color.White,
-                            fontSize = 24.sp,
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center
                         )
                     }
                 }
             }
 
-            // Top Segmented Progress Bars + Header
+            // Top Segmented Progress Bars + Header + Optional Music Badge Pill
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent))
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent))
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
@@ -1186,6 +1407,37 @@ fun StoryViewerDialog(
                             contentDescription = "Close Story",
                             tint = Color.White
                         )
+                    }
+                }
+
+                // Music Pill Badge when story has music
+                if (!currentStory.musicTitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF80CBC4), modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = buildString {
+                                    append(currentStory.musicTitle)
+                                    if (!currentStory.musicArtist.isNullOrBlank()) {
+                                        append(" • ")
+                                        append(currentStory.musicArtist)
+                                    }
+                                },
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

@@ -167,7 +167,7 @@
     },
     "StoryItem": {
       "title": "StoryItem",
-      "description": "24-hour personal story stored with compressed Base64 image or text card",
+      "description": "24-hour personal story stored with Full HD photo, text card, or compressed video (up to 30s) plus optional music & text overlay",
       "type": "object",
       "properties": {
         "authorId": { "type": "string" },
@@ -176,8 +176,20 @@
         "authorAvatarIndex": { "type": "integer" },
         "authorAvatarBase64": { "type": "string" },
         "authorVipUntilMs": { "type": "integer" },
-        "storyType": { "type": "string", "enum": ["PHOTO", "TEXT"] },
+        "storyType": { "type": "string", "enum": ["PHOTO", "TEXT", "VIDEO"] },
         "imageBase64": { "type": "string" },
+        "videoBase64": { "type": "string" },
+        "videoChunkCount": { "type": "integer" },
+        "videoDurationMs": { "type": "integer" },
+        "musicTitle": { "type": "string" },
+        "musicArtist": { "type": "string" },
+        "musicUrl": { "type": "string" },
+        "musicAudioBase64": { "type": "string" },
+        "musicStartMs": { "type": "integer" },
+        "overlayText": { "type": "string" },
+        "overlayTextColor": { "type": "integer" },
+        "overlayTextX": { "type": "number" },
+        "overlayTextY": { "type": "number" },
         "caption": { "type": "string" },
         "bgStyleIndex": { "type": "integer" },
         "visibility": { "type": "string", "enum": ["EVERYONE", "FOLLOWERS"] },
@@ -188,6 +200,18 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "authorUniqueId", "authorAvatarIndex", "storyType", "caption", "bgStyleIndex", "visibility", "allowedViewerIds", "viewerIds", "createdAtMs", "expiresAtMs", "createdAt"]
+    },
+    "StoryVideoChunk": {
+      "title": "StoryVideoChunk",
+      "description": "Chunked Base64 video payload for compressed MP4 video stories",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "chunkIndex": { "type": "integer" },
+        "data": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "chunkIndex", "data", "createdAt"]
     },
     "DilKiBaatPost": {
       "title": "DilKiBaatPost",
@@ -263,6 +287,10 @@
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/StoryItem" },
       "description": "24-hour personal stories"
+    },
+    "/stories/{storyId}/video_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/StoryVideoChunk" },
+      "description": "Chunked compressed MP4 segments for video stories"
     },
     "/confessions/{confessionId}": {
       "schema": { "$ref": "#/entities/DilKiBaatPost" },
