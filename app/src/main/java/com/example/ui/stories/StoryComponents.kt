@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -71,8 +73,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -381,7 +385,6 @@ fun StoryCreatorDialog(
     var pendingEditorMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) } // "PHOTO"/"VIDEO" to Uri
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraAction by remember { mutableStateOf("PHOTO") } // "PHOTO" or "VIDEO"
-    var showManualExtraAdDialog by remember { mutableStateOf(false) }
     var pendingDirectPublishAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     // 1. Photo Gallery Picker -> opens Full-Screen Story Editor (NEVER posts immediately)
@@ -510,14 +513,6 @@ fun StoryCreatorDialog(
         }
     }
 
-    if (showManualExtraAdDialog) {
-        RewardedVideoAdDialog(
-            rewardTitle = "Watch 1 Ad to Unlock +3 Extra Daily Stories / Posts",
-            onRewardEarned = { onUnlockExtraPostsReward() },
-            onDismiss = { showManualExtraAdDialog = false }
-        )
-    }
-
     if (pendingDirectPublishAction != null) {
         RewardedVideoAdDialog(
             rewardTitle = "Publishing your Story ✨",
@@ -559,68 +554,73 @@ fun StoryCreatorDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .widthIn(max = 520.dp)
+                .fillMaxSize()
+                .testTag("story_creator_fullscreen")
         ) {
             Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Nayi Story Share Karein",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
-                    }
-                }
-
-                // Daily Quota Banner
+                // Full-Screen Header Bar
                 Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (remainingPostsToday > 0) "Aaj $remainingPostsToday free story/post baaki hai" else "2 free stories complete • Share par 1 Ad chalega ✨",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
+                            text = "Nayi Story Share Karein",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 10.dp)
                         )
-                        if (remainingPostsToday > 0) {
-                            TextButton(
-                                onClick = { showManualExtraAdDialog = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("story_creator_unlock_extra_button")
-                            ) {
-                                Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("+3 Extra", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("story_creator_close_button")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
                         }
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
 
                 // 3 Mode Chips: Text/Shayari, Full HD Photo, Video (up to 30s)
                 Row(
@@ -890,6 +890,7 @@ fun StoryCreatorDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1180,6 +1181,17 @@ fun StoryViewerDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val viewerDialogView = LocalView.current
+        SideEffect {
+            val window = (viewerDialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

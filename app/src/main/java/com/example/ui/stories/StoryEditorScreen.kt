@@ -2,6 +2,7 @@ package com.example.ui.stories
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -299,13 +303,21 @@ fun StoryEditorDialog(
             dismissOnClickOutside = false
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0A0E12))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
                 .testTag("story_full_editor_screen")
         ) {
             // 1. Top Action Bar (Close, Music, Mute, Aa Text) - never overlaps canvas or status bar
@@ -313,6 +325,7 @@ fun StoryEditorDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF0F151A))
+                    .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -494,12 +507,14 @@ fun StoryEditorDialog(
                 }
             }
 
-            // 3. Dedicated Bottom Controls Column (never clipped or covered by nav bar)
+            // 3. Dedicated Bottom Controls Column (safely above navigation bar & IME keyboard)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF0F151A))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (initialMode == "VIDEO" && videoMeta != null) {
@@ -567,22 +582,27 @@ fun StoryEditorDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = visibility == "EVERYONE",
-                        onClick = { visibility = "EVERYONE" },
-                        leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Everyone", fontSize = 12.sp) }
-                    )
-                    FilterChip(
-                        selected = visibility == "FOLLOWERS",
-                        onClick = { visibility = "FOLLOWERS" },
-                        leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Followers", fontSize = 12.sp) }
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = visibility == "EVERYONE",
+                            onClick = { visibility = "EVERYONE" },
+                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Everyone", fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                        )
+                        FilterChip(
+                            selected = visibility == "FOLLOWERS",
+                            onClick = { visibility = "FOLLOWERS" },
+                            leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Followers", fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
                     Button(
                         onClick = {
                             if (isExporting || isPublishing || isPreparingMedia) return@Button
@@ -664,6 +684,7 @@ fun StoryEditorDialog(
                         },
                         enabled = !isPreparingMedia && !isExporting && !isPublishing,
                         shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF008069),
                             contentColor = Color.White
@@ -676,11 +697,12 @@ fun StoryEditorDialog(
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                if (initialMode == "VIDEO") "Processing..." else "Sharing...",
-                                fontWeight = FontWeight.Bold
+                                text = if (initialMode == "VIDEO") "Wait..." else "Saving...",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         } else {
-                            Text("Share Story", fontWeight = FontWeight.Bold)
+                            Text("Share", fontWeight = FontWeight.Bold, maxLines = 1)
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         }

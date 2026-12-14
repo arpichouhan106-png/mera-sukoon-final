@@ -47,6 +47,7 @@ import com.example.data.UiState
 import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.BannerAdView
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.components.GuestGoogleGateDialog
@@ -525,21 +526,45 @@ fun HomeScreen(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
-                    label = { Text(strings.tabGupShup, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = strings.tabGupShup,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.testTag("tab_chat_rooms")
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.AutoAwesome, contentDescription = strings.tabDilKiBaat) },
-                    label = { Text(strings.tabDilKiBaat, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = strings.tabDilKiBaat,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.testTag("tab_dil_ki_baat")
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Favorite, contentDescription = strings.tabDilSeSukoon) },
-                    label = { Text(strings.tabDilSeSukoon, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = strings.tabDilSeSukoon,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.testTag("tab_dil_se_saathi")
                 )
                 NavigationBarItem(
@@ -556,7 +581,15 @@ fun HomeScreen(
                             Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
                         }
                     },
-                    label = { Text(strings.tabMeriChats, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = strings.tabMeriChats,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.testTag("tab_meri_chats")
                 )
             }
@@ -762,136 +795,139 @@ fun HomeScreen(
                 }
 
                 2 -> {
-                    // Tab 2: Dil Se Sukoon (Gemini AI + Live Owner)
+                    // Tab 2: Dil Se Sukoon (Full-Screen Edge-to-Edge Gemini AI + Live Owner Intro + Top Banner Ad)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .background(MaterialTheme.colorScheme.background)
                     ) {
-                        Card(
-                            shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                        BannerAdView()
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(185.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
+                                    contentDescription = "Dil Se Sukoon banner",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(170.dp)
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
-                                        contentDescription = "Dil Se Sukoon banner",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
-                                                )
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
                                             )
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        AvatarBadge(
-                                            avatarIndex = 2L,
-                                            size = 54.dp,
-                                            showOnlineDot = true,
-                                            isOnline = true
                                         )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(
-                                                text = "Dil Se Sukoon",
-                                                style = MaterialTheme.typography.titleLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                            Text(
-                                                text = strings.dilSeSubtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.9f)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AvatarBadge(
+                                        avatarIndex = 2L,
+                                        size = 54.dp,
+                                        showOnlineDot = true,
+                                        isOnline = true
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Dil Se Sukoon",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = strings.dilSeSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.9f)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 18.dp)
+                            ) {
+                                Text(
+                                    text = "Kabhi akela lage, dil bhari ho ya pyari baatein karni ho — Dil Se Sukoon aapki har baat samajhkar naya aur emotional jawaab deta hai, aur mauka milne par Owner bhi live judte hain.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Text(
+                                    text = "Apna Mood & Style Chunein:",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                SaathiStyle.entries.forEach { style ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                            .clickable { onOpenAiChat(style.label) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(style.badgeEmoji, fontSize = 22.sp)
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = style.label,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = style.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.outline
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Default.ChevronRight,
+                                                contentDescription = "Open ${style.label}"
                                             )
                                         }
                                     }
                                 }
 
-                                Column(modifier = Modifier.padding(20.dp)) {
-                                    Text(
-                                        text = "Kabhi akela lage, dil bhari ho ya pyari baatein karni ho — Dil Se Sukoon aapki har baat samajhkar naya aur emotional jawaab deta hai, aur mauka milne par Owner bhi live judte hain.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Spacer(modifier = Modifier.height(18.dp))
 
-                                    Spacer(modifier = Modifier.height(16.dp))
-
-                                    Text(
-                                        text = "Apna Mood & Style Chunein:",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    SaathiStyle.entries.forEach { style ->
-                                        Surface(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 4.dp)
-                                                .clickable { onOpenAiChat(style.label) },
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(14.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(style.badgeEmoji, fontSize = 22.sp)
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = style.label,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                    Text(
-                                                        text = style.subtitle,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.outline
-                                                    )
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.Default.ChevronRight,
-                                                    contentDescription = "Open ${style.label}"
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(16.dp))
-
-                                    Button(
-                                        onClick = { onOpenAiChat(null) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(52.dp)
-                                            .testTag("open_dil_se_saathi_button"),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        Icon(Icons.Default.Favorite, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(strings.dilSeCta, fontWeight = FontWeight.Bold)
-                                    }
+                                Button(
+                                    onClick = { onOpenAiChat(null) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("open_dil_se_saathi_button"),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Default.Favorite, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(strings.dilSeCta, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

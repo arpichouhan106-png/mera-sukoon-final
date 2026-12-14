@@ -199,10 +199,7 @@ fun DilSeSaathiScreen(
             .testTag("dil_se_sukoon_full_screen")
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-                .imePadding()
+            modifier = Modifier.fillMaxSize()
         ) {
             // Edge-to-Edge Top Header with statusBarsPadding inside primary surface
             Surface(
@@ -460,7 +457,13 @@ fun DilSeSaathiScreen(
                 tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
