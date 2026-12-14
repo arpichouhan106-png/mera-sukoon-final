@@ -53,6 +53,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -312,100 +313,321 @@ fun StoryEditorDialog(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT
                 )
+                @Suppress("DEPRECATION")
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                ViewCompat.requestApplyInsets(dialogView)
             }
         }
-        Column(
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A0E12))
-                .testTag("story_full_editor_screen")
-        ) {
-            // 1. Top Action Bar (Close, Music, Mute, Aa Text) - never overlaps canvas or status bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0F151A))
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = { if (!isExporting && !isPublishing) onCancel() },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .testTag("story_editor_cancel_button")
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Editor", tint = Color.White)
-                }
-
-                // Music Picker Chip (🎵)
+                .testTag("story_full_editor_screen"),
+            containerColor = Color(0xFF0A0E12),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                // 1. Top Action Bar (Close, Music, Mute, Aa Text) - never overlaps canvas or status bar
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = if (selectedMusic != null) Color(0xFF008069) else Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(horizontal = 8.dp)
-                        .clickable { showMusicSheet = true }
-                        .testTag("story_editor_music_button")
+                    color = Color(0xFF0F151A),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = selectedMusic?.let {
-                                "${it.title} (${formatMusicTime(it.startMs)}–${formatMusicTime(it.startMs + it.durationMs)})"
-                            } ?: "Add Music 🎵",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (initialMode == "VIDEO") {
                         IconButton(
-                            onClick = { muteVideoAudio = !muteVideoAudio },
+                            onClick = { if (!isExporting && !isPublishing) onCancel() },
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.12f))
-                                .testTag("story_editor_mute_video_button")
+                                .testTag("story_editor_cancel_button")
                         ) {
-                            Icon(
-                                imageVector = if (muteVideoAudio) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                contentDescription = if (muteVideoAudio) "Unmute Video" else "Mute Video",
-                                tint = Color.White
-                            )
+                            Icon(Icons.Default.Close, contentDescription = "Close Editor", tint = Color.White)
+                        }
+
+                        // Music Picker Chip (🎵)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (selectedMusic != null) Color(0xFF008069) else Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 8.dp)
+                                .clickable { showMusicSheet = true }
+                                .testTag("story_editor_music_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = selectedMusic?.let {
+                                        "${it.title} (${formatMusicTime(it.startMs)}–${formatMusicTime(it.startMs + it.durationMs)})"
+                                    } ?: "Add Music 🎵",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (initialMode == "VIDEO") {
+                                IconButton(
+                                    onClick = { muteVideoAudio = !muteVideoAudio },
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .testTag("story_editor_mute_video_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (muteVideoAudio) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                        contentDescription = if (muteVideoAudio) "Unmute Video" else "Mute Video",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { showTextOverlayInput = true },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .testTag("story_editor_add_text_button")
+                            ) {
+                                Icon(Icons.Default.Title, contentDescription = "Add Text Aa", tint = Color.White)
+                            }
                         }
                     }
-
-                    IconButton(
-                        onClick = { showTextOverlayInput = true },
+                }
+            },
+            bottomBar = {
+                // 3. Dedicated Scaffold Bottom Bar (safely above navigation bar & IME keyboard with 24.dp breathing room)
+                Surface(
+                    color = Color(0xFF0F151A),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .testTag("story_editor_add_text_button")
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Title, contentDescription = "Add Text Aa", tint = Color.White)
+                        if (initialMode == "VIDEO" && videoMeta != null) {
+                            val totalDurationMs = videoMeta!!.durationMs.coerceAtLeast(1_000L)
+                            val clipLenSec = ((trimEndMs - trimStartMs) / 1000f)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF1F2C34).copy(alpha = 0.92f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (totalDurationMs <= MAX_STORY_VIDEO_DURATION_MS) {
+                                                "Full Video: ${String.format("%.1f", clipLenSec)}s (Max 30s)"
+                                            } else {
+                                                "Trim Segment: ${trimStartMs / 1000}s – ${trimEndMs / 1000}s (${clipLenSec.roundToInt()}s / 30s)"
+                                            },
+                                            color = Color(0xFF80CBC4),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (totalDurationMs > 2_000L) {
+                                        RangeSlider(
+                                            value = trimStartMs.toFloat()..trimEndMs.toFloat(),
+                                            onValueChange = { range ->
+                                                val s = range.start.toLong().coerceIn(0L, totalDurationMs - 1_000L)
+                                                var e = range.endInclusive.toLong().coerceIn(s + 1_000L, totalDurationMs)
+                                                if (e - s > MAX_STORY_VIDEO_DURATION_MS) {
+                                                    e = (s + MAX_STORY_VIDEO_DURATION_MS).coerceAtMost(totalDurationMs)
+                                                }
+                                                trimStartMs = s
+                                                trimEndMs = e
+                                            },
+                                            valueRange = 0f..totalDurationMs.toFloat(),
+                                            modifier = Modifier.height(34.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = caption,
+                            onValueChange = { if (it.length <= 280) caption = it },
+                            placeholder = { Text("Add a caption...", color = Color.White.copy(alpha = 0.6f)) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF26A69A),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                                cursorColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("story_editor_caption_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = visibility == "EVERYONE",
+                                    onClick = { visibility = "EVERYONE" },
+                                    leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                    label = { Text("Everyone", fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                                )
+                                FilterChip(
+                                    selected = visibility == "FOLLOWERS",
+                                    onClick = { visibility = "FOLLOWERS" },
+                                    leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                    label = { Text("Followers", fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    if (isExporting || isPublishing || isPreparingMedia) return@Button
+                                    isExporting = true
+                                    scope.launch {
+                                        if (initialMode == "PHOTO") {
+                                            val encoded = compressFullHdStoryPhotoToBase64(
+                                                context = context,
+                                                uri = mediaUri,
+                                                photoScale = photoScale,
+                                                photoPanX = photoPanX,
+                                                photoPanY = photoPanY,
+                                                viewportWidthPx = editorViewportW,
+                                                viewportHeightPx = editorViewportH
+                                            )
+                                            isExporting = false
+                                            if (encoded == null) {
+                                                onError("Full HD photo prepare nahi ho saki. Kripya doosri photo chunein.")
+                                            } else {
+                                                musicPlayer.stop()
+                                                onShare(
+                                                    StoryPublishRequest(
+                                                        storyType = "PHOTO",
+                                                        imageBase64 = encoded,
+                                                        musicTitle = selectedMusic?.title,
+                                                        musicArtist = selectedMusic?.artist,
+                                                        musicCoverUrl = selectedMusic?.coverUrl,
+                                                        musicUrl = selectedMusic?.streamUrl,
+                                                        musicAudioBase64 = selectedMusic?.audioBase64,
+                                                        musicStartMs = selectedMusic?.startMs ?: 0L,
+                                                        musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                                                        overlayText = overlayText.takeIf { it.isNotBlank() },
+                                                        overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
+                                                        overlayTextX = overlayXNorm.toDouble(),
+                                                        overlayTextY = overlayYNorm.toDouble(),
+                                                        caption = caption,
+                                                        visibility = visibility
+                                                    )
+                                                )
+                                            }
+                                        } else {
+                                            exoPlayer?.pause()
+                                            val result = trimAndCompressStoryVideo(
+                                                context = context,
+                                                sourceUri = mediaUri,
+                                                startMs = trimStartMs,
+                                                endMs = trimEndMs,
+                                                muteOriginalAudio = muteVideoAudio
+                                            )
+                                            isExporting = false
+                                            if (result == null) {
+                                                onError("Video compress nahi ho saki (max 30s). Kripya chhoti clip chunein.")
+                                            } else {
+                                                musicPlayer.stop()
+                                                onShare(
+                                                    StoryPublishRequest(
+                                                        storyType = "VIDEO",
+                                                        videoBase64 = result.inlineBase64,
+                                                        videoChunks = result.chunks,
+                                                        videoDurationMs = result.durationMs,
+                                                        musicTitle = selectedMusic?.title,
+                                                        musicArtist = selectedMusic?.artist,
+                                                        musicCoverUrl = selectedMusic?.coverUrl,
+                                                        musicUrl = selectedMusic?.streamUrl,
+                                                        musicAudioBase64 = selectedMusic?.audioBase64,
+                                                        musicStartMs = selectedMusic?.startMs ?: 0L,
+                                                        musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                                                        overlayText = overlayText.takeIf { it.isNotBlank() },
+                                                        overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
+                                                        overlayTextX = overlayXNorm.toDouble(),
+                                                        overlayTextY = overlayYNorm.toDouble(),
+                                                        caption = caption,
+                                                        visibility = visibility
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isPreparingMedia && !isExporting && !isPublishing,
+                                shape = RoundedCornerShape(22.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF008069),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("story_editor_share_button")
+                            ) {
+                                if (isExporting || isPublishing) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (initialMode == "VIDEO") "Wait..." else "Saving...",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Text("Share", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
                     }
                 }
             }
-
-            // 2. Center Interactive Canvas (Photo or Video)
+        ) { innerPadding ->
+            // 2. Center Interactive Canvas (Photo or Video) strictly bounded inside Scaffold innerPadding
             BoxWithConstraints(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .padding(innerPadding)
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
@@ -503,209 +725,6 @@ fun StoryEditorDialog(
                                 )
                             )
                         )
-                    }
-                }
-            }
-
-            // 3. Dedicated Bottom Controls Column (safely above navigation bar & IME keyboard)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0F151A))
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (initialMode == "VIDEO" && videoMeta != null) {
-                    val totalDurationMs = videoMeta!!.durationMs.coerceAtLeast(1_000L)
-                    val clipLenSec = ((trimEndMs - trimStartMs) / 1000f)
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF1F2C34).copy(alpha = 0.92f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (totalDurationMs <= MAX_STORY_VIDEO_DURATION_MS) {
-                                        "Full Video: ${String.format("%.1f", clipLenSec)}s (Max 30s)"
-                                    } else {
-                                        "Trim Segment: ${trimStartMs / 1000}s – ${trimEndMs / 1000}s (${clipLenSec.roundToInt()}s / 30s)"
-                                    },
-                                    color = Color(0xFF80CBC4),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (totalDurationMs > 2_000L) {
-                                RangeSlider(
-                                    value = trimStartMs.toFloat()..trimEndMs.toFloat(),
-                                    onValueChange = { range ->
-                                        val s = range.start.toLong().coerceIn(0L, totalDurationMs - 1_000L)
-                                        var e = range.endInclusive.toLong().coerceIn(s + 1_000L, totalDurationMs)
-                                        if (e - s > MAX_STORY_VIDEO_DURATION_MS) {
-                                            e = (s + MAX_STORY_VIDEO_DURATION_MS).coerceAtMost(totalDurationMs)
-                                        }
-                                        trimStartMs = s
-                                        trimEndMs = e
-                                    },
-                                    valueRange = 0f..totalDurationMs.toFloat(),
-                                    modifier = Modifier.height(34.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { if (it.length <= 280) caption = it },
-                    placeholder = { Text("Add a caption...", color = Color.White.copy(alpha = 0.6f)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF26A69A),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                        cursorColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("story_editor_caption_input")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = visibility == "EVERYONE",
-                            onClick = { visibility = "EVERYONE" },
-                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Everyone", fontSize = 11.sp, maxLines = 1, softWrap = false) }
-                        )
-                        FilterChip(
-                            selected = visibility == "FOLLOWERS",
-                            onClick = { visibility = "FOLLOWERS" },
-                            leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Followers", fontSize = 11.sp, maxLines = 1, softWrap = false) }
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Button(
-                        onClick = {
-                            if (isExporting || isPublishing || isPreparingMedia) return@Button
-                            isExporting = true
-                            scope.launch {
-                                if (initialMode == "PHOTO") {
-                                    val encoded = compressFullHdStoryPhotoToBase64(
-                                        context = context,
-                                        uri = mediaUri,
-                                        photoScale = photoScale,
-                                        photoPanX = photoPanX,
-                                        photoPanY = photoPanY,
-                                        viewportWidthPx = editorViewportW,
-                                        viewportHeightPx = editorViewportH
-                                    )
-                                    isExporting = false
-                                    if (encoded == null) {
-                                        onError("Full HD photo prepare nahi ho saki. Kripya doosri photo chunein.")
-                                    } else {
-                                        musicPlayer.stop()
-                                        onShare(
-                                            StoryPublishRequest(
-                                                storyType = "PHOTO",
-                                                imageBase64 = encoded,
-                                                musicTitle = selectedMusic?.title,
-                                                musicArtist = selectedMusic?.artist,
-                                                musicCoverUrl = selectedMusic?.coverUrl,
-                                                musicUrl = selectedMusic?.streamUrl,
-                                                musicAudioBase64 = selectedMusic?.audioBase64,
-                                                musicStartMs = selectedMusic?.startMs ?: 0L,
-                                                musicDurationMs = selectedMusic?.durationMs ?: 0L,
-                                                overlayText = overlayText.takeIf { it.isNotBlank() },
-                                                overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
-                                                overlayTextX = overlayXNorm.toDouble(),
-                                                overlayTextY = overlayYNorm.toDouble(),
-                                                caption = caption,
-                                                visibility = visibility
-                                            )
-                                        )
-                                    }
-                                } else {
-                                    exoPlayer?.pause()
-                                    val result = trimAndCompressStoryVideo(
-                                        context = context,
-                                        sourceUri = mediaUri,
-                                        startMs = trimStartMs,
-                                        endMs = trimEndMs,
-                                        muteOriginalAudio = muteVideoAudio
-                                    )
-                                    isExporting = false
-                                    if (result == null) {
-                                        onError("Video compress nahi ho saki (max 30s). Kripya chhoti clip chunein.")
-                                    } else {
-                                        musicPlayer.stop()
-                                        onShare(
-                                            StoryPublishRequest(
-                                                storyType = "VIDEO",
-                                                videoBase64 = result.inlineBase64,
-                                                videoChunks = result.chunks,
-                                                videoDurationMs = result.durationMs,
-                                                musicTitle = selectedMusic?.title,
-                                                musicArtist = selectedMusic?.artist,
-                                                musicCoverUrl = selectedMusic?.coverUrl,
-                                                musicUrl = selectedMusic?.streamUrl,
-                                                musicAudioBase64 = selectedMusic?.audioBase64,
-                                                musicStartMs = selectedMusic?.startMs ?: 0L,
-                                                musicDurationMs = selectedMusic?.durationMs ?: 0L,
-                                                overlayText = overlayText.takeIf { it.isNotBlank() },
-                                                overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
-                                                overlayTextX = overlayXNorm.toDouble(),
-                                                overlayTextY = overlayYNorm.toDouble(),
-                                                caption = caption,
-                                                visibility = visibility
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isPreparingMedia && !isExporting && !isPublishing,
-                        shape = RoundedCornerShape(22.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF008069),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("story_editor_share_button")
-                    ) {
-                        if (isExporting || isPublishing) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (initialMode == "VIDEO") "Wait..." else "Saving...",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        } else {
-                            Text("Share", fontWeight = FontWeight.Bold, maxLines = 1)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
                     }
                 }
             }
