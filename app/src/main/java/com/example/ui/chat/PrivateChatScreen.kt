@@ -29,7 +29,6 @@ import com.example.data.UiState
 import com.example.data.UserPublicProfile
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
-import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
@@ -328,7 +327,6 @@ fun PrivateChatScreen(
                     .background(MaterialTheme.colorScheme.surface)
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             ) {
-                BannerAdView()
                 if (viewModel.isGuestMode) {
                     Box(
                         modifier = Modifier

@@ -33,7 +33,6 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.DilKiBaatPost
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
-import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.RewardedVideoAdDialog
 
 private val CONFESSION_CATEGORIES = listOf("Dil Ki Baat", "Shayari", "Sukoon", "Pyar", "Dost")
@@ -320,8 +319,6 @@ fun DilKiBaatTab(
                 }
             }
         }
-
-        BannerAdView()
     }
 }
 

@@ -11,6 +11,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +46,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -192,6 +200,76 @@ private fun formatRelativeTime(createdAtMs: Long): String {
 }
 
 @Composable
+fun GlowingAddStoryBadge(
+    modifier: Modifier = Modifier,
+    badgeSize: Dp = 24.dp,
+    contentDescription: String? = "Add 24-Hour Story"
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "add_story_glow")
+    val haloScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.38f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "halo_scale"
+    )
+    val haloAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.62f,
+        targetValue = 0.14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "halo_alpha"
+    )
+
+    val primary = MaterialTheme.colorScheme.primary
+    val glowAccent = Color(0xFF00E5FF)
+
+    Box(
+        modifier = modifier.size(badgeSize + 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(badgeSize)
+                .scale(haloScale)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            glowAccent.copy(alpha = haloAlpha),
+                            primary.copy(alpha = haloAlpha * 0.6f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(badgeSize)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(primary, Color(0xFF00BFA5))
+                    )
+                )
+                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(badgeSize * 0.64f)
+            )
+        }
+    }
+}
+
+@Composable
 fun StoriesBar(
     myProfile: UserPublicProfile?,
     storyGroups: List<AuthorStoryGroup>,
@@ -254,22 +332,11 @@ fun StoriesBar(
                             size = 56.dp,
                             isVip = myVip
                         )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add Story",
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                        GlowingAddStoryBadge(
+                            badgeSize = 22.dp,
+                            contentDescription = "Add Story",
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                        )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(

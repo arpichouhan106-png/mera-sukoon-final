@@ -57,6 +57,7 @@ fun CommunityRulesScreen(
     val introText = when (langCode) {
         "Hindi" -> "मेरा सुकून एक सुरक्षित, शांत और अपनापन भरा परिवार है। कृपया सभी के साथ प्यार, मर्यादा और सम्मान से बात करें।"
         "English" -> "Mera Sukoon is a warm, safe, and respectful community. Please treat everyone here with kindness, dignity, and care."
+        "Bhojpuri" -> "मेरा सुकून एगो सुरक्षित, शांत आ अपनापन भरल परिवार ह। कृपया सभे से प्यार, मर्यादा आ सम्मान से बतियाईं।"
         "Marathi" -> "मेरा सुकून हे एक सुरक्षित, शांत आणि आपुलकीचे कुटुंब आहे. कृपया सर्वांशी प्रेम, मर्यादा आणि आदराने बोला."
         "Gujarati" -> "મેરા સુકૂન એક સુરક્ષિત, શાંત અને પ્રેમાળ પરિવાર છે. કૃપા કરીને સૌ સાથે પ્રેમ, મર્યાદા અને આદરથી વાત કરો."
         "Punjabi" -> "ਮੇਰਾ ਸਕੂਨ ਇੱਕ ਸੁਰੱਖਿਅਤ, ਸ਼ਾਂਤ ਅਤੇ ਪਿਆਰ ਭਰਿਆ ਪਰਿਵਾਰ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਸਾਰਿਆਂ ਨਾਲ ਪਿਆਰ, ਮਰਿਆਦਾ ਅਤੇ ਸਤਿਕਾਰ ਨਾਲ ਗੱਲ ਕਰੋ।"
@@ -77,6 +78,12 @@ fun CommunityRulesScreen(
             "2. Keep Personal Details Private" to "Never share your or anyone else's phone number, WhatsApp, home address, email, or bank/UPI details in public chats or with strangers.",
             "3. Respect Consent & Chat Requests" to "Personal chats only open after a Follow / Chat Request is accepted. Always respect personal boundaries.",
             "4. Zero Spam & Safe Moderation" to "No spam, impersonation, or unsolicited links. Use Report or Block anytime from the 3-dot menu if someone makes you uncomfortable."
+        )
+        "Bhojpuri" -> listOf(
+            "1. प्यार आ बढ़िया भाषा के इस्तेमाल करीं" to "GupShup Room चाहे कवनो चैट में गारी-गलौज, खराब शब्द या केहू के दिल दुखावे वाला बात सख्त मना बा।",
+            "2. पर्सनल नंबर आ निजी जानकारी बचा के राखीं" to "आपन चाहे दोसरा के फोन नंबर, WhatsApp, ईमेल, घर के पता या बैंक/UPI जानकारी पब्लिक चैट में मत शेयर करीं।",
+            "3. इजाज़त आ सम्मान (Follow Request)" to "पर्सनल चैट खाली Follow / Chat Request मंज़ूर भइला के बाद ही शुरू होखेला। केहू के परेशान मत करीं।",
+            "4. स्पैम मना बा — Report आ Block करीं" to "फ़ेक लिंक या स्पैम मत भेजीं। केहू गलत बात करे त चैट के 3-डॉट मेनू से तुरंत Report चाहे Block करीं।"
         )
         "Marathi" -> listOf(
             "1. प्रेम आणि शिस्तबद्ध भाषा वापरा" to "GupShup Room किंवा कोणत्याही चॅटमध्ये शिवीगाळ, असभ्य शब्द किंवा कोणाचे मन दुखावणारे बोलणे सक्त मनाई आहे.",

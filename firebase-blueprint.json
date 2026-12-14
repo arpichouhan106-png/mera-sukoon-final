@@ -206,6 +206,17 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "displayAlias", "text", "category", "heartUserIds", "hugUserIds", "sparkleUserIds", "goldHighlightUntilMs", "createdAtMs", "createdAt"]
+    },
+    "UsernameEmailMapping": {
+      "title": "UsernameEmailMapping",
+      "description": "Maps normalized @username to owner uid and Gmail for @Username + Password login and password reset",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
     }
   },
   "firestore": {
@@ -220,6 +231,10 @@
     "/unique_ids/{uniqueIdKey}": {
       "schema": { "$ref": "#/entities/UniqueIdEntry" },
       "description": "Unique Chat ID lookup index"
+    },
+    "/usernames/{usernameKey}": {
+      "schema": { "$ref": "#/entities/UsernameEmailMapping" },
+      "description": "Username to UID/Email mapping for @Username + Password sign-in and Gmail password reset"
     },
     "/rooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/RoomMessage" },

@@ -267,7 +267,6 @@ fun DilSeSaathiScreen(
                     .background(MaterialTheme.colorScheme.surface)
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             ) {
-                BannerAdView()
                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                     Row(
                         modifier = Modifier
@@ -368,6 +367,7 @@ fun DilSeSaathiScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            BannerAdView()
             if (!aiError.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,

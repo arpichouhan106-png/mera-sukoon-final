@@ -47,7 +47,6 @@ import com.example.data.UiState
 import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.ui.MeraSukoonViewModel
-import com.example.ui.ads.BannerAdView
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.components.GuestGoogleGateDialog
@@ -1246,7 +1245,6 @@ fun HomeScreen(
                             }
                         }
                         }
-                        BannerAdView()
                     }
                     }
                 }

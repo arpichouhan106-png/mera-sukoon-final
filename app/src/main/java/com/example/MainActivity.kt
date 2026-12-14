@@ -78,7 +78,9 @@ import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
+import com.example.ui.settings.AccountsSettingsScreen
 import com.example.ui.settings.CommunityRulesScreen
+import com.example.ui.settings.LanguageSettingsScreen
 import com.example.ui.settings.PrivacyPolicyScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.splash.AnimatedSplashScreen
@@ -624,7 +626,9 @@ private fun AuthenticatedApp(
         }
 
         composable("profile_settings") {
-            val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
+            val privateInfoState by viewModel.myPrivateInfo.collectAsStateWithLifecycle()
+            @Suppress("UNUSED_VARIABLE")
+            val privForQuota = (privateInfoState as? UiState.Success)?.data
             val privateChatsState by viewModel.privateChats.collectAsStateWithLifecycle()
             val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
             val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
@@ -636,13 +640,9 @@ private fun AuthenticatedApp(
             ProfileSettingsScreen(
                 profile = myProfile,
                 isGuestMode = isGuestMode,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
-                appLanguage = appLanguage,
-                onSelectLanguage = onSelectLanguage,
                 followers = followers,
                 following = following,
-                isDeletingAccount = isDeletingAccount,
+                remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
                 onAcceptFollowerRequest = { item ->
                     item.request?.let { viewModel.acceptFollowRequest(it) }
                 },
@@ -656,6 +656,47 @@ private fun AuthenticatedApp(
                 onEditProfile = {
                     navController.navigate("edit_profile")
                 },
+                onPostPhotoStory = { b64, caption, visibility, bypassQuota, onNeedAd, onDone ->
+                    viewModel.postPhotoStory(b64, caption, visibility, bypassQuota, onNeedAd, onDone)
+                },
+                onPostTextStory = { caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone ->
+                    viewModel.postTextStory(caption, bgIdx, visibility, bypassQuota, onNeedAd, onDone)
+                },
+                onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },
+                onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+                onBack = { navController.popBackStack() },
+                onOpenSettings = {
+                    navController.navigate("settings")
+                }
+            )
+        }
+
+        composable("settings") {
+            val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
+            SettingsScreen(
+                currentUid = sessionKey,
+                currentProfile = myProfile,
+                isGuestMode = isGuestMode,
+                savedAccounts = savedAccounts,
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = onToggleTheme,
+                notificationsEnabled = notificationsEnabled,
+                onToggleNotifications = onToggleNotifications,
+                appLanguage = appLanguage,
+                isDeletingAccount = isDeletingAccount,
+                onOpenAccountsCenter = {
+                    navController.navigate("accounts_settings")
+                },
+                onOpenLanguageSettings = {
+                    navController.navigate("language_settings")
+                },
+                onOpenCommunityRules = {
+                    navController.navigate("community_rules")
+                },
+                onOpenPrivacyPolicy = {
+                    navController.navigate("privacy_policy")
+                },
+                hasActiveVipFrame = myProfile?.hasActiveVipFrame() == true,
                 onUnlockVipFrame = {
                     viewModel.unlockGoldenVipFrame()
                 },
@@ -680,27 +721,25 @@ private fun AuthenticatedApp(
                         }
                     )
                 },
-                onBack = { navController.popBackStack() },
-                onOpenSettings = {
-                    navController.navigate("settings")
-                }
+                onBack = { navController.popBackStack() }
             )
         }
 
-        composable("settings") {
-            val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
-            SettingsScreen(
+        composable("language_settings") {
+            LanguageSettingsScreen(
+                appLanguage = appLanguage,
+                onSelectLanguage = onSelectLanguage,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("accounts_settings") {
+            AccountsSettingsScreen(
                 currentUid = sessionKey,
                 currentProfile = myProfile,
                 isGuestMode = isGuestMode,
                 savedAccounts = savedAccounts,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
-                notificationsEnabled = notificationsEnabled,
-                onToggleNotifications = onToggleNotifications,
                 appLanguage = appLanguage,
-                onSelectLanguage = onSelectLanguage,
-                isDeletingAccount = isDeletingAccount,
                 onSwitchToGuestAccount = { targetGuestId ->
                     viewModel.setOnline(false)
                     onSwitchToGuestAccount(targetGuestId)
@@ -711,33 +750,6 @@ private fun AuthenticatedApp(
                 },
                 onGoogleAccountAuthenticated = { uid ->
                     onGoogleAccountSelected(uid)
-                },
-                onOpenCommunityRules = {
-                    navController.navigate("community_rules")
-                },
-                onOpenPrivacyPolicy = {
-                    navController.navigate("privacy_policy")
-                },
-                onSignOut = {
-                    viewModel.setOnline(false)
-                    if (isGuestMode) {
-                        onExitToLogin(null)
-                    } else {
-                        signOutUser(credentialManager, scope, context = context)
-                    }
-                },
-                onDeleteAccount = {
-                    viewModel.deleteMyAccount(
-                        onFinishSignOut = {
-                            if (!isGuestMode) {
-                                signOutUser(credentialManager, scope, context = context)
-                            }
-                        },
-                        onCompleted = { msg ->
-                            savedAccountsStore.removeAccount(sessionKey)
-                            onExitToLogin(msg)
-                        }
-                    )
                 },
                 onBack = { navController.popBackStack() }
             )

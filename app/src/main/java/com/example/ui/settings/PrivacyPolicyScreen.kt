@@ -57,6 +57,7 @@ fun PrivacyPolicyScreen(
     val bannerText = when (langCode) {
         "Hindi" -> "आपकी असली ईमेल और Google नाम 100% छिपे (hidden) रहते हैं — चैट में केवल आपका निकनेम और Custom @Username दिखता है।"
         "English" -> "Your real email and Google account name stay 100% hidden from everyone — only your chosen Nickname and Custom @Username are visible."
+        "Bhojpuri" -> "राउर असली ईमेल आ Google नाम 100% छुपल रहेला — चैट में खाली राउर निकनेम आ Custom @Username ही देखाई देला।"
         "Marathi" -> "तुमचा खरा ईमेल आणि Google नाव 100% लपलेले राहते — फक्त तुमचे निकनेम आणि Custom @Username इतरांना दिसते."
         "Gujarati" -> "તમારું અસલી ઇમેઇલ અને Google નામ 100% છુપાયેલું રહે છે — માત્ર તમારું નિકનેમ અને Custom @Username જ દેખાય છે."
         "Punjabi" -> "ਤੁਹਾਡੀ ਅਸਲੀ ਈਮੇਲ ਅਤੇ Google ਨਾਮ 100% ਗੁਪਤ ਰਹਿੰਦੇ ਹਨ — ਸਿਰਫ਼ ਤੁਹਾਡਾ ਨਿਕਨੇਮ ਅਤੇ Custom @Username ਹੀ ਦਿਖਦਾ ਹੈ।"
@@ -77,6 +78,12 @@ fun PrivacyPolicyScreen(
             "2. Chat, Voice Notes & AI Data Safety" to "GupShup Room, My Chats, and Dil Se Sukoon messages (including short <=15s voice notes) are protected by strict Firebase Firestore security rules.",
             "3. Moderation & Media Permissions" to "Profile photos use Android's zero-permission Photo Picker. Microphone permission is requested only when recording a voice message.",
             "4. Full Account & Data Deletion" to "You can permanently delete your profile, private info, @username, and Dil Se Sukoon history anytime using 'Delete My Account' in Settings."
+        )
+        "Bhojpuri" -> listOf(
+            "1. 100% प्राइवेसी-फर्स्ट पहचान" to "राउर Google ईमेल आ असली नाम कवनो दोसरा यूज़र के कबो ना देखाई देला। खाली राउर निकनेम, डीपी आ Custom @Username दिखेला।",
+            "2. चैट, वॉइस नोट आ AI सुरक्षा" to "GupShup Room, हमर चैट्स आ दिल से सुकून के बात आ वॉइस मैसेज सुरक्षित Firebase नियमों में रहेला।",
+            "3. परमिशन आ सुरक्षा टूल" to "प्रोफ़ाइल फ़ोटो खातिर बिना परमिशन वाला Photo Picker आ वॉइस नोट खातिर Mic खाली रिकॉर्डिंग के बेरा मांगल जाला।",
+            "4. पूरा अकाउंट डिलीट करे के अधिकार" to "Settings के 'Delete Account' से रउआ आपन प्रोफ़ाइल, @username आ डेटा हमेशा खातिर हटा सकेनी।"
         )
         else -> listOf(
             "1. 100% Hidden Email & Privacy-First Identity" to "Aapki Google email aur real Google naam private collection me surakshit rehte hain aur kisi dusre user ko kabhi nahi dikhte. Chat me sirf aapka Nickname, DP aur Custom @Username dikhta hai.",

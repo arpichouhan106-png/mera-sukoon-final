@@ -797,6 +797,31 @@ class MeraSukoonRepository(
                     }
                 }
             }
+
+            // Keep usernames/{username} -> { uid, email } mapping synced if user already set a password or had a previous mapping
+            val oldUsernameKey = com.example.auth.normalizeUsernameKey(uniqueId)
+            val newUsernameKey = com.example.auth.normalizeUsernameKey(targetDisplayId)
+            if (newUsernameKey.length >= 3 && currentAuthEmail.isNotBlank()) {
+                runCatching {
+                    val hasPassword = com.example.auth.hasPasswordProviderLinked(auth.currentUser)
+                    val oldMapRef = if (oldUsernameKey.length >= 3) {
+                        firestore.collection("usernames").document(oldUsernameKey)
+                    } else null
+                    val oldMapExists = oldMapRef != null &&
+                        oldMapRef.get().await().let { it.exists() && it.getString("uid") == uid }
+                    if (hasPassword || oldMapExists) {
+                        com.example.auth.saveUsernameEmailMapping(
+                            db = firestore,
+                            rawUsername = newUsernameKey,
+                            uid = uid,
+                            email = currentAuthEmail
+                        )
+                        if (oldMapRef != null && oldUsernameKey != newUsernameKey && oldMapExists) {
+                            oldMapRef.delete().await()
+                        }
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2120,13 +2145,23 @@ class MeraSukoonRepository(
                 hostThreadRef.delete().await()
             }
 
-            // 2. Delete unique ID lookup entry
+            // 2. Delete unique ID lookup entry & username-to-email mapping
             val cleanUniqueKey = uniqueId?.let { uniqueKeyFromDisplay(it) }.orEmpty()
             if (cleanUniqueKey.isNotBlank()) {
                 val uniqueRef = firestore.collection("unique_ids").document(cleanUniqueKey)
                 if (uniqueRef.get().await().exists()) {
                     path = uniqueRef.path
                     uniqueRef.delete().await()
+                }
+                val usernameMapKey = com.example.auth.normalizeUsernameKey(cleanUniqueKey)
+                if (usernameMapKey.length >= 3) {
+                    runCatching {
+                        val mapRef = firestore.collection("usernames").document(usernameMapKey)
+                        val snap = mapRef.get().await()
+                        if (snap.exists() && snap.getString("uid") == uid) {
+                            mapRef.delete().await()
+                        }
+                    }
                 }
             }
 

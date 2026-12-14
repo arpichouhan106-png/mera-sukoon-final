@@ -10,6 +10,7 @@ val APP_LANGUAGES = listOf(
     LanguageOption("Hinglish", "Hinglish", "Hinglish"),
     LanguageOption("Hindi", "Hindi (हिंदी)", "हिंदी"),
     LanguageOption("English", "English", "English"),
+    LanguageOption("Bhojpuri", "Bhojpuri (भोजपुरी)", "भोजपुरी"),
     LanguageOption("Marathi", "Marathi (मराठी)", "मराठी"),
     LanguageOption("Gujarati", "Gujarati (ગુજરાતી)", "ગુજરાતી"),
     LanguageOption("Punjabi", "Punjabi (ਪੰਜਾਬੀ)", "ਪੰਜਾਬੀ"),
@@ -22,6 +23,7 @@ fun normalizeLanguageCode(raw: String): String {
     return when {
         clean.startsWith("Hindi", ignoreCase = true) -> "Hindi"
         clean.startsWith("English", ignoreCase = true) -> "English"
+        clean.startsWith("Bhojpuri", ignoreCase = true) -> "Bhojpuri"
         clean.startsWith("Marathi", ignoreCase = true) -> "Marathi"
         clean.startsWith("Gujarati", ignoreCase = true) -> "Gujarati"
         clean.startsWith("Punjabi", ignoreCase = true) -> "Punjabi"
@@ -69,7 +71,8 @@ data class AppStrings(
     val backLabel: String,
     val notificationsTitle: String,
     val notificationsOnSubtitle: String,
-    val notificationsOffSubtitle: String
+    val notificationsOffSubtitle: String,
+    val setChangePasswordTitle: String
 )
 
 fun appStringsFor(language: String): AppStrings {
@@ -107,7 +110,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "वापस",
             notificationsTitle = "नोटिफिकेशन (Notifications)",
             notificationsOnSubtitle = "चालू • नए मैसेज, वॉइस नोट और रिक्वेस्ट अलर्ट",
-            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन म्यूट हैं"
+            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन म्यूट हैं",
+            setChangePasswordTitle = "पासवर्ड सेट / बदलें"
         )
         "English" -> AppStrings(
             tabGupShup = "GupShup",
@@ -142,7 +146,44 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "Back",
             notificationsTitle = "Notifications",
             notificationsOnSubtitle = "ON • Real-time alerts for messages & requests",
-            notificationsOffSubtitle = "OFF • Status bar notifications muted"
+            notificationsOffSubtitle = "OFF • Status bar notifications muted",
+            setChangePasswordTitle = "Set / Change Password"
+        )
+        "Bhojpuri" -> AppStrings(
+            tabGupShup = "गपशप",
+            tabDilKiBaat = "मन के बात",
+            tabDilSeSukoon = "दिल से सुकून",
+            tabMeriChats = "हमर चैट्स",
+            livePublicAddaTitle = "एगो लाइव पब्लिक अड्डा",
+            livePublicAddaSubtitle = "सभे दोस्त एक साथे GupShup Room में जुड़ेला — नया दोस्त बनाईं आ सुकून भरल बतियाईं।",
+            joinGupShupCta = "GupShup Room में जुड़ीं 💬",
+            dilSeSubtitle = "हमेशा ऑनलाइन • Gemini AI + लाइव होस्ट",
+            dilSeCta = "दिल से बतियावल शुरू करीं ✨",
+            searchPlaceholder = "नाम चाहे यूज़रनेम (@id) से खोजीं",
+            findLabel = "खोजीं",
+            chatRequestsTitle = "चैट रिक्वेस्ट (मंज़ूर / मना करीं)",
+            meriChatsFriendsTitle = "हमर चैट्स (जुड़ल दोस्त)",
+            pressBackAgainToExit = "ऐप बंद करे खातिर फिर से Back दबाईं",
+            settingsTitle = "सेटिंग्स",
+            accountsCenterTitle = "लॉगिन / अकाउंट बदलीं",
+            accountsCenterSubtitle = "सेव अकाउंट बदलीं चाहे नया अकाउंट जोड़ीं",
+            addAnotherAccount = "+ दोसर अकाउंट जोड़ीं",
+            themeTitle = "थीम (Light / Dark Mode)",
+            lightModeLabel = "लाइट मोड",
+            darkModeLabel = "डार्क मोड",
+            appLanguageTitle = "ऐप के भाषा (Languages)",
+            communityRulesTitle = "कम्युनिटी नियम",
+            communityRulesSubtitle = "बढ़िया भाषा, प्राइवेसी आ सुरक्षा के नियम पढ़ीं",
+            privacyPolicyTitle = "प्राइवेसी पॉलिसी",
+            privacyPolicySubtitle = "100% छुपल ईमेल आ डेटा सुरक्षा जानकारी",
+            signOutLabel = "लॉग आउट (Sign Out)",
+            exitGuestLabel = "गेस्ट से बाहर निकलीं / Google लॉगिन",
+            deleteAccountLabel = "अकाउंट डिलीट करीं",
+            backLabel = "पाछे",
+            notificationsTitle = "नोटिफिकेशन",
+            notificationsOnSubtitle = "चालू • नया मैसेज आ रिक्वेस्ट अलर्ट मिली",
+            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन म्युट बा",
+            setChangePasswordTitle = "पासवर्ड सेट / बदलीं"
         )
         "Marathi" -> AppStrings(
             tabGupShup = "गप्पागोष्टी",
@@ -177,7 +218,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "मागे",
             notificationsTitle = "नोटिफिकेशन्स (Notifications)",
             notificationsOnSubtitle = "चालू • नवीन मेसेज, व्हॉईस नोट व विनंती अलर्ट",
-            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन्स म्युट आहेत"
+            notificationsOffSubtitle = "बंद • सिस्टम नोटिफिकेशन्स म्युट आहेत",
+            setChangePasswordTitle = "पासवर्ड सेट / बदला"
         )
         "Gujarati" -> AppStrings(
             tabGupShup = "ગપશપ",
@@ -212,7 +254,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "પાછા",
             notificationsTitle = "નોટિફિકેશન્સ (Notifications)",
             notificationsOnSubtitle = "ચાલુ • નવા મેસેજ, વોઇસ નોટ અને વિનંતી એલર્ટ",
-            notificationsOffSubtitle = "બંદ • સિસ્ટમ નોટિફિકેશન મ્યૂટ છે"
+            notificationsOffSubtitle = "બંદ • સિસ્ટમ નોટિફિકેશન મ્યૂટ છે",
+            setChangePasswordTitle = "પાસવર્ડ સેટ / બદલો"
         )
         "Punjabi" -> AppStrings(
             tabGupShup = "ਗੱਪਸ਼ੱਪ",
@@ -247,7 +290,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "ਪਿੱਛੇ",
             notificationsTitle = "ਨੋਟੀਫਿਕੇਸ਼ਨ (Notifications)",
             notificationsOnSubtitle = "ਚਾਲੂ • ਨਵੇਂ ਮੈਸੇਜ, ਵੌਇਸ ਨੋਟ ਤੇ ਬੇਨਤੀ ਅਲਰਟ",
-            notificationsOffSubtitle = "ਬੰਦ • ਸਿਸਟਮ ਨੋਟੀਫਿਕੇਸ਼ਨ ਮਿਊਟ ਹਨ"
+            notificationsOffSubtitle = "ਬੰਦ • ਸਿਸਟਮ ਨੋਟੀਫਿਕੇਸ਼ਨ ਮਿਊਟ ਹਨ",
+            setChangePasswordTitle = "ਪਾਸਵਰਡ ਸੈੱਟ / ਬਦਲੋ"
         )
         "Bengali" -> AppStrings(
             tabGupShup = "গল্পগুজব",
@@ -282,7 +326,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "ফিরে যান",
             notificationsTitle = "নোটিফিকেশন (Notifications)",
             notificationsOnSubtitle = "চালু • নতুন মেসেজ, ভয়েস নোট ও রিকোয়েস্ট অ্যালার্ট",
-            notificationsOffSubtitle = "বন্ধ • সিস্টেম নোটিফিকেশন মিউট করা আছে"
+            notificationsOffSubtitle = "বন্ধ • সিস্টেম নোটিফিকেশন মিউট করা আছে",
+            setChangePasswordTitle = "পাসওয়ার্ড সেট / পরিবর্তন করুন"
         )
         "Tamil" -> AppStrings(
             tabGupShup = "உரையாடல்",
@@ -317,7 +362,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "பின்செல்",
             notificationsTitle = "அறிவிப்புகள் (Notifications)",
             notificationsOnSubtitle = "இயக்கப்பட்டது • புதிய செய்திகள் & கோரிக்கைகள்",
-            notificationsOffSubtitle = "நிறுத்தப்பட்டது • அறிவிப்புகள் முடக்கப்பட்டுள்ளன"
+            notificationsOffSubtitle = "நிறுத்தப்பட்டது • அறிவிப்புகள் முடக்கப்பட்டுள்ளன",
+            setChangePasswordTitle = "கடவுச்சொல் அமை / மாற்று"
         )
         else -> AppStrings(
             tabGupShup = "GupShup",
@@ -352,7 +398,8 @@ fun appStringsFor(language: String): AppStrings {
             backLabel = "Back",
             notificationsTitle = "Notifications",
             notificationsOnSubtitle = "ON • Naye messages, voice notes aur requests ki alert",
-            notificationsOffSubtitle = "OFF • Phone system notifications muted hain"
+            notificationsOffSubtitle = "OFF • Phone system notifications muted hain",
+            setChangePasswordTitle = "Set / Change Password"
         )
     }
 }

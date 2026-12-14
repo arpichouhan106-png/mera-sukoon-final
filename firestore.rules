@@ -258,6 +258,39 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(uniqueIdKey) && existing().userId == request.auth.uid;
     }
 
+    function isValidUsernameEmailMapping(data, usernameKey) {
+      return isValidUniqueIdKey(usernameKey) &&
+             data.uid is string && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             data.email.lower() == request.auth.token.email.lower() &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 3b. Username -> { uid, email } Mapping for @Username + Password Login & Forgot Password
+    match /usernames/{usernameKey} {
+      allow get: if isValidUniqueIdKey(usernameKey);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(usernameKey) &&
+                       !exists(/databases/$(database)/documents/usernames/$(usernameKey)) &&
+                       incoming().keys().hasAll(['uid', 'email', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+                       isValidUsernameEmailMapping(incoming(), usernameKey);
+
+      allow update: if isSignedIn() &&
+                       isValidId(usernameKey) &&
+                       existing().uid == request.auth.uid &&
+                       incoming().uid == existing().uid &&
+                       incoming().keys().hasAll(['uid', 'email', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+                       isValidUsernameEmailMapping(incoming(), usernameKey);
+
+      allow delete: if isSignedIn() && isValidId(usernameKey) && existing().uid == request.auth.uid;
+    }
+
     // 4. Public Live Chat Rooms (Signed-in + Guest Users)
     match /rooms/{roomId}/messages/{messageId} {
       allow get: if isValidRoomId(roomId) && isValidId(messageId);

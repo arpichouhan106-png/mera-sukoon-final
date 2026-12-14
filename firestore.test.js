@@ -623,4 +623,52 @@ test("Dil Ki Baat anonymous wall enforces alias, reactions, gold highlight, and 
   await assertSucceeds(aliceDb.collection("confessions").doc("conf_1").delete());
 });
 
+test("Username-to-email mapping blocks list scraping, prevents spoofing, and supports single-doc lookup for login", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const ts = nowTs();
 
+  // Unauthenticated or spoofed email write fails
+  await assertFails(
+    unauthDb.collection("usernames").doc("arpi_01").set({
+      uid: ALICE_UID,
+      email: "alice@example.com",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("usernames").doc("bob_spoof").set({
+      uid: BOB_UID,
+      email: "alice@example.com",
+      updatedAt: ts,
+    })
+  );
+
+  // Owner writes valid mapping matching their token email
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("arpi_01").set({
+      uid: ALICE_UID,
+      email: "alice@example.com",
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot overwrite or delete Alice's mapping
+  await assertFails(
+    bobDb.collection("usernames").doc("arpi_01").set({
+      uid: BOB_UID,
+      email: "bob@example.com",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("arpi_01").delete());
+
+  // Single-doc get works for login/forgot-password lookup, while list scraping is blocked
+  await assertSucceeds(unauthDb.collection("usernames").doc("arpi_01").get());
+  await assertFails(unauthDb.collection("usernames").get());
+  await assertFails(bobDb.collection("usernames").get());
+
+  // Alice can delete her own mapping
+  await assertSucceeds(aliceDb.collection("usernames").doc("arpi_01").delete());
+});
