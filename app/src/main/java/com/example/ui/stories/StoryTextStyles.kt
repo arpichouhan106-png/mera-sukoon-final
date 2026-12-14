@@ -5,14 +5,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import com.example.R
 
 data class StoryOverlayColorSwatch(
     val id: String,
@@ -31,13 +29,6 @@ val STORY_OVERLAY_COLORS = listOf(
     StoryOverlayColorSwatch("sky_blue", "Sky Blue", Color(0xFF40C4FF))
 )
 
-private val ClassicSansFamily = FontFamily(Font(R.font.poppins, FontWeight.Normal))
-private val ElegantSerifFamily = FontFamily(Font(R.font.playfair_display, FontWeight.Normal))
-private val CursiveHandwritingFamily = FontFamily(Font(R.font.pacifico, FontWeight.Normal))
-private val BoldNeonFamily = FontFamily(Font(R.font.montserrat, FontWeight.Normal))
-private val TypewriterMonoFamily = FontFamily(Font(R.font.roboto_mono, FontWeight.Normal))
-private val ItalicShayariFamily = FontFamily(Font(R.font.lora, FontWeight.Normal))
-
 enum class StoryOverlayFontStyle(
     val id: String,
     val label: String,
@@ -49,28 +40,28 @@ enum class StoryOverlayFontStyle(
     CLASSIC_SANS(
         id = "CLASSIC_SANS",
         label = "Classic Sans",
-        fontFamily = ClassicSansFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontStyle = FontStyle.Normal
     ),
     ELEGANT_SERIF(
         id = "ELEGANT_SERIF",
         label = "Elegant Serif",
-        fontFamily = ElegantSerifFamily,
+        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         fontStyle = FontStyle.Normal
     ),
     CURSIVE(
         id = "CURSIVE",
         label = "Cursive",
-        fontFamily = CursiveHandwritingFamily,
-        fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.Cursive,
+        fontWeight = FontWeight.Bold,
         fontStyle = FontStyle.Normal
     ),
     BOLD_NEON(
         id = "BOLD_NEON",
         label = "Bold Neon",
-        fontFamily = BoldNeonFamily,
+        fontFamily = FontFamily.Default,
         fontWeight = FontWeight.ExtraBold,
         fontStyle = FontStyle.Normal,
         isNeon = true
@@ -78,14 +69,14 @@ enum class StoryOverlayFontStyle(
     TYPEWRITER_MONO(
         id = "TYPEWRITER_MONO",
         label = "Typewriter Mono",
-        fontFamily = TypewriterMonoFamily,
+        fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontStyle = FontStyle.Normal
     ),
     ITALIC_SHAYARI(
         id = "ITALIC_SHAYARI",
         label = "Italic Shayari",
-        fontFamily = ItalicShayariFamily,
+        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.SemiBold,
         fontStyle = FontStyle.Italic
     );
