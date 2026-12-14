@@ -1487,10 +1487,11 @@ class MeraSukoonViewModel(
     fun postConfession(
         text: String,
         category: String,
+        bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
     ) {
-        if (remainingDailyPostsAndStories() <= 0) {
+        if (!bypassDailyQuota && remainingDailyPostsAndStories() <= 0) {
             onNeedRewardAd()
             return
         }

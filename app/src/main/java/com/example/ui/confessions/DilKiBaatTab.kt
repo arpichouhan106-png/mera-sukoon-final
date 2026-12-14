@@ -1,21 +1,22 @@
 package com.example.ui.confessions
 
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,12 +25,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import com.example.data.DilKiBaatPost
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
@@ -37,6 +43,7 @@ import com.example.ui.ads.RewardedVideoAdDialog
 
 private val CONFESSION_CATEGORIES = listOf("Dil Ki Baat", "Shayari", "Sukoon", "Pyar", "Dost")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DilKiBaatTab(
     viewModel: MeraSukoonViewModel,
@@ -44,64 +51,154 @@ fun DilKiBaatTab(
 ) {
     val confessionsState by viewModel.confessions.collectAsState()
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
-    // Observe privateInfo so remainingDailyPostsAndStories recomposes immediately
+    // Observe privateInfo so remainingDailyPostsAndStories stays fresh
     @Suppress("UNUSED_VARIABLE")
     val privData = (privateInfoState as? UiState.Success)?.data
-    val remainingToday = viewModel.remainingDailyPostsAndStories()
 
     var showComposer by remember { mutableStateOf(false) }
     var confessionText by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(CONFESSION_CATEGORIES.first()) }
     var rewardAdTitle by remember { mutableStateOf("") }
+    var rewardAutoComplete by remember { mutableStateOf(false) }
     var pendingRewardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    if (pendingRewardAction != null) {
-        RewardedVideoAdDialog(
-            rewardTitle = rewardAdTitle,
-            onRewardEarned = { pendingRewardAction?.invoke() },
-            onDismiss = { pendingRewardAction = null }
-        )
-    }
-
     if (showComposer) {
-        Dialog(onDismissRequest = { showComposer = false }) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        Dialog(
+            onDismissRequest = { showComposer = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            val dialogView = LocalView.current
+            SideEffect {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                if (window != null) {
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    window.setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT
+                    )
+                    @Suppress("DEPRECATION")
+                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                    ViewCompat.requestApplyInsets(dialogView)
+                }
+            }
+            BackHandler { showComposer = false }
+
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("confession_composer_fullscreen"),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column {
-                            Text(
-                                text = "Dil Ki Baat Likhein ✨",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Aapka naam hamesha 'Ek Anjaan Saathi' dikhega",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(onClick = { showComposer = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Dil Ki Baat Likhein ✨",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Aapka naam hamesha 'Ek Anjaan Saathi' dikhega",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
+                                )
+                            }
+                            IconButton(
+                                onClick = { showComposer = false },
+                                modifier = Modifier.testTag("confession_composer_close_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close")
+                            }
                         }
                     }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                },
+                bottomBar = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .imePadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.postConfession(
+                                        text = confessionText,
+                                        category = selectedCategory,
+                                        bypassDailyQuota = false,
+                                        onNeedRewardAd = {
+                                            rewardAdTitle = "Publishing your Dil Ki Baat ✨"
+                                            rewardAutoComplete = true
+                                            pendingRewardAction = {
+                                                viewModel.unlockExtraDailyPostsReward()
+                                                viewModel.postConfession(
+                                                    text = confessionText,
+                                                    category = selectedCategory,
+                                                    bypassDailyQuota = true,
+                                                    onNeedRewardAd = {},
+                                                    onPosted = {
+                                                        confessionText = ""
+                                                        showComposer = false
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        onPosted = {
+                                            confessionText = ""
+                                            showComposer = false
+                                        }
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("publish_confession_button")
+                            ) {
+                                Text("Anonymously Share Karein ✨", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CONFESSION_CATEGORIES.forEach { cat ->
                             FilterChip(
@@ -116,8 +213,8 @@ fun DilKiBaatTab(
                         value = confessionText,
                         onValueChange = { if (it.length <= 600) confessionText = it },
                         placeholder = { Text("Bina kisi jhijhak ke apne dil ki baat yahan likhein...") },
-                        minLines = 4,
-                        maxLines = 7,
+                        minLines = 6,
+                        maxLines = 12,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -125,37 +222,25 @@ fun DilKiBaatTab(
                     )
 
                     Text(
-                        text = "${confessionText.length}/600 • Aaj $remainingToday free post/story baaki hai",
+                        text = "${confessionText.length}/600",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
                     )
-
-                    Button(
-                        onClick = {
-                            viewModel.postConfession(
-                                text = confessionText,
-                                category = selectedCategory,
-                                onNeedRewardAd = {
-                                    rewardAdTitle = "Watch 1 Ad to Unlock +3 Extra Daily Posts / Stories"
-                                    pendingRewardAction = { viewModel.unlockExtraDailyPostsReward() }
-                                },
-                                onPosted = {
-                                    confessionText = ""
-                                    showComposer = false
-                                }
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("publish_confession_button")
-                    ) {
-                        Text("Anonymously Share Karein ✨", fontWeight = FontWeight.Bold)
-                    }
                 }
             }
         }
+    }
+
+    if (pendingRewardAction != null) {
+        RewardedVideoAdDialog(
+            rewardTitle = rewardAdTitle,
+            autoCompleteFallback = rewardAutoComplete,
+            onRewardEarned = { pendingRewardAction?.invoke() },
+            onDismiss = {
+                pendingRewardAction = null
+                rewardAutoComplete = false
+            }
+        )
     }
 
     Column(
@@ -212,46 +297,21 @@ fun DilKiBaatTab(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Button(
+                            onClick = { showComposer = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_confession_composer_button")
                         ) {
-                            Button(
-                                onClick = {
-                                    if (remainingToday <= 0) {
-                                        rewardAdTitle = "Watch 1 Ad to Unlock +3 Extra Daily Posts / Stories"
-                                        pendingRewardAction = { viewModel.unlockExtraDailyPostsReward() }
-                                    } else {
-                                        showComposer = true
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("open_confession_composer_button")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (remainingToday > 0) "Dil Ki Baat Likhein ($remainingToday left)" else "Unlock +3 Posts Free",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    rewardAdTitle = "Watch 1 Ad to Unlock +3 Extra Daily Posts / Stories"
-                                    pendingRewardAction = { viewModel.unlockExtraDailyPostsReward() }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("confession_bonus_ad_button")
-                            ) {
-                                Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("+3 Ad", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Dil Ki Baat Likhein ✨",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                 }
@@ -310,6 +370,7 @@ fun DilKiBaatTab(
                                 onToggleReaction = { type -> viewModel.toggleConfessionReaction(post, type) },
                                 onGoldHighlightClick = {
                                     rewardAdTitle = "Watch 1 Ad to Highlight Your Post in Gold for 2 Hours"
+                                    rewardAutoComplete = false
                                     pendingRewardAction = { viewModel.highlightConfessionGold(post.id) }
                                 },
                                 onDeleteClick = { viewModel.deleteConfession(post.id) }
