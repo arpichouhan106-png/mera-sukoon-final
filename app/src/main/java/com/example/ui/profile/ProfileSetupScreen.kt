@@ -19,9 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,9 +39,7 @@ import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.BUILT_IN_AVATARS
-import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.GuestGoogleGateDialog
-import com.example.ui.components.PrivacyPolicyDialog
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,8 +77,6 @@ fun ProfileSetupScreen(
     var selectedAvatar by remember(profile?.avatarIndex) { mutableLongStateOf(profile?.avatarIndex ?: 1L) }
     var customAvatarBase64 by remember(profile?.avatarBase64) { mutableStateOf(profile?.avatarBase64) }
     var removePhotoFlag by remember { mutableStateOf(false) }
-    var showPrivacyDialog by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var activeConnectionModalTitle by remember { mutableStateOf<String?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
@@ -117,22 +111,6 @@ fun ProfileSetupScreen(
 
     if (showGuestGoogleDialog) {
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
-    }
-
-    if (showPrivacyDialog) {
-        PrivacyPolicyDialog(
-            selectedLanguage = appLanguage,
-            onSelectLanguage = onSelectLanguage,
-            onDismiss = { showPrivacyDialog = false }
-        )
-    }
-    if (showDeleteDialog && onDeleteAccount != null) {
-        DeleteAccountConfirmDialog(
-            isDeleting = isDeletingAccount,
-            isGuestMode = isGuestMode,
-            onConfirmDelete = onDeleteAccount,
-            onDismiss = { showDeleteDialog = false }
-        )
     }
 
     activeConnectionModalTitle?.let { title ->
@@ -613,40 +591,6 @@ fun ProfileSetupScreen(
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Remove Nickname & DP (Guest Mode)", color = MaterialTheme.colorScheme.outline)
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            TextButton(
-                                onClick = { showPrivacyDialog = true },
-                                modifier = Modifier.testTag("edit_profile_privacy_button")
-                            ) {
-                                Icon(Icons.Default.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Privacy Policy", fontSize = 12.sp)
-                            }
-                            if (onDeleteAccount != null) {
-                                TextButton(
-                                    onClick = { showDeleteDialog = true },
-                                    modifier = Modifier.testTag("edit_profile_delete_account_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.DeleteForever,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        "Delete My Account",
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
                         }
                     } else {
                         TextButton(

@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -164,7 +166,7 @@ private fun formatRelativeTime(createdAtMs: Long): String {
 fun GlowingAddStoryBadge(
     modifier: Modifier = Modifier,
     badgeSize: Dp = 24.dp,
-    contentDescription: String? = "Add 24-Hour Story"
+    contentDescription: String? = "Add Story"
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "add_story_glow")
     val haloScale by infiniteTransition.animateFloat(
@@ -257,7 +259,7 @@ fun StoriesBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "24h Stories ✨",
+                text = "Stories ✨",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
@@ -518,7 +520,7 @@ fun StoryCreatorDialog(
 
     if (pendingDirectPublishAction != null) {
         RewardedVideoAdDialog(
-            rewardTitle = "Publishing your 24h Story ✨",
+            rewardTitle = "Publishing your Story ✨",
             autoCompleteFallback = true,
             onRewardEarned = {
                 val publishNow = pendingDirectPublishAction
@@ -580,7 +582,7 @@ fun StoryCreatorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Nayi 24h Story Share Karein",
+                        text = "Nayi Story Share Karein",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -804,7 +806,9 @@ fun StoryCreatorDialog(
                             Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = selectedTextMusic?.let { "Music: ${it.title} ✓" } ?: "Add Background Music 🎵",
+                                text = selectedTextMusic?.let {
+                                    "Music: ${it.title} (${formatMusicTime(it.startMs)}–${formatMusicTime(it.startMs + it.durationMs)}) ✓"
+                                } ?: "Add Background Music 🎵",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -853,9 +857,11 @@ fun StoryCreatorDialog(
                                             storyType = "TEXT",
                                             musicTitle = selectedTextMusic?.title,
                                             musicArtist = selectedTextMusic?.artist,
+                                            musicCoverUrl = selectedTextMusic?.coverUrl,
                                             musicUrl = selectedTextMusic?.streamUrl,
                                             musicAudioBase64 = selectedTextMusic?.audioBase64,
                                             musicStartMs = selectedTextMusic?.startMs ?: 0L,
+                                            musicDurationMs = selectedTextMusic?.durationMs ?: 0L,
                                             caption = caption,
                                             bgStyleIndex = bgIndex,
                                             visibility = visibility
@@ -880,7 +886,7 @@ fun StoryCreatorDialog(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Publishing Story...", fontWeight = FontWeight.Bold)
                             } else {
-                                Text("Share 24h Story ✨", fontWeight = FontWeight.Bold)
+                                Text("Share Story ✨", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -930,6 +936,7 @@ fun StoryViewerDialog(
     var showViewersSheet by remember { mutableStateOf(false) }
     var showStoryAd by remember { mutableStateOf(false) }
     var swipeCount by remember { mutableIntStateOf(0) }
+    var isMuted by remember(currentStory.id) { mutableStateOf(false) }
     val resolvedViewers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
     val isPaused = isHoldingPause || isReplyFocused || showViewersSheet || showStoryAd
@@ -946,10 +953,12 @@ fun StoryViewerDialog(
         if (hasMusic) {
             val matchingTrackIdx = SOOTHING_ONLINE_TRACKS.indexOfFirst { it.title == currentStory.musicTitle }
                 .takeIf { it >= 0 } ?: 0
+            val clipDurMs = currentStory.musicDurationMs.takeIf { it in 3_000L..30_000L } ?: 15_000L
             audioPlayer.start(
                 streamUrl = currentStory.musicUrl,
                 audioBase64 = currentStory.musicAudioBase64,
                 startMs = currentStory.musicStartMs,
+                durationMs = clipDurMs,
                 synthPresetIndex = matchingTrackIdx
             )
         } else {
@@ -983,8 +992,8 @@ fun StoryViewerDialog(
             val player = ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                 repeatMode = Player.REPEAT_MODE_OFF
-                // If background music was chosen alongside video, keep video audio muted so music shines
-                volume = if (!currentStory.musicTitle.isNullOrBlank()) 0f else 1f
+                // Default to sound ON unless user muted or attached background music
+                volume = if (isMuted || !currentStory.musicTitle.isNullOrBlank()) 0f else 1f
                 playWhenReady = !isPaused
                 prepare()
             }
@@ -1000,6 +1009,10 @@ fun StoryViewerDialog(
 
     LaunchedEffect(videoPlayer, isPaused) {
         videoPlayer?.playWhenReady = !isPaused
+    }
+    LaunchedEffect(isMuted, videoPlayer, currentStory.musicTitle) {
+        audioPlayer.setMuted(isMuted)
+        videoPlayer?.volume = if (isMuted || !currentStory.musicTitle.isNullOrBlank()) 0f else 1f
     }
 
     fun advanceNext(fromSwipeOrTap: Boolean) {
@@ -1075,7 +1088,11 @@ fun StoryViewerDialog(
                 advanceNext(fromSwipeOrTap = false)
             }
         } else {
-            val totalMs = if (!currentStory.musicTitle.isNullOrBlank()) 15_000L else 5_000L
+            val totalMs = if (!currentStory.musicTitle.isNullOrBlank()) {
+                currentStory.musicDurationMs.takeIf { it in 3_000L..30_000L } ?: 15_000L
+            } else {
+                5_000L
+            }
             val stepMs = 50L
             val delta = stepMs.toFloat() / totalMs.toFloat()
             while (progress < 1f) {
@@ -1158,13 +1175,18 @@ fun StoryViewerDialog(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0C1216))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .testTag("story_viewer_dialog")
         ) {
             // Story Body + Left/Right Tap & Long-Press Pause
@@ -1380,6 +1402,19 @@ fun StoryViewerDialog(
                         )
                     }
 
+                    if (currentStory.storyType == "VIDEO" || !currentStory.musicTitle.isNullOrBlank()) {
+                        IconButton(
+                            onClick = { isMuted = !isMuted },
+                            modifier = Modifier.testTag("story_viewer_mute_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute Audio" else "Mute Audio",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
                     if (currentStory.authorId == currentUserId) {
                         IconButton(
                             onClick = {
@@ -1410,17 +1445,22 @@ fun StoryViewerDialog(
                     }
                 }
 
-                // Music Pill Badge when story has music
+                // Floating Instagram-Style Music Pill Badge when story has music
                 if (!currentStory.musicTitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
-                        color = Color.Black.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(16.dp)
+                        color = Color.Black.copy(alpha = 0.56f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (!currentStory.musicCoverUrl.isNullOrBlank()) {
+                                AlbumCoverArt(coverUrl = currentStory.musicCoverUrl, size = 24.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
                             Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF80CBC4), modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
@@ -1432,7 +1472,7 @@ fun StoryViewerDialog(
                                     }
                                 },
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

@@ -324,9 +324,13 @@ private suspend fun runMedia3Transformer(
                 )
                 .build()
 
-            val transformer = Transformer.Builder(context)
+            val transformerBuilder = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setEncoderFactory(encoderFactory)
+            if (!muteAudio) {
+                transformerBuilder.setAudioMimeType(MimeTypes.AUDIO_AAC)
+            }
+            val transformer = transformerBuilder
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         if (cont.isActive) cont.resume(true)
@@ -357,23 +361,38 @@ private fun muxTrimVideoFallback(
     sourceUri: Uri,
     outFile: File,
     startMs: Long,
-    endMs: Long
+    endMs: Long,
+    muteAudio: Boolean = false
 ): Boolean {
     val extractor = MediaExtractor()
     var muxer: MediaMuxer? = null
+    val retriever = MediaMetadataRetriever()
     return try {
+        val rotationDeg = runCatching {
+            retriever.setDataSource(context, sourceUri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        }.getOrDefault(0)
+        runCatching { retriever.release() }
+
         extractor.setDataSource(context, sourceUri, null)
         muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        if (rotationDeg == 90 || rotationDeg == 180 || rotationDeg == 270) {
+            muxer.setOrientationHint(rotationDeg)
+        }
 
         val indexMap = HashMap<Int, Int>()
-        var maxBufferSize = 256 * 1024
+        val lastPtsPerTrack = HashMap<Int, Long>()
+        var maxBufferSize = 512 * 1024
         for (i in 0 until extractor.trackCount) {
             val format = extractor.getTrackFormat(i)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-            if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+            val isVideo = mime.startsWith("video/")
+            val isAudio = mime.startsWith("audio/")
+            if (isVideo || (isAudio && !muteAudio)) {
                 extractor.selectTrack(i)
                 val dstIdx = muxer.addTrack(format)
                 indexMap[i] = dstIdx
+                lastPtsPerTrack[dstIdx] = -1L
                 if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                     maxBufferSize = max(maxBufferSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
                 }
@@ -400,13 +419,20 @@ private fun muxTrimVideoFallback(
             val pts = extractor.sampleTime
             if (pts > endUs) break
 
-            if (pts >= startUs) {
+            if (startUs == 0L || pts >= (startUs - 500_000L)) {
                 if (firstPtsUs < 0L) firstPtsUs = pts
-                info.offset = 0
-                info.size = size
-                info.presentationTimeUs = (pts - firstPtsUs).coerceAtLeast(0L)
-                info.flags = extractor.sampleFlags
-                indexMap[trackIdx]?.let { dst ->
+                val dst = indexMap[trackIdx]
+                if (dst != null) {
+                    val prevPts = lastPtsPerTrack[dst] ?: -1L
+                    var normPts = (pts - firstPtsUs).coerceAtLeast(0L)
+                    if (normPts <= prevPts) {
+                        normPts = prevPts + 1L
+                    }
+                    lastPtsPerTrack[dst] = normPts
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = normPts
+                    info.flags = extractor.sampleFlags
                     muxer.writeSampleData(dst, buffer, info)
                 }
             }
@@ -417,6 +443,7 @@ private fun muxTrimVideoFallback(
     } catch (_: Exception) {
         false
     } finally {
+        runCatching { retriever.release() }
         runCatching { extractor.release() }
         runCatching { muxer?.release() }
     }

@@ -192,182 +192,97 @@ fun DilSeSaathiScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing.only(
-            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-        ),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AvatarBadge(
-                            avatarIndex = 2L,
-                            size = 38.dp,
-                            showOnlineDot = true,
-                            isOnline = true
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        val hostMode = (hostThreadState as? UiState.Success)?.data?.mode ?: "AI"
-                        Column {
-                            Text("Dil Se Sukoon", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            Text(
-                                text = when {
-                                    hostMode == "HUMAN" -> "Owner Live Mode • Owner khud reply karenge ✨"
-                                    remainingMessages == Int.MAX_VALUE -> "Gemini AI + Live Owner • Unlimited"
-                                    else -> "Gemini AI + Live Owner • $remainingMessages free msgs left"
-                                },
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = { handleGracefulExit() }, modifier = Modifier.testTag("saathi_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showMenu = true }, modifier = Modifier.testTag("saathi_more_menu")) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More options")
-                    }
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Clear Chat") },
-                            onClick = {
-                                showMenu = false
-                                viewModel.clearChatLocally("dil_se_saathi")
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete Conversation", color = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                showMenu = false
-                                showDeleteConvConfirm = true
-                            }
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            )
-        },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SaathiStyle.entries.forEach { style ->
-                            FilterChip(
-                                selected = selectedStyle == style.label,
-                                onClick = { selectedStyle = style.label },
-                                label = {
-                                    Text("${style.badgeEmoji} ${style.label}", fontSize = 12.sp)
-                                },
-                                modifier = Modifier.testTag("style_chip_${style.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    if (!isExtraUnlocked && remainingMessages <= 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Daily free messages used!",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = {
-                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Unlimited Messages"
-                                        showRewardAdDialog = true
-                                    },
-                                    modifier = Modifier.testTag("watch_rewarded_ad_button")
-                                ) {
-                                    Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Unlock Free", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-                    VoiceChatInputBar(
-                        inputText = inputText,
-                        onInputTextChange = { inputText = it },
-                        placeholder = "Dil ki baat share karein...",
-                        inputTestTag = "saathi_message_input",
-                        sendButtonTestTag = "saathi_send_button",
-                        micButtonTestTag = "saathi_mic_button",
-                        playbackController = playbackController,
-                        enabled = !isGenerating,
-                        onSendText = { msg ->
-                            if (msg.isNotBlank() && !isGenerating) {
-                                viewModel.sendDilSeMessage(
-                                    style = selectedStyle,
-                                    text = msg,
-                                    onNeedRewardAd = {
-                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
-                                        showRewardAdDialog = true
-                                    },
-                                    onSent = { inputText = "" }
-                                )
-                            }
-                        },
-                        onSendVoice = { audioBase64, durationSec ->
-                            if (!isGenerating) {
-                                viewModel.sendDilSeVoiceMessage(
-                                    style = selectedStyle,
-                                    audioBase64 = audioBase64,
-                                    durationSec = durationSec,
-                                    onNeedRewardAd = {
-                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
-                                        showRewardAdDialog = true
-                                    }
-                                )
-                            }
-                        },
-                        onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
-                    )
-                }
-            }
-        }
-    ) { padding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("dil_se_sukoon_full_screen")
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
+                .navigationBarsPadding()
+                .imePadding()
         ) {
+            // Edge-to-Edge Top Header with statusBarsPadding inside primary surface
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { handleGracefulExit() },
+                        modifier = Modifier.testTag("saathi_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    AvatarBadge(
+                        avatarIndex = 2L,
+                        size = 38.dp,
+                        showOnlineDot = true,
+                        isOnline = true
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    val hostMode = (hostThreadState as? UiState.Success)?.data?.mode ?: "AI"
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dil Se Sukoon",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = when {
+                                hostMode == "HUMAN" -> "Owner Live Mode • Owner khud reply karenge ✨"
+                                remainingMessages == Int.MAX_VALUE -> "Gemini AI + Live Owner • Unlimited"
+                                else -> "Gemini AI + Live Owner • $remainingMessages free msgs left"
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                            maxLines = 1
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier.testTag("saathi_more_menu")
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Clear Chat") },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.clearChatLocally("dil_se_saathi")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Conversation", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showMenu = false
+                                    showDeleteConvConfirm = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Adaptive Banner Ad cleanly placed directly below header
             BannerAdView()
+
             if (!aiError.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -538,6 +453,114 @@ fun DilSeSaathiScreen(
                     }
                 }
             }
+
+            // Bottom Mood Chips + Input Bar (never clipped, stays cleanly above nav bar & IME)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SaathiStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = selectedStyle == style.label,
+                                onClick = { selectedStyle = style.label },
+                                label = {
+                                    Text("${style.badgeEmoji} ${style.label}", fontSize = 12.sp)
+                                },
+                                modifier = Modifier.testTag("style_chip_${style.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (!isExtraUnlocked && remainingMessages <= 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Daily free messages used!",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Unlimited Messages"
+                                        showRewardAdDialog = true
+                                    },
+                                    modifier = Modifier.testTag("watch_rewarded_ad_button")
+                                ) {
+                                    Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Unlock Free", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    VoiceChatInputBar(
+                        inputText = inputText,
+                        onInputTextChange = { inputText = it },
+                        placeholder = "Dil ki baat share karein...",
+                        inputTestTag = "saathi_message_input",
+                        sendButtonTestTag = "saathi_send_button",
+                        micButtonTestTag = "saathi_mic_button",
+                        playbackController = playbackController,
+                        enabled = !isGenerating,
+                        onSendText = { msg ->
+                            if (msg.isNotBlank() && !isGenerating) {
+                                viewModel.sendDilSeMessage(
+                                    style = selectedStyle,
+                                    text = msg,
+                                    onNeedRewardAd = {
+                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
+                                        showRewardAdDialog = true
+                                    },
+                                    onSent = { inputText = "" }
+                                )
+                            }
+                        },
+                        onSendVoice = { audioBase64, durationSec ->
+                            if (!isGenerating) {
+                                viewModel.sendDilSeVoiceMessage(
+                                    style = selectedStyle,
+                                    audioBase64 = audioBase64,
+                                    durationSec = durationSec,
+                                    onNeedRewardAd = {
+                                        rewardTitle = "Watch Rewarded Video Ad to Unlock Extra Daily Messages"
+                                        showRewardAdDialog = true
+                                    }
+                                )
+                            }
+                        },
+                        onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                    )
+                }
+            }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = 84.dp)
+        )
     }
 }

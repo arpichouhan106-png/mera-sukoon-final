@@ -466,9 +466,11 @@ service cloud.firestore {
              (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 30000)) &&
              (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 100)) &&
              (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 80)) &&
+             (!('musicCoverUrl' in data) || (data.musicCoverUrl is string && data.musicCoverUrl.size() <= 500)) &&
              (!('musicUrl' in data) || (data.musicUrl is string && data.musicUrl.size() <= 500)) &&
              (!('musicAudioBase64' in data) || (data.musicAudioBase64 is string && data.musicAudioBase64.size() <= 500000)) &&
              (!('musicStartMs' in data) || (data.musicStartMs is int && data.musicStartMs >= 0 && data.musicStartMs <= 3600000)) &&
+             (!('musicDurationMs' in data) || (data.musicDurationMs is int && data.musicDurationMs >= 0 && data.musicDurationMs <= 30000)) &&
              (!('overlayText' in data) || (data.overlayText is string && data.overlayText.size() <= 200)) &&
              (!('overlayTextColor' in data) || (data.overlayTextColor is int)) &&
              (!('overlayTextX' in data) || (data.overlayTextX is number && data.overlayTextX >= 0 && data.overlayTextX <= 1)) &&
@@ -501,7 +503,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'overlayText', 'overlayTextColor', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'overlayText', 'overlayTextColor', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&

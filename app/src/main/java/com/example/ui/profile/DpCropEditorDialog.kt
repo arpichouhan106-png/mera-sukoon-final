@@ -209,15 +209,22 @@ fun DpCropEditorDialog(
         }
     }
 
+    var activeCropDiameterPx by remember { mutableFloatStateOf(0f) }
+
     Dialog(
         onDismissRequest = { if (!isExporting) onCancel() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
+        )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0A0F12))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .testTag("dp_crop_editor_screen")
         ) {
             // Top Toolbar
@@ -240,44 +247,50 @@ fun DpCropEditorDialog(
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.titleMedium
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            rotationDeg = (rotationDeg + 90) % 360
-                            offsetX = 0f
-                            offsetY = 0f
-                        },
-                        enabled = !isLoading && !isExporting,
-                        modifier = Modifier.testTag("dp_editor_rotate")
-                    ) {
-                        Icon(Icons.Default.RotateRight, contentDescription = "Rotate 90 degrees", tint = Color.White)
-                    }
+                IconButton(
+                    onClick = {
+                        rotationDeg = (rotationDeg + 90) % 360
+                        offsetX = 0f
+                        offsetY = 0f
+                    },
+                    enabled = !isLoading && !isExporting,
+                    modifier = Modifier.testTag("dp_editor_rotate")
+                ) {
+                    Icon(Icons.Default.RotateRight, contentDescription = "Rotate 90 degrees", tint = Color.White)
                 }
             }
 
             // Interactive Circular Crop Area
+            val bmp = loadedBitmap
+            val isSwapped = (rotationDeg % 180) != 0
+            val effW = if (bmp != null) (if (isSwapped) bmp.height.toFloat() else bmp.width.toFloat()) else 1f
+            val effH = if (bmp != null) (if (isSwapped) bmp.width.toFloat() else bmp.height.toFloat()) else 1f
+            val baseFitScale = if (activeCropDiameterPx > 0f && bmp != null) {
+                max(activeCropDiameterPx / effW, activeCropDiameterPx / effH)
+            } else {
+                1f
+            }
+            val renderedW = effW * baseFitScale * scale
+            val renderedH = effH * baseFitScale * scale
+            val maxPanX = if (activeCropDiameterPx > 0f) ((renderedW - activeCropDiameterPx) / 2f).coerceAtLeast(0f) else 0f
+            val maxPanY = if (activeCropDiameterPx > 0f) ((renderedH - activeCropDiameterPx) / 2f).coerceAtLeast(0f) else 0f
+
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                val cropDiameterDp = minOf(maxWidth, maxHeight) * 0.82f
+                val cropDiameterDp = minOf(maxWidth, maxHeight) * 0.84f
                 val cropDiameterPx = with(density) { cropDiameterDp.toPx() }
-                val bmp = loadedBitmap
+                SideEffect {
+                    activeCropDiameterPx = cropDiameterPx
+                }
 
                 if (isLoading || bmp == null) {
                     CircularProgressIndicator(color = Color(0xFF26A69A))
                 } else {
-                    val isSwapped = (rotationDeg % 180) != 0
-                    val effW = if (isSwapped) bmp.height.toFloat() else bmp.width.toFloat()
-                    val effH = if (isSwapped) bmp.width.toFloat() else bmp.height.toFloat()
-                    val baseFitScale = max(cropDiameterPx / effW, cropDiameterPx / effH)
-
-                    val renderedW = effW * baseFitScale * scale
-                    val renderedH = effH * baseFitScale * scale
-                    val maxPanX = ((renderedW - cropDiameterPx) / 2f).coerceAtLeast(0f)
-                    val maxPanY = ((renderedH - cropDiameterPx) / 2f).coerceAtLeast(0f)
+                    val localBaseFitScale = max(cropDiameterPx / effW, cropDiameterPx / effH)
 
                     Box(
                         modifier = Modifier
@@ -285,8 +298,8 @@ fun DpCropEditorDialog(
                             .pointerInput(bmp, rotationDeg, cropDiameterPx) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                    val newRenderedW = effW * baseFitScale * newScale
-                                    val newRenderedH = effH * baseFitScale * newScale
+                                    val newRenderedW = effW * localBaseFitScale * newScale
+                                    val newRenderedH = effH * localBaseFitScale * newScale
                                     val newMaxX = ((newRenderedW - cropDiameterPx) / 2f).coerceAtLeast(0f)
                                     val newMaxY = ((newRenderedH - cropDiameterPx) / 2f).coerceAtLeast(0f)
                                     scale = newScale
@@ -309,8 +322,8 @@ fun DpCropEditorDialog(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        val imgW = with(density) { (bmp.width * baseFitScale).toDp() }
-                        val imgH = with(density) { (bmp.height * baseFitScale).toDp() }
+                        val imgW = with(density) { (bmp.width * localBaseFitScale).toDp() }
+                        val imgH = with(density) { (bmp.height * localBaseFitScale).toDp() }
 
                         Image(
                             bitmap = bmp.asImageBitmap(),
@@ -347,7 +360,6 @@ fun DpCropEditorDialog(
                                 center = center,
                                 style = Stroke(width = 3.dp.toPx())
                             )
-                            // Subtle alignment crosshairs
                             val circleRect = Rect(
                                 left = center.x - radius,
                                 top = center.y - radius,
@@ -372,113 +384,114 @@ fun DpCropEditorDialog(
                                 )
                             }
                         }
+                    }
+                }
+            }
 
-                        // Export Bottom Control Row triggered via captured cropDiameterPx
-                        Box(
+            // Dedicated Non-Overlapping Bottom Control Bar (Zero cut-off on any screen)
+            if (!isLoading && bmp != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0E161A))
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            Icons.Default.ZoomIn,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Slider(
+                            value = scale,
+                            onValueChange = { newVal ->
+                                scale = newVal
+                                val d = activeCropDiameterPx.coerceAtLeast(1f)
+                                val fit = max(d / effW, d / effH)
+                                val rw = effW * fit * newVal
+                                val rh = effH * fit * newVal
+                                val mx = ((rw - d) / 2f).coerceAtLeast(0f)
+                                val my = ((rh - d) / 2f).coerceAtLeast(0f)
+                                offsetX = offsetX.coerceIn(-mx, mx)
+                                offsetY = offsetY.coerceIn(-my, my)
+                            },
+                            valueRange = 1f..5f,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${String.format("%.1f", scale)}x",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { if (!isExporting) onCancel() },
+                            enabled = !isExporting,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                                .weight(1f)
+                                .height(48.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(
-                                        Icons.Default.ZoomIn,
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(18.dp)
+                            Text("Cancel", color = Color.White, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                val cropDiam = activeCropDiameterPx
+                                if (isExporting || cropDiam <= 0f) return@Button
+                                isExporting = true
+                                scope.launch {
+                                    val encoded = exportCroppedFullHdDpBase64(
+                                        bitmap = bmp,
+                                        scale = scale,
+                                        offsetX = offsetX.coerceIn(-maxPanX, maxPanX),
+                                        offsetY = offsetY.coerceIn(-maxPanY, maxPanY),
+                                        rotationDeg = rotationDeg,
+                                        cropDiameterPx = cropDiam
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Slider(
-                                        value = scale,
-                                        onValueChange = { newVal ->
-                                            scale = newVal
-                                            val rw = effW * baseFitScale * newVal
-                                            val rh = effH * baseFitScale * newVal
-                                            val mx = ((rw - cropDiameterPx) / 2f).coerceAtLeast(0f)
-                                            val my = ((rh - cropDiameterPx) / 2f).coerceAtLeast(0f)
-                                            offsetX = offsetX.coerceIn(-mx, mx)
-                                            offsetY = offsetY.coerceIn(-my, my)
-                                        },
-                                        valueRange = 1f..5f,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "${String.format("%.1f", scale)}x",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { if (!isExporting) onCancel() },
-                                        enabled = !isExporting,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                    ) {
-                                        Text("Cancel", color = Color.White)
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (isExporting) return@Button
-                                            isExporting = true
-                                            scope.launch {
-                                                val encoded = exportCroppedFullHdDpBase64(
-                                                    bitmap = bmp,
-                                                    scale = scale,
-                                                    offsetX = offsetX.coerceIn(-maxPanX, maxPanX),
-                                                    offsetY = offsetY.coerceIn(-maxPanY, maxPanY),
-                                                    rotationDeg = rotationDeg,
-                                                    cropDiameterPx = cropDiameterPx
-                                                )
-                                                isExporting = false
-                                                if (encoded != null) {
-                                                    onSaveDp(encoded)
-                                                } else {
-                                                    onError("Full HD DP save nahi ho saki. Dobara koshish karein.")
-                                                }
-                                            }
-                                        },
-                                        enabled = !isExporting,
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFF008069),
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1.3f)
-                                            .height(48.dp)
-                                            .testTag("dp_editor_save")
-                                    ) {
-                                        if (isExporting) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                                color = Color.White
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Saving Full HD...", fontWeight = FontWeight.Bold)
-                                        } else {
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Save DP (Full HD)", fontWeight = FontWeight.Bold)
-                                        }
+                                    isExporting = false
+                                    if (encoded != null) {
+                                        onSaveDp(encoded)
+                                    } else {
+                                        onError("Full HD DP save nahi ho saki. Dobara koshish karein.")
                                     }
                                 }
+                            },
+                            enabled = !isExporting && activeCropDiameterPx > 0f,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF008069),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                                .testTag("dp_editor_save")
+                        ) {
+                            if (isExporting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Saving...", fontWeight = FontWeight.Bold, maxLines = 1)
+                            } else {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save DP ✓", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }
@@ -505,13 +518,14 @@ fun FullHdDpViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .testTag("full_hd_dp_viewer")
         ) {
             Box(

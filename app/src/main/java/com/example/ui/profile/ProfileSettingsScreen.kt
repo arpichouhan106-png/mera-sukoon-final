@@ -330,7 +330,7 @@ fun ProfileSettingsScreen(
                                             .clip(CircleShape)
                                             .clickable(
                                                 role = Role.Button,
-                                                onClickLabel = "Add 24-Hour Story"
+                                                onClickLabel = "Add Story"
                                             ) {
                                                 if (isGuestMode) {
                                                     showGuestGoogleDialog = true
@@ -343,7 +343,7 @@ fun ProfileSettingsScreen(
                                     ) {
                                         GlowingAddStoryBadge(
                                             badgeSize = 28.dp,
-                                            contentDescription = "Add 24-Hour Story"
+                                            contentDescription = "Add Story"
                                         )
                                     }
                                 }

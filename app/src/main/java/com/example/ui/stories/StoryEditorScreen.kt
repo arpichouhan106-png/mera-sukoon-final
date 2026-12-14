@@ -68,9 +68,11 @@ data class StoryPublishRequest(
     val videoDurationMs: Long = 0L,
     val musicTitle: String? = null,
     val musicArtist: String? = null,
+    val musicCoverUrl: String? = null,
     val musicUrl: String? = null,
     val musicAudioBase64: String? = null,
     val musicStartMs: Long = 0L,
+    val musicDurationMs: Long = 0L,
     val overlayText: String? = null,
     val overlayTextColor: Long = 0xFFFFFFFFL,
     val overlayTextX: Double = 0.5,
@@ -147,6 +149,7 @@ fun StoryEditorDialog(
                 streamUrl = m.streamUrl,
                 audioBase64 = m.audioBase64,
                 startMs = m.startMs,
+                durationMs = m.durationMs.coerceIn(3_000L, 30_000L),
                 synthPresetIndex = m.synthPresetIndex
             )
             if (initialMode == "VIDEO") {
@@ -290,20 +293,107 @@ fun StoryEditorDialog(
 
     Dialog(
         onDismissRequest = { if (!isExporting && !isPublishing) onCancel() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
+        )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0A0E12))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .testTag("story_full_editor_screen")
         ) {
-            // 1. Center Interactive Canvas (Photo or Video)
+            // 1. Top Action Bar (Close, Music, Mute, Aa Text) - never overlaps canvas or status bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0F151A))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = { if (!isExporting && !isPublishing) onCancel() },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .testTag("story_editor_cancel_button")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close Editor", tint = Color.White)
+                }
+
+                // Music Picker Chip (🎵)
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (selectedMusic != null) Color(0xFF008069) else Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 8.dp)
+                        .clickable { showMusicSheet = true }
+                        .testTag("story_editor_music_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = selectedMusic?.let {
+                                "${it.title} (${formatMusicTime(it.startMs)}–${formatMusicTime(it.startMs + it.durationMs)})"
+                            } ?: "Add Music 🎵",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (initialMode == "VIDEO") {
+                        IconButton(
+                            onClick = { muteVideoAudio = !muteVideoAudio },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .testTag("story_editor_mute_video_button")
+                        ) {
+                            Icon(
+                                imageVector = if (muteVideoAudio) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                contentDescription = if (muteVideoAudio) "Unmute Video" else "Mute Video",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { showTextOverlayInput = true },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .testTag("story_editor_add_text_button")
+                    ) {
+                        Icon(Icons.Default.Title, contentDescription = "Add Text Aa", tint = Color.White)
+                    }
+                }
+            }
+
+            // 2. Center Interactive Canvas (Photo or Video)
             BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 175.dp),
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
                 val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -374,12 +464,12 @@ fun StoryEditorDialog(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset { IntOffset((posX - 110).coerceIn(16, (canvasWidthPx - 140).toInt().coerceAtLeast(16)), (posY - 28).coerceIn(60, (canvasHeightPx - 80).toInt().coerceAtLeast(60))) }
+                            .offset { IntOffset((posX - 110).coerceIn(16, (canvasWidthPx - 140).toInt().coerceAtLeast(16)), (posY - 28).coerceIn(16, (canvasHeightPx - 80).toInt().coerceAtLeast(16))) }
                             .pointerInput(canvasWidthPx, canvasHeightPx) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
                                     overlayXNorm = (overlayXNorm + dragAmount.x / canvasWidthPx).coerceIn(0.08f, 0.92f)
-                                    overlayYNorm = (overlayYNorm + dragAmount.y / canvasHeightPx).coerceIn(0.12f, 0.88f)
+                                    overlayYNorm = (overlayYNorm + dragAmount.y / canvasHeightPx).coerceIn(0.10f, 0.88f)
                                 }
                             }
                             .clickable { showTextOverlayInput = true }
@@ -404,88 +494,12 @@ fun StoryEditorDialog(
                 }
             }
 
-            // 2. Top Action Bar (Close, Music, Aa Text, Mute)
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = { if (!isExporting && !isPublishing) onCancel() },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .testTag("story_editor_cancel_button")
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Editor", tint = Color.White)
-                }
-
-                // Music Picker Chip (🎵)
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = if (selectedMusic != null) Color(0xFF008069) else Color.Black.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(horizontal = 8.dp)
-                        .clickable { showMusicSheet = true }
-                        .testTag("story_editor_music_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = selectedMusic?.title ?: "Add Music 🎵",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (initialMode == "VIDEO") {
-                        IconButton(
-                            onClick = { muteVideoAudio = !muteVideoAudio },
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        ) {
-                            Icon(
-                                imageVector = if (muteVideoAudio) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                contentDescription = if (muteVideoAudio) "Unmute Video" else "Mute Video",
-                                tint = Color.White
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showTextOverlayInput = true },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .testTag("story_editor_add_text_button")
-                    ) {
-                        Icon(Icons.Default.Title, contentDescription = "Add Text Aa", tint = Color.White)
-                    }
-                }
-            }
-
-            // 3. Bottom Controls (Flexible Video Trimmer, Caption, Visibility, Share Story)
+            // 3. Dedicated Bottom Controls Column (never clipped or covered by nav bar)
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f), Color.Black)))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .background(Color(0xFF0F151A))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (initialMode == "VIDEO" && videoMeta != null) {
@@ -595,9 +609,11 @@ fun StoryEditorDialog(
                                                 imageBase64 = encoded,
                                                 musicTitle = selectedMusic?.title,
                                                 musicArtist = selectedMusic?.artist,
+                                                musicCoverUrl = selectedMusic?.coverUrl,
                                                 musicUrl = selectedMusic?.streamUrl,
                                                 musicAudioBase64 = selectedMusic?.audioBase64,
                                                 musicStartMs = selectedMusic?.startMs ?: 0L,
+                                                musicDurationMs = selectedMusic?.durationMs ?: 0L,
                                                 overlayText = overlayText.takeIf { it.isNotBlank() },
                                                 overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
                                                 overlayTextX = overlayXNorm.toDouble(),
@@ -629,9 +645,11 @@ fun StoryEditorDialog(
                                                 videoDurationMs = result.durationMs,
                                                 musicTitle = selectedMusic?.title,
                                                 musicArtist = selectedMusic?.artist,
+                                                musicCoverUrl = selectedMusic?.coverUrl,
                                                 musicUrl = selectedMusic?.streamUrl,
                                                 musicAudioBase64 = selectedMusic?.audioBase64,
                                                 musicStartMs = selectedMusic?.startMs ?: 0L,
+                                                musicDurationMs = selectedMusic?.durationMs ?: 0L,
                                                 overlayText = overlayText.takeIf { it.isNotBlank() },
                                                 overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
                                                 overlayTextX = overlayXNorm.toDouble(),

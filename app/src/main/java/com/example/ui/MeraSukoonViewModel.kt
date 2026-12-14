@@ -1316,9 +1316,11 @@ class MeraSukoonViewModel(
         videoDurationMs: Long = 0L,
         musicTitle: String? = null,
         musicArtist: String? = null,
+        musicCoverUrl: String? = null,
         musicUrl: String? = null,
         musicAudioBase64: String? = null,
         musicStartMs: Long = 0L,
+        musicDurationMs: Long = 0L,
         overlayText: String? = null,
         overlayTextColor: Long = 0xFFFFFFFFL,
         overlayTextX: Double = 0.5,
@@ -1347,9 +1349,11 @@ class MeraSukoonViewModel(
                 videoDurationMs = videoDurationMs,
                 musicTitle = musicTitle,
                 musicArtist = musicArtist,
+                musicCoverUrl = musicCoverUrl,
                 musicUrl = musicUrl,
                 musicAudioBase64 = musicAudioBase64,
                 musicStartMs = musicStartMs,
+                musicDurationMs = musicDurationMs,
                 overlayText = overlayText,
                 overlayTextColor = overlayTextColor,
                 overlayTextX = overlayTextX,
@@ -1361,9 +1365,9 @@ class MeraSukoonViewModel(
             ).onSuccess {
                 repository.incrementDailyStoryOrPostCount(priv)
                 _statusBannerMessage.value = when (storyType) {
-                    "VIDEO" -> "Aapki 24-hour Video Story post ho gayi! 🎥✨"
-                    "PHOTO" -> "Aapki Full HD 24-hour Story post ho gayi! ✨"
-                    else -> "Aapki 24-hour Shayari / Text Story post ho gayi! ✨"
+                    "VIDEO" -> "Aapki Video Story post ho gayi! 🎥✨"
+                    "PHOTO" -> "Aapki Full HD Photo Story post ho gayi! ✨"
+                    else -> "Aapki Shayari / Text Story post ho gayi! ✨"
                 }
                 onPosted()
             }.onFailure { err ->

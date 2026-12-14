@@ -2260,9 +2260,11 @@ class MeraSukoonRepository(
         videoDurationMs: Long = 0L,
         musicTitle: String? = null,
         musicArtist: String? = null,
+        musicCoverUrl: String? = null,
         musicUrl: String? = null,
         musicAudioBase64: String? = null,
         musicStartMs: Long = 0L,
+        musicDurationMs: Long = 0L,
         overlayText: String? = null,
         overlayTextColor: Long = 0xFFFFFFFFL,
         overlayTextX: Double = 0.5,
@@ -2340,9 +2342,11 @@ class MeraSukoonRepository(
                 videoDurationMs = safeDurationMs,
                 musicTitle = musicTitle?.take(100),
                 musicArtist = musicArtist?.take(80),
+                musicCoverUrl = musicCoverUrl?.take(500),
                 musicUrl = musicUrl?.take(500),
                 musicAudioBase64 = safeMusicAudio,
                 musicStartMs = musicStartMs.coerceIn(0L, 3_600_000L),
+                musicDurationMs = musicDurationMs.coerceIn(0L, 30_000L),
                 overlayText = cleanOverlay,
                 overlayTextColor = overlayTextColor,
                 overlayTextX = safeX,
@@ -2402,9 +2406,11 @@ class MeraSukoonRepository(
             if (!musicTitle.isNullOrBlank()) {
                 payload["musicTitle"] = musicTitle.take(100)
                 if (!musicArtist.isNullOrBlank()) payload["musicArtist"] = musicArtist.take(80)
+                if (!musicCoverUrl.isNullOrBlank()) payload["musicCoverUrl"] = musicCoverUrl.take(500)
                 if (!musicUrl.isNullOrBlank()) payload["musicUrl"] = musicUrl.take(500)
                 if (!safeMusicAudio.isNullOrBlank()) payload["musicAudioBase64"] = safeMusicAudio
                 if (musicStartMs > 0L) payload["musicStartMs"] = musicStartMs.coerceIn(0L, 3_600_000L)
+                if (musicDurationMs > 0L) payload["musicDurationMs"] = musicDurationMs.coerceIn(0L, 30_000L)
             }
             if (!cleanOverlay.isNullOrBlank()) {
                 payload["overlayText"] = cleanOverlay
