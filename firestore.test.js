@@ -753,3 +753,199 @@ test("Username-to-email mapping blocks list scraping, prevents spoofing, and sup
   // Alice can delete her own mapping
   await assertSucceeds(aliceDb.collection("usernames").doc("arpi_01").delete());
 });
+
+test("Multi-ID linked profiles under same Google account work seamlessly while blocking spoofing", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const ALICE_SUB_UID = `${ALICE_UID}_1700000001`;
+  const ts = nowTs();
+
+  // Primary ID + Linked 2nd ID under Alice's Google account
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      ownerUid: ALICE_UID,
+      email: "alice@example.com",
+      nickname: "AliceMain",
+      nicknameLower: "alicemain",
+      uniqueId: "@alice_main",
+      usernameLower: "alice_main",
+      avatarIndex: 1,
+      online: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Linked 2nd profile created in batch/transaction style
+  const batch = aliceDb.batch();
+  batch.set(aliceDb.collection("users").doc(ALICE_SUB_UID), {
+    userId: ALICE_SUB_UID,
+    ownerUid: ALICE_UID,
+    email: "alice@example.com",
+    nickname: "AliceAlt",
+    nicknameLower: "alicealt",
+    uniqueId: "@alice_alt",
+    usernameLower: "alice_alt",
+    avatarIndex: 3,
+    online: true,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(aliceDb.collection("users").doc(ALICE_SUB_UID).collection("private").doc("info"), {
+    userId: ALICE_SUB_UID,
+    email: "alice@example.com",
+    googleName: "Alice",
+    blockedUserIds: [],
+    sukoonUnlocked: false,
+    extraMessagesUnlocked: false,
+    dailyAiCount: 0,
+    dailyAiDate: "2026-12-15",
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(aliceDb.collection("unique_ids").doc("alice_alt"), {
+    userId: ALICE_SUB_UID,
+    uniqueId: "@alice_alt",
+    usernameLower: "alice_alt",
+    nickname: "AliceAlt",
+    nicknameLower: "alicealt",
+    avatarIndex: 3,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Querying linked IDs by Google email or ownerUid succeeds
+  await assertSucceeds(aliceDb.collection("users").where("email", "==", "alice@example.com").limit(20).get());
+  await assertSucceeds(aliceDb.collection("users").where("ownerUid", "==", ALICE_UID).limit(20).get());
+
+  // Bob CANNOT spoof Alice's ownerUid or email when creating a profile
+  await assertFails(
+    bobDb.collection("users").doc("spoof_sub_uid").set({
+      userId: "spoof_sub_uid",
+      ownerUid: ALICE_UID,
+      email: "alice@example.com",
+      nickname: "FakeAlice",
+      uniqueId: "@fake_alice",
+      avatarIndex: 0,
+      online: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_SUB_UID).update({ nickname: "Hacked", updatedAt: nowTs() }));
+  await assertFails(bobDb.collection("users").doc(ALICE_SUB_UID).collection("private").doc("info").get());
+
+  // Alice's linked sub-profile can map username, send chat request, accept/chat, post story, and receive notification
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_alt").set({
+      uid: ALICE_SUB_UID,
+      email: "alice@example.com",
+      updatedAt: ts,
+    })
+  );
+
+  const pairId = `${ALICE_SUB_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("chat_requests").doc(pairId).set({
+      participantIds: [ALICE_SUB_UID, BOB_UID],
+      ownerUids: [ALICE_UID, BOB_UID],
+      requesterId: ALICE_SUB_UID,
+      requesterName: "AliceAlt",
+      requesterUniqueId: "@alice_alt",
+      requesterAvatarIndex: 3,
+      receiverId: BOB_UID,
+      receiverName: "BobDost",
+      receiverUniqueId: "#SUK9988",
+      receiverAvatarIndex: 4,
+      status: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chat_requests").doc(pairId).update({
+      status: "ACCEPTED",
+      ownerUids: [ALICE_UID, BOB_UID],
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("private_chats").doc(pairId).set({
+      participantIds: [ALICE_SUB_UID, BOB_UID],
+      ownerUids: [ALICE_UID, BOB_UID],
+      user1Id: ALICE_SUB_UID,
+      user1Name: "AliceAlt",
+      user1UniqueId: "@alice_alt",
+      user1AvatarIndex: 3,
+      user2Id: BOB_UID,
+      user2Name: "BobDost",
+      user2UniqueId: "#SUK9988",
+      user2AvatarIndex: 4,
+      lastMessage: "Accepted!",
+      lastSenderId: BOB_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(pairId).collection("messages").doc("m_sub_1").set({
+      chatId: pairId,
+      participantIds: [ALICE_SUB_UID, BOB_UID],
+      ownerUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_SUB_UID,
+      senderName: "AliceAlt",
+      text: "Hi from my second ID!",
+      createdAt: nowTs(),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("private_chats").where("ownerUids", "array-contains", ALICE_UID).get());
+  await assertSucceeds(aliceDb.collection("private_chats").doc(pairId).collection("messages").where("ownerUids", "array-contains", ALICE_UID).get());
+
+  // Notifications for linked sub-profile
+  await assertSucceeds(
+    bobDb.collection("notifications").doc(ALICE_SUB_UID).collection("items").doc("n1").set({
+      type: "STORY_LIKE",
+      senderUid: BOB_UID,
+      senderName: "BobDost",
+      title: "Story Liked ❤️",
+      body: "@bob liked your story",
+      timestamp: ts,
+      isRead: false,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("notifications").doc(ALICE_SUB_UID).collection("items").where("isRead", "==", false).get());
+  await assertFails(bobDb.collection("notifications").doc(ALICE_SUB_UID).collection("items").get());
+
+  // Stories posted & queried by linked sub-profile
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("sub_story_1").set({
+      authorId: ALICE_SUB_UID,
+      ownerUid: ALICE_UID,
+      authorName: "AliceAlt",
+      authorUniqueId: "@alice_alt",
+      authorAvatarIndex: 3,
+      storyType: "TEXT",
+      caption: "Alt account story",
+      bgStyleIndex: 0,
+      visibility: "FOLLOWERS",
+      allowedViewerIds: [BOB_UID],
+      allowedOwnerUids: [ALICE_UID, BOB_UID],
+      viewerIds: [],
+      createdAtMs: Date.now() - 1000,
+      expiresAtMs: Date.now() + 86400000,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("stories").where("ownerUid", "==", ALICE_UID).limit(30).get());
+  await assertSucceeds(aliceDb.collection("stories").where("allowedOwnerUids", "array-contains", ALICE_UID).limit(100).get());
+
+  // Alice can delete only her secondary profile without touching primary profile
+  await assertSucceeds(aliceDb.collection("stories").doc("sub_story_1").delete());
+  await assertSucceeds(aliceDb.collection("usernames").doc("alice_alt").delete());
+  await assertSucceeds(aliceDb.collection("unique_ids").doc("alice_alt").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_SUB_UID).collection("private").doc("info").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_SUB_UID).delete());
+});
+

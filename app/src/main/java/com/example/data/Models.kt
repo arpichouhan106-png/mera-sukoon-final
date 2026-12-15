@@ -32,6 +32,8 @@ enum class ConnectionStatus {
 data class UserPublicProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val ownerUid: String = "",
+    val email: String = "",
     val nickname: String = "",
     val nicknameLower: String = "",
     val uniqueId: String = "",
@@ -101,6 +103,7 @@ data class RoomMessage(
 data class ChatRequest(
     @DocumentId val id: String = "",
     val participantIds: List<String> = emptyList(),
+    val ownerUids: List<String> = emptyList(),
     val requesterId: String = "",
     val requesterName: String = "",
     val requesterUniqueId: String = "",
@@ -119,6 +122,7 @@ data class ChatRequest(
 data class PrivateChat(
     @DocumentId val id: String = "",
     val participantIds: List<String> = emptyList(),
+    val ownerUids: List<String> = emptyList(),
     val user1Id: String = "",
     val user1Name: String = "",
     val user1UniqueId: String = "",
@@ -140,6 +144,7 @@ data class PrivateMessage(
     @DocumentId val id: String = "",
     val chatId: String = "",
     val participantIds: List<String> = emptyList(),
+    val ownerUids: List<String> = emptyList(),
     val senderId: String = "",
     val senderName: String = "",
     val text: String = "",
@@ -184,12 +189,13 @@ data class HostChatMessage(
 
 data class SavedAccount(
     val uid: String,
-    val isGuest: Boolean,
+    val isGuest: Boolean = false,
     val nickname: String,
     val uniqueId: String,
     val avatarIndex: Long = 0L,
     val avatarBase64: String? = null,
     val email: String = "",
+    val ownerUid: String = "",
     val lastUsedAt: Long = System.currentTimeMillis()
 )
 
@@ -198,6 +204,7 @@ data class SavedAccount(
 data class StoryItem(
     @DocumentId val id: String = "",
     val authorId: String = "",
+    val ownerUid: String = "",
     val authorName: String = "",
     val authorUniqueId: String = "",
     val authorAvatarIndex: Long = 0L,
@@ -224,6 +231,7 @@ data class StoryItem(
     val bgStyleIndex: Long = 0L,
     val visibility: String = "EVERYONE", // "EVERYONE" or "FOLLOWERS"
     val allowedViewerIds: List<String> = emptyList(),
+    val allowedOwnerUids: List<String> = emptyList(),
     val viewerIds: List<String> = emptyList(),
     val likes: List<String> = emptyList(),
     val createdAtMs: Long = 0L,

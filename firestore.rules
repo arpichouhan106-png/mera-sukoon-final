@@ -55,9 +55,56 @@ service cloud.firestore {
       );
     }
 
+    function isOwnerOfProfile(profileId) {
+      return isSignedIn() && (
+        request.auth.uid == profileId ||
+        (
+          isValidId(profileId) &&
+          exists(/databases/$(database)/documents/users/$(profileId)) &&
+          (
+            ('ownerUid' in get(/databases/$(database)/documents/users/$(profileId)).data &&
+             get(/databases/$(database)/documents/users/$(profileId)).data.ownerUid == request.auth.uid) ||
+            ('email' in get(/databases/$(database)/documents/users/$(profileId)).data &&
+             'email' in request.auth.token &&
+             get(/databases/$(database)/documents/users/$(profileId)).data.email is string &&
+             request.auth.token.email is string &&
+             get(/databases/$(database)/documents/users/$(profileId)).data.email.size() > 0 &&
+             get(/databases/$(database)/documents/users/$(profileId)).data.email.lower() == request.auth.token.email.lower())
+          )
+        )
+      );
+    }
+
+    function isOwnerOfProfileAfter(profileId) {
+      return isSignedIn() && (
+        request.auth.uid == profileId ||
+        (
+          isValidId(profileId) &&
+          existsAfter(/databases/$(database)/documents/users/$(profileId)) &&
+          (
+            ('ownerUid' in getAfter(/databases/$(database)/documents/users/$(profileId)).data &&
+             getAfter(/databases/$(database)/documents/users/$(profileId)).data.ownerUid == request.auth.uid) ||
+            ('email' in getAfter(/databases/$(database)/documents/users/$(profileId)).data &&
+             'email' in request.auth.token &&
+             getAfter(/databases/$(database)/documents/users/$(profileId)).data.email is string &&
+             request.auth.token.email is string &&
+             getAfter(/databases/$(database)/documents/users/$(profileId)).data.email.size() > 0 &&
+             getAfter(/databases/$(database)/documents/users/$(profileId)).data.email.lower() == request.auth.token.email.lower())
+          )
+        )
+      );
+    }
+
+    function hasParticipantAccess(data) {
+      return request.auth.uid in data.get('participantIds', []) ||
+             request.auth.uid in data.get('ownerUids', []);
+    }
+
     // --- VALIDATION BLUEPRINTS ---
     function isValidUserPublicProfile(data, uid) {
       return data.userId is string && data.userId == uid &&
+             (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
              data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 30 &&
              isValidUniqueId(data.uniqueId) &&
              (!('nicknameLower' in data) || (data.nicknameLower is string && data.nicknameLower.size() >= 2 && data.nicknameLower.size() <= 30)) &&
@@ -101,7 +148,7 @@ service cloud.firestore {
 
     function isValidRoomMessage(data, roomId) {
       return data.senderId is string &&
-             ((isSignedIn() && data.senderId == request.auth.uid) || (!isSignedIn() && isGuestId(data.senderId))) &&
+             ((isSignedIn() && isOwnerOfProfile(data.senderId)) || (!isSignedIn() && isGuestId(data.senderId))) &&
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
              isValidUniqueId(data.senderUniqueId) &&
              data.senderAvatarIndex is int && data.senderAvatarIndex >= 0 && data.senderAvatarIndex <= 6 &&
@@ -117,6 +164,7 @@ service cloud.firestore {
       return data.participantIds is list && data.participantIds.size() == 2 &&
              data.participantIds[0] is string && data.participantIds[1] is string &&
              data.participantIds[0] != data.participantIds[1] &&
+             (!('ownerUids' in data) || (data.ownerUids is list && data.ownerUids.size() <= 10)) &&
              data.user1Id is string && data.user1Id in data.participantIds &&
              data.user1Name is string && data.user1Name.size() >= 2 && data.user1Name.size() <= 30 &&
              isValidUniqueId(data.user1UniqueId) &&
@@ -135,8 +183,10 @@ service cloud.firestore {
     function isValidPrivateMessage(data, chatId) {
       return data.chatId is string && data.chatId == chatId &&
              data.participantIds is list && data.participantIds.size() == 2 &&
-             request.auth.uid in data.participantIds &&
-             data.senderId is string && data.senderId == request.auth.uid &&
+             (!('ownerUids' in data) || (data.ownerUids is list && data.ownerUids.size() <= 10)) &&
+             hasParticipantAccess(data) &&
+             data.senderId is string && isOwnerOfProfile(data.senderId) &&
+             data.senderId in data.participantIds &&
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 30 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
              (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 120000)) &&
@@ -174,7 +224,7 @@ service cloud.firestore {
     }
 
     function isValidUserReport(data) {
-      return data.reporterId is string && data.reporterId == request.auth.uid &&
+      return data.reporterId is string && isOwnerOfProfile(data.reporterId) &&
              data.reportedUserId is string && data.reportedUserId.size() >= 1 && data.reportedUserId.size() <= 128 &&
              data.reportedUserName is string && data.reportedUserName.size() >= 1 && data.reportedUserName.size() <= 40 &&
              data.contextType in ['PUBLIC_ROOM', 'PRIVATE_CHAT'] &&
@@ -185,37 +235,58 @@ service cloud.firestore {
 
     // --- COLLECTION RULES ---
 
-    // 1. Public anonymous user profiles (NO email, NO real Google name)
+    // 1. Public user profiles (linked IDs may store ownerUid & verified email for multi-ID switching)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && request.query.limit <= 100;
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       request.auth.uid == userId &&
+                       (
+                         request.auth.uid == userId ||
+                         ('ownerUid' in incoming() && incoming().ownerUid == request.auth.uid)
+                       ) &&
+                       (!('ownerUid' in incoming()) || incoming().ownerUid == request.auth.uid) &&
+                       (
+                         !('email' in incoming()) ||
+                         incoming().email == '' ||
+                         ('email' in request.auth.token &&
+                          request.auth.token.email is string &&
+                          incoming().email.lower() == request.auth.token.email.lower())
+                       ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'ownerUid', 'email', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
-                       request.auth.uid == userId &&
+                       isOwnerOfProfile(userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
+                       (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+                       (!('ownerUid' in incoming()) || ('ownerUid' in existing()) || incoming().ownerUid == request.auth.uid) &&
+                       (
+                         !('email' in incoming()) ||
+                         ('email' in existing() && incoming().email == existing().email) ||
+                         incoming().email == '' ||
+                         ('email' in request.auth.token &&
+                          request.auth.token.email is string &&
+                          incoming().email.lower() == request.auth.token.email.lower())
+                       ) &&
                        isValidUserPublicProfile(incoming(), userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'email', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isSignedIn() && isValidId(userId) && isOwnerOfProfile(userId);
 
       // 2. Owner-only private PII & preferences
       match /private/{docId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
-        allow list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwnerOfProfile(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (isOwnerOfProfile(userId) || isAdmin());
 
         allow create: if isSignedIn() &&
                          isValidId(userId) &&
                          docId == 'info' &&
-                         request.auth.uid == userId &&
+                         isOwnerOfProfileAfter(userId) &&
                          incoming().keys().hasAll(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'createdAt', 'updatedAt']) &&
                          isValidUserPrivateInfo(incoming(), userId);
@@ -223,13 +294,13 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(userId) &&
                          docId == 'info' &&
-                         request.auth.uid == userId &&
+                         isOwnerOfProfile(userId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidUserPrivateInfo(incoming(), userId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'updatedAt']);
 
-        allow delete: if isSignedIn() && isValidId(userId) && docId == 'info' && request.auth.uid == userId;
+        allow delete: if isSignedIn() && isValidId(userId) && docId == 'info' && isOwnerOfProfile(userId);
       }
     }
 
@@ -244,23 +315,24 @@ service cloud.firestore {
                        !exists(/databases/$(database)/documents/unique_ids/$(uniqueIdKey)) &&
                        incoming().keys().hasAll(['userId', 'uniqueId', 'nickname', 'avatarIndex', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'uniqueId', 'usernameLower', 'nickname', 'nicknameLower', 'avatarIndex', 'createdAt', 'updatedAt']) &&
-                       isValidUniqueIdEntry(incoming(), request.auth.uid);
+                       isOwnerOfProfileAfter(incoming().userId) &&
+                       isValidUniqueIdEntry(incoming(), incoming().userId);
 
       allow update: if isSignedIn() &&
                        isValidId(uniqueIdKey) &&
-                       existing().userId == request.auth.uid &&
+                       isOwnerOfProfile(existing().userId) &&
                        incoming().userId == existing().userId &&
                        incoming().uniqueId == existing().uniqueId &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidUniqueIdEntry(incoming(), request.auth.uid) &&
+                       isValidUniqueIdEntry(incoming(), existing().userId) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'nicknameLower', 'usernameLower', 'avatarIndex', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(uniqueIdKey) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(uniqueIdKey) && isOwnerOfProfile(existing().userId);
     }
 
     function isValidUsernameEmailMapping(data, usernameKey) {
       return isValidUniqueIdKey(usernameKey) &&
-             data.uid is string && data.uid == request.auth.uid &&
+             data.uid is string && isValidId(data.uid) &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
              'email' in request.auth.token &&
              request.auth.token.email is string &&
@@ -278,20 +350,21 @@ service cloud.firestore {
                        !exists(/databases/$(database)/documents/usernames/$(usernameKey)) &&
                        incoming().keys().hasAll(['uid', 'email', 'updatedAt']) &&
                        incoming().keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+                       isOwnerOfProfileAfter(incoming().uid) &&
                        isValidUsernameEmailMapping(incoming(), usernameKey);
 
       allow update: if isSignedIn() &&
                        isValidId(usernameKey) &&
-                       existing().uid == request.auth.uid &&
+                       isOwnerOfProfile(existing().uid) &&
                        incoming().uid == existing().uid &&
                        incoming().keys().hasAll(['uid', 'email', 'updatedAt']) &&
                        incoming().keys().hasOnly(['uid', 'email', 'updatedAt']) &&
                        isValidUsernameEmailMapping(incoming(), usernameKey);
 
-      allow delete: if isSignedIn() && isValidId(usernameKey) && existing().uid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(usernameKey) && isOwnerOfProfile(existing().uid);
     }
 
-    // 4. Public Live Chat Rooms (Signed-in + Guest Users)
+    // 4. Public Live Chat Rooms
     match /rooms/{roomId}/messages/{messageId} {
       allow get: if isValidRoomId(roomId) && isValidId(messageId);
       allow list: if isValidRoomId(roomId);
@@ -304,47 +377,48 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isValidRoomId(roomId) && isValidId(messageId) && (
-                       (isSignedIn() && (existing().senderId == request.auth.uid || isAdmin())) ||
+                       (isSignedIn() && (isOwnerOfProfile(existing().senderId) || isAdmin())) ||
                        (!isSignedIn() && isGuestId(existing().senderId))
                      );
     }
 
     // 5. Persistent Private 1-to-1 Chats
     match /private_chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in existing().participantIds);
-      allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || hasParticipantAccess(existing()));
+      allow list: if isSignedIn() && hasParticipantAccess(existing());
 
       allow create: if isSignedIn() &&
                        isValidId(chatId) &&
-                       request.auth.uid in incoming().participantIds &&
+                       hasParticipantAccess(incoming()) &&
+                       (isOwnerOfProfile(incoming().user1Id) || isOwnerOfProfile(incoming().user2Id)) &&
                        incoming().keys().hasAll(['participantIds', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['participantIds', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantIds', 'ownerUids', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
                        isValidPrivateChat(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(chatId) &&
-                       request.auth.uid in existing().participantIds &&
+                       hasParticipantAccess(existing()) &&
                        incoming().participantIds == existing().participantIds &&
                        incoming().user1Id == existing().user1Id &&
                        incoming().user2Id == existing().user2Id &&
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateChat(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUids', 'lastMessage', 'lastSenderId', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
 
-      allow delete: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantIds;
+      allow delete: if isSignedIn() && isValidId(chatId) && hasParticipantAccess(existing());
 
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participantIds;
-        allow list: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantIds;
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && hasParticipantAccess(existing());
+        allow list: if isSignedIn() && isValidId(chatId) && hasParticipantAccess(existing());
 
         allow create: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'createdAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'participantIds', 'ownerUids', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'createdAt']) &&
                          isValidPrivateMessage(incoming(), chatId) &&
                          exists(/databases/$(database)/documents/private_chats/$(chatId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&
+                         hasParticipantAccess(get(/databases/$(database)/documents/private_chats/$(chatId)).data) &&
                          incoming().participantIds == get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&
                          (
                            !exists(/databases/$(database)/documents/chat_requests/$(chatId)) ||
@@ -352,48 +426,51 @@ service cloud.firestore {
                          );
 
         allow update: if false;
-        allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (existing().senderId == request.auth.uid || request.auth.uid in existing().participantIds);
+        allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (isOwnerOfProfile(existing().senderId) || hasParticipantAccess(existing()));
       }
     }
 
     // 5b. Instagram-Style Follow & Chat Requests
     match /chat_requests/{pairId} {
-      allow get: if isSignedIn() && isValidId(pairId) && (resource == null || request.auth.uid in existing().participantIds);
-      allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+      allow get: if isSignedIn() && isValidId(pairId) && (resource == null || hasParticipantAccess(existing()));
+      allow list: if isSignedIn() && hasParticipantAccess(existing());
 
       allow create: if isSignedIn() &&
                        isValidId(pairId) &&
                        incoming().participantIds is list &&
                        incoming().participantIds.size() == 2 &&
-                       request.auth.uid in incoming().participantIds &&
-                       incoming().requesterId == request.auth.uid &&
+                       hasParticipantAccess(incoming()) &&
+                       isOwnerOfProfile(incoming().requesterId) &&
+                       incoming().requesterId in incoming().participantIds &&
                        incoming().receiverId in incoming().participantIds &&
-                       incoming().receiverId != request.auth.uid &&
+                       incoming().receiverId != incoming().requesterId &&
+                       (!('ownerUids' in incoming()) || (incoming().ownerUids is list && incoming().ownerUids.size() <= 10)) &&
                        incoming().status == 'PENDING' &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       allow update: if isSignedIn() &&
                        isValidId(pairId) &&
-                       request.auth.uid == existing().receiverId &&
+                       isOwnerOfProfile(existing().receiverId) &&
                        existing().status == 'PENDING' &&
                        incoming().status == 'ACCEPTED' &&
                        incoming().participantIds == existing().participantIds &&
                        incoming().requesterId == existing().requesterId &&
                        incoming().receiverId == existing().receiverId &&
                        incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerUids', 'updatedAt']) &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow delete: if isSignedIn() && isValidId(pairId) && request.auth.uid in existing().participantIds;
+      allow delete: if isSignedIn() && isValidId(pairId) && hasParticipantAccess(existing());
     }
 
-    // 6. Dil Se Sukoon (Host & AI Hybrid Chats — Signed-in + Guest Users)
+    // 6. Dil Se Sukoon (Host & AI Hybrid Chats)
     match /host_chats/{userId} {
-      allow get: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+      allow get: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (isOwnerOfProfile(userId) || isAdmin())));
       allow list: if isAdmin();
 
       allow create: if isValidId(userId) &&
-                       (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin()))) &&
+                       (isGuestId(userId) || (isSignedIn() && (isOwnerOfProfile(userId) || isAdmin()))) &&
                        incoming().keys().hasAll(['userId', 'userName', 'userUniqueId', 'userAvatarIndex', 'mode', 'aiStyle', 'lastMessage', 'lastMessageBy', 'unreadForOwner', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'userName', 'userUniqueId', 'userAvatarIndex', 'mode', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'createdAt', 'updatedAt']) &&
                        (isAdmin() || incoming().mode == 'AI') &&
@@ -405,14 +482,14 @@ service cloud.firestore {
                        isValidHostChatThread(incoming(), userId) &&
                        (
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'lastMessage', 'lastMessageBy', 'lastReplyAt', 'unreadForOwner', 'updatedAt'])) ||
-                         ((isGuestId(userId) || (isSignedIn() && request.auth.uid == userId)) && incoming().mode == existing().mode && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userUniqueId', 'userAvatarIndex', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'updatedAt']))
+                         ((isGuestId(userId) || (isSignedIn() && isOwnerOfProfile(userId))) && incoming().mode == existing().mode && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userUniqueId', 'userAvatarIndex', 'aiStyle', 'lastMessage', 'lastMessageBy', 'lastUserMessageAt', 'lastReplyAt', 'unreadForOwner', 'updatedAt']))
                        );
 
-      allow delete: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+      allow delete: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (isOwnerOfProfile(userId) || isAdmin())));
 
       match /messages/{messageId} {
-        allow get: if isValidId(userId) && isValidId(messageId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
-        allow list: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+        allow get: if isValidId(userId) && isValidId(messageId) && (isGuestId(userId) || (isSignedIn() && (isOwnerOfProfile(userId) || isAdmin())));
+        allow list: if isValidId(userId) && (isGuestId(userId) || (isSignedIn() && (isOwnerOfProfile(userId) || isAdmin())));
 
         allow create: if isValidId(userId) &&
                          isValidId(messageId) &&
@@ -421,7 +498,7 @@ service cloud.firestore {
                          isValidHostChatMessage(incoming(), userId) &&
                          (
                            (isGuestId(userId) && incoming().senderRole in ['USER', 'AI']) ||
-                           (isSignedIn() && request.auth.uid == userId && (
+                           (isSignedIn() && isOwnerOfProfile(userId) && (
                              incoming().senderRole in ['USER', 'AI'] ||
                              (incoming().senderRole == 'OWNER' &&
                               'migratedFromGuestId' in incoming() &&
@@ -432,7 +509,7 @@ service cloud.firestore {
                          );
 
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(messageId) && (isGuestId(userId) || (isSignedIn() && (request.auth.uid == userId || isAdmin())));
+        allow delete: if isValidId(userId) && isValidId(messageId) && (isGuestId(userId) || (isSignedIn() && (isOwnerOfProfile(userId) || isAdmin())));
       }
     }
 
@@ -448,7 +525,8 @@ service cloud.firestore {
     }
 
     function isValidStory(data) {
-      return data.authorId is string && data.authorId == request.auth.uid &&
+      return data.authorId is string && isOwnerOfProfile(data.authorId) &&
+             (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid)) &&
              data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 30 &&
              isValidUniqueId(data.authorUniqueId) &&
              data.authorAvatarIndex is int && data.authorAvatarIndex >= 0 && data.authorAvatarIndex <= 6 &&
@@ -481,6 +559,7 @@ service cloud.firestore {
              data.bgStyleIndex is int && data.bgStyleIndex >= 0 && data.bgStyleIndex <= 10 &&
              data.visibility in ['EVERYONE', 'FOLLOWERS'] &&
              data.allowedViewerIds is list && data.allowedViewerIds.size() <= 200 &&
+             (!('allowedOwnerUids' in data) || (data.allowedOwnerUids is list && data.allowedOwnerUids.size() <= 400)) &&
              data.viewerIds is list && data.viewerIds.size() <= 500 &&
              (!('likes' in data) || (data.likes is list && data.likes.size() <= 1000)) &&
              data.createdAtMs is int && data.createdAtMs > 0 &&
@@ -489,34 +568,34 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function canReadStoryData(data) {
+      return data.get('visibility', '') == 'EVERYONE' ||
+             data.get('authorId', '') == request.auth.uid ||
+             data.get('ownerUid', '') == request.auth.uid ||
+             request.auth.uid in data.get('allowedViewerIds', []) ||
+             request.auth.uid in data.get('allowedOwnerUids', []);
+    }
+
     // 8. 24-Hour Personal Stories (Full HD Photo, Video up to 30s, or Text/Shayari)
     match /stories/{storyId} {
-      allow get: if isSignedIn() && isValidId(storyId) && (
-                     existing().visibility == 'EVERYONE' ||
-                     existing().authorId == request.auth.uid ||
-                     request.auth.uid in existing().allowedViewerIds
-                   );
-      allow list: if isSignedIn() && (
-                     existing().visibility == 'EVERYONE' ||
-                     existing().authorId == request.auth.uid ||
-                     request.auth.uid in existing().allowedViewerIds
-                   );
+      allow get: if isSignedIn() && isValidId(storyId) && canReadStoryData(existing());
+      allow list: if isSignedIn() && canReadStoryData(existing());
 
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'likes', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(storyId) &&
-                       (existing().visibility == 'EVERYONE' || existing().authorId == request.auth.uid || request.auth.uid in existing().allowedViewerIds) &&
+                       canReadStoryData(existing()) &&
                        (
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds']) &&
                            incoming().viewerIds is list &&
                            incoming().viewerIds.size() <= 500 &&
-                           request.auth.uid in incoming().viewerIds
+                           (request.auth.uid in incoming().viewerIds || incoming().viewerIds.size() > existing().viewerIds.size())
                          ) ||
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly(['likes']) &&
@@ -527,28 +606,25 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'likes']) &&
                            incoming().viewerIds is list &&
                            incoming().viewerIds.size() <= 500 &&
-                           request.auth.uid in incoming().viewerIds &&
+                           (request.auth.uid in incoming().viewerIds || incoming().viewerIds.size() > existing().viewerIds.size()) &&
                            incoming().likes is list &&
                            incoming().likes.size() <= 1000
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(storyId) && (existing().authorId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(storyId) && (isOwnerOfProfile(existing().authorId) || isAdmin());
 
       match /video_chunks/{chunkId} {
         allow get, list: if isSignedIn() && isValidId(storyId) &&
-                           exists(/databases/$(database)/documents/stories/$(storyId)) && (
-                             get(/databases/$(database)/documents/stories/$(storyId)).data.visibility == 'EVERYONE' ||
-                             get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid ||
-                             request.auth.uid in get(/databases/$(database)/documents/stories/$(storyId)).data.allowedViewerIds
-                           );
+                           exists(/databases/$(database)/documents/stories/$(storyId)) &&
+                           canReadStoryData(get(/databases/$(database)/documents/stories/$(storyId)).data);
 
         allow create: if isSignedIn() && isValidId(storyId) && isValidId(chunkId) &&
                          exists(/databases/$(database)/documents/stories/$(storyId)) &&
-                         get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid &&
+                         isOwnerOfProfile(get(/databases/$(database)/documents/stories/$(storyId)).data.authorId) &&
                          incoming().keys().hasAll(['authorId', 'chunkIndex', 'data', 'createdAt']) &&
                          incoming().keys().hasOnly(['authorId', 'chunkIndex', 'data', 'createdAt']) &&
-                         incoming().authorId == request.auth.uid &&
+                         isOwnerOfProfile(incoming().authorId) &&
                          incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex < 30 &&
                          incoming().data is string && incoming().data.size() >= 1 && incoming().data.size() <= 600000 &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
@@ -557,14 +633,14 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidId(storyId) && isValidId(chunkId) && (
                           !exists(/databases/$(database)/documents/stories/$(storyId)) ||
-                          get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid ||
+                          isOwnerOfProfile(get(/databases/$(database)/documents/stories/$(storyId)).data.authorId) ||
                           isAdmin()
                         );
       }
     }
 
     function isValidConfession(data) {
-      return data.authorId is string && data.authorId == request.auth.uid &&
+      return data.authorId is string && isOwnerOfProfile(data.authorId) &&
              data.displayAlias is string && data.displayAlias == 'Ek Anjaan Saathi' &&
              data.text is string && data.text.size() >= 2 && data.text.size() <= 600 &&
              data.category is string && data.category.size() >= 2 && data.category.size() <= 30 &&
@@ -606,23 +682,23 @@ service cloud.firestore {
                            incoming().goldHighlightUntilMs == existing().goldHighlightUntilMs
                          ) ||
                          (
-                           request.auth.uid == existing().authorId &&
+                           isOwnerOfProfile(existing().authorId) &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['goldHighlightUntilMs']) &&
                            incoming().goldHighlightUntilMs is int &&
                            incoming().goldHighlightUntilMs >= 0
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(confessionId) && (existing().authorId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(confessionId) && (isOwnerOfProfile(existing().authorId) || isAdmin());
     }
 
     // 10. Real-time Notifications for Users
     match /notifications/{userId}/items/{itemId} {
-      allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow get, list: if isSignedIn() && isValidId(userId) && isOwnerOfProfile(userId);
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        isValidId(itemId) &&
-                       incoming().senderUid == request.auth.uid &&
+                       isOwnerOfProfile(incoming().senderUid) &&
                        incoming().senderUid != userId &&
                        incoming().senderName is string && incoming().senderName.size() <= 60 &&
                        incoming().type in ['STORY_LIKE', 'STORY_REPLY', 'FOLLOW_REQUEST', 'POST_LIKE'] &&
@@ -630,10 +706,10 @@ service cloud.firestore {
                        incoming().body is string && incoming().body.size() <= 300 &&
                        incoming().isRead == false &&
                        incoming().timestamp is timestamp;
-      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+      allow update: if isSignedIn() && isValidId(userId) && isOwnerOfProfile(userId) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
                        incoming().isRead == true;
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isSignedIn() && isValidId(userId) && isOwnerOfProfile(userId);
     }
   }
 }

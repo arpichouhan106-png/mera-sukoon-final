@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -24,9 +25,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,17 +39,23 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,22 +70,478 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.rememberClassicGoogleSignInLauncher
+import com.example.data.MeraSukoonRepository
 import com.example.data.SavedAccount
+import com.example.data.SavedAccountsStore
 import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.ui.components.AvatarBadge
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountSwitcherBottomSheet(
+    currentUid: String,
+    currentAuthUid: String,
+    currentEmail: String,
+    currentProfile: UserPublicProfile?,
+    savedAccounts: List<SavedAccount>,
+    onSelectSameAccountProfile: (SavedAccount) -> Unit,
+    onSwitchGoogleAccount: () -> Unit,
+    onCreateLinkedProfile: (
+        nickname: String,
+        requestedUsername: String,
+        avatarIndex: Long,
+        onResult: (Result<UserPublicProfile>) -> Unit
+    ) -> Unit,
+    onDismiss: () -> Unit,
+    allowCreateNewId: Boolean = true,
+    allowAddGoogleAccount: Boolean = true,
+    headerTitle: String = "Switch Account",
+    headerSubtitle: String? = null
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val savedStore = remember(context) { SavedAccountsStore(context) }
+
+    var remoteAccounts by remember { mutableStateOf<List<SavedAccount>>(emptyList()) }
+    var isLoadingRemote by remember(currentEmail, currentAuthUid) { mutableStateOf(true) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentEmail, currentAuthUid) {
+        isLoadingRemote = true
+        val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+        val fetched = MeraSukoonRepository.fetchLinkedProfilesForGoogleAccount(
+            db = db,
+            email = currentEmail,
+            ownerUid = currentAuthUid
+        ).getOrNull().orEmpty()
+        if (fetched.isNotEmpty()) {
+            savedStore.mergeRemoteAccounts(
+                remoteProfiles = fetched,
+                fallbackEmail = currentEmail,
+                fallbackOwnerUid = currentAuthUid
+            )
+            remoteAccounts = fetched.map { profile ->
+                val profileId = profile.userId.ifBlank { profile.id }
+                SavedAccount(
+                    uid = profileId,
+                    isGuest = false,
+                    nickname = profile.nickname.ifBlank { "Dost" },
+                    uniqueId = profile.uniqueId.ifBlank { "#SUK0000" },
+                    avatarIndex = profile.avatarIndex,
+                    avatarBase64 = profile.avatarBase64,
+                    email = profile.email.ifBlank { currentEmail },
+                    ownerUid = profile.ownerUid.ifBlank { currentAuthUid }
+                )
+            }
+        }
+        isLoadingRemote = false
+    }
+
+    val displayAccounts = remember(savedAccounts, remoteAccounts, currentUid, currentAuthUid, currentEmail, currentProfile) {
+        val merged = LinkedHashMap<String, SavedAccount>()
+        if (currentProfile != null && currentUid.isNotBlank()) {
+            val activeId = currentProfile.userId.ifBlank { currentUid }
+            merged[activeId] = SavedAccount(
+                uid = activeId,
+                isGuest = false,
+                nickname = currentProfile.nickname.ifBlank { "Dost" },
+                uniqueId = currentProfile.uniqueId.ifBlank { "#SUK0000" },
+                avatarIndex = currentProfile.avatarIndex,
+                avatarBase64 = currentProfile.avatarBase64,
+                email = currentProfile.email.ifBlank { currentEmail },
+                ownerUid = currentProfile.ownerUid.ifBlank { currentAuthUid }
+            )
+        }
+        remoteAccounts.forEach { acc ->
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank()) {
+                merged[acc.uid] = acc
+            }
+        }
+        savedAccounts.forEach { acc ->
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank() && !merged.containsKey(acc.uid)) {
+                merged[acc.uid] = acc
+            }
+        }
+        merged.values.sortedWith(
+            compareByDescending<SavedAccount> { it.uid == currentUid }
+                .thenByDescending { acc ->
+                    (currentAuthUid.isNotBlank() && acc.ownerUid == currentAuthUid) ||
+                        (currentEmail.isNotBlank() && acc.email.equals(currentEmail, ignoreCase = true))
+                }
+        )
+    }
+
+    if (showCreateDialog) {
+        CreateLinkedUsernameDialog(
+            onCreate = { nickname, username, avatarIdx, onDone ->
+                onCreateLinkedProfile(nickname, username, avatarIdx) { res ->
+                    res.onSuccess { createdProfile ->
+                        val createdAccount = SavedAccount(
+                            uid = createdProfile.userId,
+                            isGuest = false,
+                            nickname = createdProfile.nickname,
+                            uniqueId = createdProfile.uniqueId,
+                            avatarIndex = createdProfile.avatarIndex,
+                            avatarBase64 = createdProfile.avatarBase64,
+                            email = createdProfile.email.ifBlank { currentEmail },
+                            ownerUid = createdProfile.ownerUid.ifBlank { currentAuthUid }
+                        )
+                        savedStore.upsertAccount(createdAccount)
+                        showCreateDialog = false
+                        onSelectSameAccountProfile(createdAccount)
+                    }
+                    onDone(res)
+                }
+            },
+            onDismiss = { showCreateDialog = false }
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.SwapHoriz,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = headerTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val subtitle = headerSubtitle ?: if (currentEmail.isNotBlank()) {
+                        "Linked to $currentEmail • Tap any ID to switch instantly"
+                    } else {
+                        "Apne @username profiles ke beech turant switch karein"
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (isLoadingRemote) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Linked IDs check ho rahi hain...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            displayAccounts.forEach { acc ->
+                val isCurrent = acc.uid == currentUid
+                val belongsToSameGoogle =
+                    (currentAuthUid.isNotBlank() && (acc.ownerUid == currentAuthUid || acc.uid == currentAuthUid)) ||
+                        (currentEmail.isNotBlank() && acc.email.equals(currentEmail, ignoreCase = true))
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isCurrent) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    },
+                    border = if (isCurrent) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("switcher_account_row_${acc.uid}")
+                        .clickable(enabled = !isCurrent) {
+                            if (belongsToSameGoogle) {
+                                onSelectSameAccountProfile(acc)
+                            } else {
+                                onDismiss()
+                                onSwitchGoogleAccount()
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = acc.avatarIndex,
+                            avatarBase64 = acc.avatarBase64,
+                            size = 46.dp,
+                            showOnlineDot = isCurrent,
+                            isOnline = isCurrent
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = acc.nickname.ifBlank { "Dost" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = acc.uniqueId.ifBlank { "@username" },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (acc.email.isNotBlank()) {
+                                Text(
+                                    text = acc.email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (isCurrent) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Active ID",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = if (belongsToSameGoogle) "Switch" else "Sign In",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (allowCreateNewId) {
+                OutlinedButton(
+                    onClick = { showCreateDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("switcher_create_linked_id_button")
+                ) {
+                    Icon(Icons.Default.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Create New @Username ID", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (allowAddGoogleAccount) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onSwitchGoogleAccount()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("switcher_add_google_account_button")
+                ) {
+                    Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Add / Switch Google Account", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CreateLinkedUsernameDialog(
+    onCreate: (
+        nickname: String,
+        requestedUsername: String,
+        avatarIndex: Long,
+        onDone: (Result<UserPublicProfile>) -> Unit
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var nickname by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var selectedAvatar by remember { mutableLongStateOf(0L) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Default.PersonAdd,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text("Create New @Username ID", fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Isi Google account par ek naya @username profile banayein. Aap jab chahein dono IDs ke beech switch kar sakte hain.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = nickname,
+                    onValueChange = {
+                        nickname = it.take(30)
+                        errorMsg = null
+                    },
+                    label = { Text("Nickname (2-30 letters)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_linked_nickname_input")
+                )
+
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = {
+                        username = it.take(25)
+                        errorMsg = null
+                    },
+                    label = { Text("@Username (e.g. @arpi_02)") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_linked_username_input")
+                )
+
+                Text(
+                    text = "Avatar chunein:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    for (idx in 0L..6L) {
+                        val selected = selectedAvatar == idx
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { selectedAvatar = idx }
+                        ) {
+                            Box(modifier = Modifier.padding(3.dp)) {
+                                AvatarBadge(avatarIndex = idx, avatarBase64 = null, size = 34.dp)
+                            }
+                        }
+                    }
+                }
+
+                if (!errorMsg.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving,
+                onClick = {
+                    isSaving = true
+                    errorMsg = null
+                    onCreate(nickname, username, selectedAvatar) { res ->
+                        isSaving = false
+                        res.onFailure { err ->
+                            errorMsg = err.localizedMessage ?: "ID create nahi ho saki."
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("create_linked_submit_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text("Create ID", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountsSettingsScreen(
     currentUid: String,
+    currentAuthUid: String,
+    currentEmail: String,
     currentProfile: UserPublicProfile?,
-    isGuestMode: Boolean,
     savedAccounts: List<SavedAccount>,
     appLanguage: String,
-    onSwitchToGuestAccount: (String) -> Unit,
-    onAddNewGuestAccount: () -> Unit,
+    onSwitchLinkedProfile: (SavedAccount) -> Unit,
+    onCreateLinkedProfile: (
+        nickname: String,
+        requestedUsername: String,
+        avatarIndex: Long,
+        onResult: (Result<UserPublicProfile>) -> Unit
+    ) -> Unit,
     onGoogleAccountAuthenticated: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -86,8 +552,36 @@ fun AccountsSettingsScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val strings = remember(appLanguage) { appStringsFor(appLanguage) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val savedStore = remember(context) { SavedAccountsStore(context) }
 
     var isSwitchingGoogle by remember { mutableStateOf(false) }
+    var showCreateLinkedDialog by remember { mutableStateOf(false) }
+    var remoteAccounts by remember { mutableStateOf<List<SavedAccount>>(emptyList()) }
+
+    LaunchedEffect(currentEmail, currentAuthUid) {
+        val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+        val fetched = MeraSukoonRepository.fetchLinkedProfilesForGoogleAccount(
+            db = db,
+            email = currentEmail,
+            ownerUid = currentAuthUid
+        ).getOrNull().orEmpty()
+        if (fetched.isNotEmpty()) {
+            savedStore.mergeRemoteAccounts(fetched, currentEmail, currentAuthUid)
+            remoteAccounts = fetched.map { profile ->
+                val pid = profile.userId.ifBlank { profile.id }
+                SavedAccount(
+                    uid = pid,
+                    isGuest = false,
+                    nickname = profile.nickname.ifBlank { "Dost" },
+                    uniqueId = profile.uniqueId.ifBlank { "#SUK0000" },
+                    avatarIndex = profile.avatarIndex,
+                    avatarBase64 = profile.avatarBase64,
+                    email = profile.email.ifBlank { currentEmail },
+                    ownerUid = profile.ownerUid.ifBlank { currentAuthUid }
+                )
+            }
+        }
+    }
 
     val classicLauncher = rememberClassicGoogleSignInLauncher(
         onAuthSuccess = { user ->
@@ -125,21 +619,58 @@ fun AccountsSettingsScreen(
         )
     }
 
-    val displayAccounts = remember(savedAccounts, currentUid, currentProfile, isGuestMode) {
-        if (savedAccounts.any { it.uid == currentUid } || currentProfile == null) {
-            savedAccounts
-        } else {
-            listOf(
-                SavedAccount(
-                    uid = currentUid,
-                    isGuest = isGuestMode,
-                    nickname = currentProfile.nickname.ifBlank { "Dost" },
-                    uniqueId = currentProfile.uniqueId,
-                    avatarIndex = currentProfile.avatarIndex,
-                    avatarBase64 = currentProfile.avatarBase64
-                )
-            ) + savedAccounts
+    val displayAccounts = remember(savedAccounts, remoteAccounts, currentUid, currentProfile, currentEmail, currentAuthUid) {
+        val merged = LinkedHashMap<String, SavedAccount>()
+        if (currentProfile != null && currentUid.isNotBlank()) {
+            val pid = currentProfile.userId.ifBlank { currentUid }
+            merged[pid] = SavedAccount(
+                uid = pid,
+                isGuest = false,
+                nickname = currentProfile.nickname.ifBlank { "Dost" },
+                uniqueId = currentProfile.uniqueId.ifBlank { "#SUK0000" },
+                avatarIndex = currentProfile.avatarIndex,
+                avatarBase64 = currentProfile.avatarBase64,
+                email = currentProfile.email.ifBlank { currentEmail },
+                ownerUid = currentProfile.ownerUid.ifBlank { currentAuthUid }
+            )
         }
+        remoteAccounts.forEach { acc ->
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank()) {
+                merged[acc.uid] = acc
+            }
+        }
+        savedAccounts.forEach { acc ->
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank() && !merged.containsKey(acc.uid)) {
+                merged[acc.uid] = acc
+            }
+        }
+        merged.values.toList()
+    }
+
+    if (showCreateLinkedDialog) {
+        CreateLinkedUsernameDialog(
+            onCreate = { nickname, username, avatarIdx, onDone ->
+                onCreateLinkedProfile(nickname, username, avatarIdx) { res ->
+                    res.onSuccess { createdProfile ->
+                        val createdAccount = SavedAccount(
+                            uid = createdProfile.userId,
+                            isGuest = false,
+                            nickname = createdProfile.nickname,
+                            uniqueId = createdProfile.uniqueId,
+                            avatarIndex = createdProfile.avatarIndex,
+                            avatarBase64 = createdProfile.avatarBase64,
+                            email = createdProfile.email.ifBlank { currentEmail },
+                            ownerUid = createdProfile.ownerUid.ifBlank { currentAuthUid }
+                        )
+                        savedStore.upsertAccount(createdAccount)
+                        showCreateLinkedDialog = false
+                        onSwitchLinkedProfile(createdAccount)
+                    }
+                    onDone(res)
+                }
+            },
+            onDismiss = { showCreateLinkedDialog = false }
+        )
     }
 
     Scaffold(
@@ -199,7 +730,7 @@ fun AccountsSettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "Apne saved accounts ke beech switch karein ya ek naya Google / Guest account jodein — aapka purana data hamesha safe rehta hai.",
+                            text = "Apne Google account se judi kisi bhi @username ID par turant switch karein ya ek naya Google account jodein — aapki chats aur profile hamesha safe rehti hain.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -243,7 +774,7 @@ fun AccountsSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Saved Accounts (${displayAccounts.size})",
+                            text = "Linked & Saved Accounts (${displayAccounts.size})",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -251,6 +782,10 @@ fun AccountsSettingsScreen(
 
                         displayAccounts.forEach { acc ->
                             val isCurrent = acc.uid == currentUid
+                            val belongsToSameGoogle =
+                                (currentAuthUid.isNotBlank() && (acc.ownerUid == currentAuthUid || acc.uid == currentAuthUid)) ||
+                                    (currentEmail.isNotBlank() && acc.email.equals(currentEmail, ignoreCase = true))
+
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isCurrent) {
@@ -268,8 +803,8 @@ fun AccountsSettingsScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("saved_account_row_${acc.uid}")
                                     .clickable(enabled = !isCurrent && !isSwitchingGoogle) {
-                                        if (acc.isGuest) {
-                                            onSwitchToGuestAccount(acc.uid)
+                                        if (belongsToSameGoogle) {
+                                            onSwitchLinkedProfile(acc)
                                         } else {
                                             launchGoogleAccountPicker()
                                         }
@@ -296,7 +831,13 @@ fun AccountsSettingsScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${acc.uniqueId} • ${if (acc.isGuest) "Guest" else "Google"}",
+                                            text = buildString {
+                                                append(acc.uniqueId.ifBlank { "@username" })
+                                                if (acc.email.isNotBlank()) {
+                                                    append(" • ")
+                                                    append(acc.email)
+                                                }
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary,
                                             maxLines = 1,
@@ -312,7 +853,7 @@ fun AccountsSettingsScreen(
                                         )
                                     } else {
                                         Text(
-                                            text = "Switch",
+                                            text = if (belongsToSameGoogle) "Switch" else "Sign In",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
@@ -352,6 +893,20 @@ fun AccountsSettingsScreen(
                             )
                         }
 
+                        OutlinedButton(
+                            onClick = { showCreateLinkedDialog = true },
+                            enabled = !isSwitchingGoogle,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("create_linked_id_button")
+                        ) {
+                            Icon(Icons.Default.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Create New @Username ID", fontWeight = FontWeight.Bold)
+                        }
+
                         Button(
                             onClick = { launchGoogleAccountPicker() },
                             enabled = !isSwitchingGoogle,
@@ -364,18 +919,6 @@ fun AccountsSettingsScreen(
                             Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Add / Sign in Google Account", fontWeight = FontWeight.Bold)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onAddNewGuestAccount() },
-                            enabled = !isSwitchingGoogle,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("add_guest_account_button")
-                        ) {
-                            Text("Create New Guest ID", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

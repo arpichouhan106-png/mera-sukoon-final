@@ -1228,7 +1228,29 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun createLinkedAccountId(
+        nickname: String,
+        requestedUsername: String,
+        avatarIndex: Long,
+        onResult: (Result<UserPublicProfile>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.createLinkedProfileForCurrentAccount(
+                nickname = nickname,
+                requestedUsername = requestedUsername,
+                avatarIndex = avatarIndex
+            )
+            res.onSuccess {
+                _statusBannerMessage.value = "Nayi ID ${it.uniqueId} ban gayi! ✨"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Nayi ID nahi ban saki."
+            }
+            onResult(res)
+        }
+    }
+
     fun deleteMyAccount(
+        hasOtherLinkedAccounts: Boolean = false,
         onFinishSignOut: () -> Unit,
         onCompleted: (String) -> Unit
     ) {
@@ -1244,8 +1266,12 @@ class MeraSukoonViewModel(
                     return@launch
                 }
 
-                var message = "Aapka Mera Sukoon account aur data permanently delete ho gaya hai."
-                if (!isGuestMode) {
+                var message = if (hasOtherLinkedAccounts) {
+                    "Yeh ID (${currentUniqueId.orEmpty()}) delete ho gayi hai."
+                } else {
+                    "Aapka Mera Sukoon account aur data permanently delete ho gaya hai."
+                }
+                if (!isGuestMode && !hasOtherLinkedAccounts) {
                     try {
                         Firebase.auth.currentUser?.delete()?.await()
                     } catch (e: FirebaseAuthRecentLoginRequiredException) {
@@ -1256,8 +1282,8 @@ class MeraSukoonViewModel(
                     } catch (e: Exception) {
                         Log.w(TAG, "Auth user delete warning after Firestore cleanup", e)
                     }
+                    onFinishSignOut()
                 }
-                onFinishSignOut()
                 onCompleted(message)
             } finally {
                 _isDeletingAccount.value = false
@@ -1328,6 +1354,10 @@ class MeraSukoonViewModel(
         val myProfile = effectiveProfile()
         val priv = (myPrivateInfo.value as? UiState.Success)?.data
         val allowedIds = if (visibility == "FOLLOWERS") acceptedFollowerIds() else emptyList()
+        val allowedOwnerUids = if (visibility == "FOLLOWERS") {
+            ((privateChats.value as? UiState.Success)?.data.orEmpty()
+                .flatMap { it.ownerUids } + allowedIds).filter { it.isNotBlank() }.distinct()
+        } else emptyList()
         viewModelScope.launch {
             repository.createStory(
                 myProfile = myProfile,
@@ -1351,7 +1381,8 @@ class MeraSukoonViewModel(
                 caption = caption,
                 bgStyleIndex = bgStyleIndex,
                 visibility = visibility,
-                allowedViewerIds = allowedIds
+                allowedViewerIds = allowedIds,
+                allowedOwnerUids = allowedOwnerUids
             ).onSuccess {
                 repository.incrementDailyStoryOrPostCount(priv)
                 _statusBannerMessage.value = when (storyType) {

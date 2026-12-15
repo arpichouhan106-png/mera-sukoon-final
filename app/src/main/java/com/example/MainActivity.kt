@@ -261,44 +261,50 @@ fun AppContent(
     val savedAccountsStore = remember(context) { SavedAccountsStore(context) }
     val savedAccounts by savedAccountsStore.savedAccounts.collectAsStateWithLifecycle()
 
-    var isGuestMode by remember { mutableStateOf(user == null && guestStore.isGuestActive()) }
-    var guestSessionNonce by remember { mutableIntStateOf(0) }
+    var isExplicitlyLoggedOut by remember { mutableStateOf(savedAccountsStore.isLoggedOutExplicitly()) }
+    var activeProfileId by remember { mutableStateOf(savedAccountsStore.getActiveUserId()) }
     var loginInfoBanner by remember { mutableStateOf<String?>(null) }
     var lastObservedUserUid by remember { mutableStateOf(user?.uid) }
 
-    // If Google user signs in or switches to a different Google UID, automatically leave guest mode
+    LaunchedEffect(Unit) {
+        guestStore.setGuestActive(false)
+    }
+
+    // If an already signed-in session switches Google accounts inside the app, sync activeProfileId
     LaunchedEffect(user?.uid) {
         val currentUid = user?.uid
         if (currentUid != null && currentUid != lastObservedUserUid) {
-            isGuestMode = false
+            if (!isExplicitlyLoggedOut) {
+                activeProfileId = currentUid
+                savedAccountsStore.saveActiveSession(currentUid, "", user?.email.orEmpty())
+            }
         }
         lastObservedUserUid = currentUid
     }
 
-    if (user == null && !isGuestMode) {
+    if (user == null || isExplicitlyLoggedOut) {
         LoginScreen(
             infoBanner = loginInfoBanner,
-            onAuthSuccess = {
+            onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
                 loginInfoBanner = null
-            },
-            onGuestLogin = {
-                loginInfoBanner = null
-                guestStore.setGuestActive(true)
-                isGuestMode = true
-                guestSessionNonce++
+                val resolvedProfileId = preferredProfileId?.takeIf { it.isNotBlank() } ?: loggedInUser.uid
+                savedAccountsStore.clearExplicitLogoutFlag()
+                savedAccountsStore.saveActiveSession(
+                    userId = resolvedProfileId,
+                    username = preferredUsername.orEmpty(),
+                    email = loggedInUser.email.orEmpty()
+                )
+                activeProfileId = resolvedProfileId
+                lastObservedUserUid = loggedInUser.uid
+                isExplicitlyLoggedOut = false
             }
         )
     } else {
-        val guestSessionId = remember(guestStore, guestSessionNonce) { guestStore.getOrCreateGuestId() }
-        val sessionKey = if (isGuestMode && user == null) {
-            guestSessionId
-        } else {
-            user?.uid ?: guestSessionId
-        }
+        val sessionKey = activeProfileId.ifBlank { user.uid }
         key(sessionKey) {
             AuthenticatedApp(
-                user = if (isGuestMode && user == null) null else user,
-                isGuestMode = user == null && isGuestMode,
+                user = user,
+                activeProfileId = sessionKey,
                 guestStore = guestStore,
                 savedAccountsStore = savedAccountsStore,
                 savedAccounts = savedAccounts,
@@ -311,28 +317,29 @@ fun AppContent(
                 onSelectLanguage = onSelectLanguage,
                 pendingDeepLink = pendingDeepLink,
                 onConsumeDeepLink = onConsumeDeepLink,
-                onSwitchToGuestAccount = { targetGuestId ->
-                    guestStore.switchToGuestId(targetGuestId)
-                    isGuestMode = true
-                    guestSessionNonce++
-                    if (user != null) {
-                        signOutUser(credentialManager, appScope, context = context)
-                    }
+                onSwitchActiveProfile = { targetAccount ->
+                    val targetUid = targetAccount.uid.ifBlank { user.uid }
+                    savedAccountsStore.clearExplicitLogoutFlag()
+                    savedAccountsStore.saveActiveSession(
+                        userId = targetUid,
+                        username = targetAccount.uniqueId,
+                        email = targetAccount.email.ifBlank { user.email.orEmpty() }
+                    )
+                    activeProfileId = targetUid
                 },
-                onAddNewGuestAccount = {
-                    guestStore.createNewGuestSession()
-                    isGuestMode = true
-                    guestSessionNonce++
-                    if (user != null) {
-                        signOutUser(credentialManager, appScope, context = context)
-                    }
-                },
-                onGoogleAccountSelected = {
-                    isGuestMode = false
+                onGoogleAccountSelected = { newAuthUid ->
+                    savedAccountsStore.clearExplicitLogoutFlag()
+                    savedAccountsStore.saveActiveSession(
+                        userId = newAuthUid,
+                        username = "",
+                        email = Firebase.auth.currentUser?.email.orEmpty()
+                    )
+                    activeProfileId = newAuthUid
                 },
                 onExitToLogin = { banner ->
-                    guestStore.setGuestActive(false)
-                    isGuestMode = false
+                    savedAccountsStore.markExplicitLogout()
+                    isExplicitlyLoggedOut = true
+                    activeProfileId = ""
                     loginInfoBanner = banner
                 }
             )
@@ -342,8 +349,8 @@ fun AppContent(
 
 @Composable
 private fun AuthenticatedApp(
-    user: FirebaseUser?,
-    isGuestMode: Boolean,
+    user: FirebaseUser,
+    activeProfileId: String,
     guestStore: GuestSessionStore,
     savedAccountsStore: SavedAccountsStore,
     savedAccounts: List<SavedAccount>,
@@ -356,8 +363,7 @@ private fun AuthenticatedApp(
     onSelectLanguage: (String) -> Unit,
     pendingDeepLink: NotificationDeepLink?,
     onConsumeDeepLink: () -> Unit,
-    onSwitchToGuestAccount: (String) -> Unit,
-    onAddNewGuestAccount: () -> Unit,
+    onSwitchActiveProfile: (SavedAccount) -> Unit,
     onGoogleAccountSelected: (String) -> Unit,
     onExitToLogin: (String?) -> Unit
 ) {
@@ -365,7 +371,7 @@ private fun AuthenticatedApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val scope = rememberCoroutineScope()
-    val sessionKey = user?.uid ?: guestStore.getOrCreateGuestId()
+    val sessionKey = activeProfileId.ifBlank { user.uid }
 
     val viewModel: MeraSukoonViewModel = viewModel(
         key = sessionKey,
@@ -375,13 +381,14 @@ private fun AuthenticatedApp(
                 MeraSukoonViewModel(
                     repository = MeraSukoonRepository(
                         db = db,
-                        isGuestMode = isGuestMode || user == null,
-                        guestStore = guestStore
+                        isGuestMode = false,
+                        guestStore = guestStore,
+                        activeUserIdOverride = sessionKey
                     ),
                     aiHelper = AiChatHelper(),
                     currentUserId = sessionKey,
-                    currentUserEmail = user?.email.orEmpty(),
-                    currentUserGoogleName = user?.displayName.orEmpty(),
+                    currentUserEmail = user.email.orEmpty(),
+                    currentUserGoogleName = user.displayName.orEmpty(),
                     guestStore = guestStore,
                     appContext = context.applicationContext
                 )
@@ -409,29 +416,40 @@ private fun AuthenticatedApp(
     val profileState by viewModel.myPublicProfile.collectAsStateWithLifecycle()
     val myProfile = (profileState as? UiState.Success)?.data
 
-    // Keep the multi-account list synced with the active profile
+    // Keep the multi-account list & persistent session synced with the active profile
     LaunchedEffect(
         myProfile?.userId,
         myProfile?.nickname,
         myProfile?.uniqueId,
         myProfile?.avatarIndex,
         myProfile?.avatarBase64,
-        isGuestMode,
-        user?.email
+        myProfile?.ownerUid,
+        user.uid,
+        user.email
     ) {
         val profile = myProfile ?: return@LaunchedEffect
         val accountUid = profile.userId.ifBlank { sessionKey }
+        val resolvedEmail = profile.email.ifBlank { user.email.orEmpty() }
+        val resolvedOwner = profile.ownerUid.ifBlank { user.uid }
         savedAccountsStore.upsertAccount(
             SavedAccount(
                 uid = accountUid,
-                isGuest = isGuestMode || user == null,
+                isGuest = false,
                 nickname = profile.nickname.ifBlank { "Dost" },
                 uniqueId = profile.uniqueId.ifBlank { "#SUK0000" },
                 avatarIndex = profile.avatarIndex,
                 avatarBase64 = profile.avatarBase64,
-                email = if (isGuestMode) "" else user?.email.orEmpty()
+                email = resolvedEmail,
+                ownerUid = resolvedOwner
             )
         )
+        if (!savedAccountsStore.isLoggedOutExplicitly()) {
+            savedAccountsStore.saveActiveSession(
+                userId = accountUid,
+                username = profile.uniqueId,
+                email = resolvedEmail
+            )
+        }
     }
 
     if (isCheckingBootstrap || profileState is UiState.Loading) {
@@ -441,7 +459,7 @@ private fun AuthenticatedApp(
         return
     }
 
-    if (!isGuestMode && bootstrapError != null && myProfile == null && !showInitialProfileSetup) {
+    if (bootstrapError != null && myProfile == null && !showInitialProfileSetup) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -468,7 +486,10 @@ private fun AuthenticatedApp(
                     Button(onClick = { viewModel.retryBootstrap() }) {
                         Text("Retry")
                     }
-                    OutlinedButton(onClick = { signOutUser(credentialManager, scope) }) {
+                    OutlinedButton(onClick = {
+                        onExitToLogin(null)
+                        signOutUser(credentialManager, scope, context = context)
+                    }) {
                         Text("Sign Out")
                     }
                 }
@@ -485,7 +506,7 @@ private fun AuthenticatedApp(
         ProfileSetupScreen(
             profile = initialProfile,
             isEditingExisting = false,
-            isGuestMode = isGuestMode,
+            isGuestMode = false,
             isSaving = isSavingProfile,
             saveErrorMessage = profileSaveError,
             onClearSaveError = { viewModel.clearProfileSaveError() },
@@ -513,8 +534,7 @@ private fun AuthenticatedApp(
 
     var showNotificationRationale by remember {
         mutableStateOf(
-            !isGuestMode &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !SukoonNotificationHelper.hasNotificationPermission(context) &&
                 !themePrefs.hasAskedNotificationPermission()
         )
@@ -565,12 +585,8 @@ private fun AuthenticatedApp(
         )
     }
 
-    LaunchedEffect(pendingDeepLink, isGuestMode) {
+    LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink ?: return@LaunchedEffect
-        if (isGuestMode) {
-            onConsumeDeepLink()
-            return@LaunchedEffect
-        }
         when (link) {
             is NotificationDeepLink.FollowRequests -> {
                 requestedHomeTab = 0
@@ -640,7 +656,7 @@ private fun AuthenticatedApp(
 
             ProfileSettingsScreen(
                 profile = myProfile,
-                isGuestMode = isGuestMode,
+                isGuestMode = false,
                 followers = followers,
                 following = following,
                 remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
@@ -703,8 +719,10 @@ private fun AuthenticatedApp(
             val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
             SettingsScreen(
                 currentUid = sessionKey,
+                currentAuthUid = user.uid,
+                currentEmail = user.email.orEmpty(),
                 currentProfile = myProfile,
-                isGuestMode = isGuestMode,
+                isGuestMode = false,
                 savedAccounts = savedAccounts,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
@@ -714,6 +732,16 @@ private fun AuthenticatedApp(
                 isDeletingAccount = isDeletingAccount,
                 onOpenAccountsCenter = {
                     navController.navigate("accounts_settings")
+                },
+                onSwitchLinkedProfile = { targetAccount ->
+                    viewModel.setOnline(false)
+                    onSwitchActiveProfile(targetAccount)
+                },
+                onCreateLinkedProfile = { nickname, requestedUsername, avatarIndex, onResult ->
+                    viewModel.createLinkedAccountId(nickname, requestedUsername, avatarIndex, onResult)
+                },
+                onGoogleAccountAuthenticated = { uid ->
+                    onGoogleAccountSelected(uid)
                 },
                 onOpenLanguageSettings = {
                     navController.navigate("language_settings")
@@ -733,22 +761,32 @@ private fun AuthenticatedApp(
                 },
                 onSignOut = {
                     viewModel.setOnline(false)
-                    if (isGuestMode) {
-                        onExitToLogin(null)
-                    } else {
-                        signOutUser(credentialManager, scope, context = context)
-                    }
+                    onExitToLogin(null)
+                    signOutUser(credentialManager, scope, context = context)
                 },
                 onDeleteAccount = {
+                    val userEmail = user.email.orEmpty()
+                    val otherLinked = savedAccounts.filter { acc ->
+                        !acc.isGuest && acc.uid != sessionKey && (
+                            acc.ownerUid == user.uid ||
+                                acc.uid == user.uid ||
+                                (userEmail.isNotBlank() && acc.email.equals(userEmail, ignoreCase = true))
+                            )
+                    }
                     viewModel.deleteMyAccount(
+                        hasOtherLinkedAccounts = otherLinked.isNotEmpty(),
                         onFinishSignOut = {
-                            if (!isGuestMode) {
-                                signOutUser(credentialManager, scope, context = context)
-                            }
+                            onExitToLogin(null)
+                            signOutUser(credentialManager, scope, context = context)
                         },
                         onCompleted = { msg ->
                             savedAccountsStore.removeAccount(sessionKey)
-                            onExitToLogin(msg)
+                            if (otherLinked.isNotEmpty()) {
+                                onSwitchActiveProfile(otherLinked.first())
+                                viewModel.showStatusBanner(msg)
+                            } else {
+                                onExitToLogin(msg)
+                            }
                         }
                     )
                 },
@@ -767,17 +805,18 @@ private fun AuthenticatedApp(
         composable("accounts_settings") {
             AccountsSettingsScreen(
                 currentUid = sessionKey,
+                currentAuthUid = user.uid,
+                currentEmail = user.email.orEmpty(),
                 currentProfile = myProfile,
-                isGuestMode = isGuestMode,
                 savedAccounts = savedAccounts,
                 appLanguage = appLanguage,
-                onSwitchToGuestAccount = { targetGuestId ->
+                onSwitchLinkedProfile = { targetAccount ->
                     viewModel.setOnline(false)
-                    onSwitchToGuestAccount(targetGuestId)
+                    onSwitchActiveProfile(targetAccount)
+                    navController.popBackStack()
                 },
-                onAddNewGuestAccount = {
-                    viewModel.setOnline(false)
-                    onAddNewGuestAccount()
+                onCreateLinkedProfile = { nickname, requestedUsername, avatarIndex, onResult ->
+                    viewModel.createLinkedAccountId(nickname, requestedUsername, avatarIndex, onResult)
                 },
                 onGoogleAccountAuthenticated = { uid ->
                     onGoogleAccountSelected(uid)
@@ -812,7 +851,7 @@ private fun AuthenticatedApp(
             ProfileSetupScreen(
                 profile = myProfile,
                 isEditingExisting = true,
-                isGuestMode = isGuestMode,
+                isGuestMode = false,
                 isDeletingAccount = isDeletingAccount,
                 isSaving = isSavingProfile,
                 saveErrorMessage = profileSaveError,
@@ -842,15 +881,28 @@ private fun AuthenticatedApp(
                     }
                 },
                 onDeleteAccount = {
+                    val userEmail = user.email.orEmpty()
+                    val otherLinked = savedAccounts.filter { acc ->
+                        !acc.isGuest && acc.uid != sessionKey && (
+                            acc.ownerUid == user.uid ||
+                                acc.uid == user.uid ||
+                                (userEmail.isNotBlank() && acc.email.equals(userEmail, ignoreCase = true))
+                            )
+                    }
                     viewModel.deleteMyAccount(
+                        hasOtherLinkedAccounts = otherLinked.isNotEmpty(),
                         onFinishSignOut = {
-                            if (!isGuestMode) {
-                                signOutUser(credentialManager, scope, context = context)
-                            }
+                            onExitToLogin(null)
+                            signOutUser(credentialManager, scope, context = context)
                         },
                         onCompleted = { msg ->
                             savedAccountsStore.removeAccount(sessionKey)
-                            onExitToLogin(msg)
+                            if (otherLinked.isNotEmpty()) {
+                                onSwitchActiveProfile(otherLinked.first())
+                                viewModel.showStatusBanner(msg)
+                            } else {
+                                onExitToLogin(msg)
+                            }
                         }
                     )
                 },

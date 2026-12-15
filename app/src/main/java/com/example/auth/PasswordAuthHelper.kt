@@ -79,7 +79,8 @@ suspend fun setOrChangeAccountPassword(
     db: FirebaseFirestore?,
     currentDisplayUniqueId: String,
     newPassword: String,
-    currentPasswordForReauth: String = ""
+    currentPasswordForReauth: String = "",
+    activeProfileId: String = ""
 ): Result<String> {
     if (newPassword.length < 6) {
         return Result.failure(IllegalArgumentException("Password kam se kam 6 characters ka hona chahiye."))
@@ -95,9 +96,10 @@ suspend fun setOrChangeAccountPassword(
     }
 
     return try {
+        val targetProfileId = activeProfileId.ifBlank { user.uid }
         val resolvedUniqueId = currentDisplayUniqueId.ifBlank {
             runCatching {
-                db.collection("users").document(user.uid).get().await().getString("uniqueId").orEmpty()
+                db.collection("users").document(targetProfileId).get().await().getString("uniqueId").orEmpty()
             }.getOrDefault("")
         }
         val key = normalizeUsernameKey(resolvedUniqueId)
@@ -121,7 +123,7 @@ suspend fun setOrChangeAccountPassword(
         saveUsernameEmailMapping(
             db = db,
             rawUsername = key,
-            uid = user.uid,
+            uid = targetProfileId,
             email = email
         ).getOrThrow()
 
@@ -270,11 +272,17 @@ suspend fun lookupAccountForForgotPassword(
     )
 }
 
-suspend fun signInWithUsernameAndPassword(
+data class PasswordLoginResult(
+    val user: FirebaseUser,
+    val resolvedProfileId: String,
+    val resolvedUsername: String
+)
+
+suspend fun signInWithUsernameAndPasswordWithProfile(
     db: FirebaseFirestore?,
     rawUsername: String,
     password: String
-): Result<FirebaseUser> {
+): Result<PasswordLoginResult> {
     if (rawUsername.trim().isEmpty()) {
         return Result.failure(IllegalArgumentException("Kripya apna @username daalein."))
     }
@@ -283,12 +291,26 @@ suspend fun signInWithUsernameAndPassword(
     }
     val emailRes = lookupEmailForUsernameOrEmail(db, rawUsername)
     val email = emailRes.getOrElse { return Result.failure(it) }.first
+    val key = normalizeUsernameKey(rawUsername)
+    val mappedProfileId = if (db != null && key.length >= 3) {
+        runCatching {
+            db.collection("usernames").document(key).get().await().getString("uid").orEmpty()
+        }.getOrDefault("")
+    } else ""
 
     return try {
         val authResult = FirebaseAuth.getInstance().signInWithEmailAndPassword(email, password).await()
         val user = authResult.user
         if (user != null) {
-            Result.success(user)
+            val profileId = mappedProfileId.ifBlank { user.uid }
+            val resolvedUsername = if (key.length >= 3) "@$key" else ""
+            Result.success(
+                PasswordLoginResult(
+                    user = user,
+                    resolvedProfileId = profileId,
+                    resolvedUsername = resolvedUsername
+                )
+            )
         } else {
             Result.failure(IllegalStateException("Login complete nahi ho saka."))
         }
@@ -304,6 +326,13 @@ suspend fun signInWithUsernameAndPassword(
         Result.failure(IllegalStateException(e.localizedMessage ?: "Login failed."))
     }
 }
+
+suspend fun signInWithUsernameAndPassword(
+    db: FirebaseFirestore?,
+    rawUsername: String,
+    password: String
+): Result<FirebaseUser> =
+    signInWithUsernameAndPasswordWithProfile(db, rawUsername, password).map { it.user }
 
 suspend fun sendForgotPasswordResetEmail(
     db: FirebaseFirestore?,

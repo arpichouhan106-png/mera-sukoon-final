@@ -80,8 +80,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
 import com.example.auth.hasPasswordProviderLinked
+import com.example.auth.onGoogleSignInClicked
+import com.example.auth.rememberClassicGoogleSignInLauncher
 import com.example.auth.sendForgotPasswordResetEmail
 import com.example.auth.setOrChangeAccountPassword
 import com.example.data.SavedAccount
@@ -100,8 +102,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     currentUid: String,
+    currentAuthUid: String = "",
+    currentEmail: String = "",
     currentProfile: UserPublicProfile?,
-    isGuestMode: Boolean,
+    @Suppress("UNUSED_PARAMETER")
+    isGuestMode: Boolean = false,
     savedAccounts: List<SavedAccount>,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
@@ -109,7 +114,15 @@ fun SettingsScreen(
     onToggleNotifications: (Boolean) -> Unit = {},
     appLanguage: String,
     isDeletingAccount: Boolean,
-    onOpenAccountsCenter: () -> Unit,
+    onOpenAccountsCenter: () -> Unit = {},
+    onSwitchLinkedProfile: (SavedAccount) -> Unit = {},
+    onCreateLinkedProfile: (
+        nickname: String,
+        requestedUsername: String,
+        avatarIndex: Long,
+        onResult: (Result<UserPublicProfile>) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onGoogleAccountAuthenticated: (String) -> Unit = {},
     onOpenLanguageSettings: () -> Unit,
     onOpenCommunityRules: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
@@ -124,10 +137,12 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val strings = remember(appLanguage) { appStringsFor(appLanguage) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showAccountSwitcherSheet by remember { mutableStateOf(false) }
     var showVipRewardAdDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var currentPasswordInput by remember { mutableStateOf("") }
@@ -139,6 +154,33 @@ fun SettingsScreen(
     var isSavingPassword by remember { mutableStateOf(false) }
     var isSendingResetFromSettings by remember { mutableStateOf(false) }
     var passwordLinkedVersion by remember { mutableStateOf(0) }
+
+    val classicGoogleLauncher = rememberClassicGoogleSignInLauncher(
+        onAuthSuccess = { user ->
+            onGoogleAccountAuthenticated(user.uid)
+        },
+        onAuthError = { err ->
+            scope.launch { snackbarHostState.showSnackbar(err) }
+        },
+        onAuthCancelled = {}
+    )
+
+    fun launchGoogleAccountPicker() {
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = { user ->
+                onGoogleAccountAuthenticated(user.uid)
+            },
+            onAuthError = { err ->
+                scope.launch { snackbarHostState.showSnackbar(err) }
+            },
+            scope = scope,
+            onAuthCancelled = {},
+            classicSignInLauncher = classicGoogleLauncher,
+            forceAccountPicker = true
+        )
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -153,7 +195,7 @@ fun SettingsScreen(
     fun handleNotificationsToggle(newValue: Boolean) {
         onToggleNotifications(newValue)
         if (newValue && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
@@ -166,9 +208,28 @@ fun SettingsScreen(
     if (showDeleteDialog) {
         DeleteAccountConfirmDialog(
             isDeleting = isDeletingAccount,
-            isGuestMode = isGuestMode,
+            isGuestMode = false,
             onConfirmDelete = onDeleteAccount,
             onDismiss = { showDeleteDialog = false }
+        )
+    }
+
+    if (showAccountSwitcherSheet) {
+        AccountSwitcherBottomSheet(
+            currentUid = currentUid,
+            currentAuthUid = currentAuthUid,
+            currentEmail = currentEmail,
+            currentProfile = currentProfile,
+            savedAccounts = savedAccounts,
+            onSelectSameAccountProfile = { targetAccount ->
+                showAccountSwitcherSheet = false
+                onSwitchLinkedProfile(targetAccount)
+            },
+            onSwitchGoogleAccount = {
+                launchGoogleAccountPicker()
+            },
+            onCreateLinkedProfile = onCreateLinkedProfile,
+            onDismiss = { showAccountSwitcherSheet = false }
         )
     }
 
@@ -181,11 +242,7 @@ fun SettingsScreen(
     }
 
     val isPasswordLinked = remember(currentUid, showPasswordDialog, passwordLinkedVersion) {
-        if (isGuestMode) {
-            false
-        } else {
-            hasPasswordProviderLinked(runCatching { Firebase.auth.currentUser }.getOrNull())
-        }
+        hasPasswordProviderLinked(runCatching { Firebase.auth.currentUser }.getOrNull())
     }
 
     if (showPasswordDialog) {
@@ -372,7 +429,8 @@ fun SettingsScreen(
                                         db = db,
                                         currentDisplayUniqueId = currentProfile?.uniqueId.orEmpty(),
                                         newPassword = newPasswordInput,
-                                        currentPasswordForReauth = currentPasswordInput
+                                        currentPasswordForReauth = currentPasswordInput,
+                                        activeProfileId = currentUid
                                     )
                                     isSavingPassword = false
                                     res.onSuccess { savedHandle ->
@@ -683,7 +741,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
                                 .testTag("settings_accounts_center_row")
-                                .clickable { onOpenAccountsCenter() }
+                                .clickable { showAccountSwitcherSheet = true }
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -697,7 +755,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = strings.accountsCenterTitle,
+                                    text = "Switch Account",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -721,34 +779,26 @@ fun SettingsScreen(
                         SettingsItemRow(
                             icon = Icons.Default.Password,
                             title = strings.setChangePasswordTitle,
-                            subtitle = when {
-                                isGuestMode -> "Google login ke baad password set karein"
-                                isPasswordLinked -> "${currentProfile?.uniqueId ?: "@username"} ke saath password linked hai"
-                                else -> "${currentProfile?.uniqueId ?: "@username"} login ke liye password set karein"
+                            subtitle = if (isPasswordLinked) {
+                                "${currentProfile?.uniqueId ?: "@username"} ke saath password linked hai"
+                            } else {
+                                "${currentProfile?.uniqueId ?: "@username"} login ke liye password set karein"
                             },
                             testTag = "settings_set_password_row",
                             onClick = {
-                                if (isGuestMode) {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            "Pehle Google se login karein tab password set kar sakte hain."
-                                        )
-                                    }
-                                } else {
-                                    currentPasswordInput = ""
-                                    newPasswordInput = ""
-                                    confirmPasswordInput = ""
-                                    showCurrentPassword = false
-                                    showNewPassword = false
-                                    passwordDialogError = null
-                                    showPasswordDialog = true
-                                }
+                                currentPasswordInput = ""
+                                newPasswordInput = ""
+                                confirmPasswordInput = ""
+                                showCurrentPassword = false
+                                showNewPassword = false
+                                passwordDialogError = null
+                                showPasswordDialog = true
                             }
                         )
                     }
                 }
 
-                // f) Log Out / Sign Out & g) Delete Account (Red Row)
+                // f) Log Out & g) Delete Account (Red Row)
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -766,7 +816,7 @@ fun SettingsScreen(
 
                         SettingsItemRow(
                             icon = Icons.AutoMirrored.Filled.ExitToApp,
-                            title = if (isGuestMode) strings.exitGuestLabel else strings.signOutLabel,
+                            title = strings.signOutLabel,
                             subtitle = "Is device se safely log out karein",
                             testTag = "settings_sign_out_button",
                             onClick = onSignOut

@@ -42,8 +42,12 @@ import com.example.auth.lookupAccountForForgotPassword
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.rememberClassicGoogleSignInLauncher
 import com.example.auth.sendForgotPasswordResetEmailWithDetails
-import com.example.auth.signInWithUsernameAndPassword
+import com.example.auth.signInWithUsernameAndPasswordWithProfile
+import com.example.auth.signOutUser
+import com.example.data.MeraSukoonRepository
+import com.example.data.SavedAccount
 import com.example.data.SavedAccountsStore
+import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.theme.SoftCoral
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -53,18 +57,18 @@ import kotlinx.coroutines.launch
 @Composable
 fun LoginScreen(
     infoBanner: String? = null,
-    onAuthSuccess: (FirebaseUser) -> Unit,
-    @Suppress("UNUSED_PARAMETER")
-    onGuestLogin: () -> Unit = {}
+    onAuthSuccess: (user: FirebaseUser, preferredProfileId: String?, preferredUsername: String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val savedAccounts = remember(context) { SavedAccountsStore(context).getAccounts() }
+    val savedAccountsStore = remember(context) { SavedAccountsStore(context) }
+    val savedAccounts by savedAccountsStore.savedAccounts.collectAsState()
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var localSuccessBanner by remember { mutableStateOf<String?>(null) }
+    var pendingGoogleChooser by remember { mutableStateOf<Pair<FirebaseUser, List<SavedAccount>>?>(null) }
 
     var showPasswordLoginDialog by remember { mutableStateOf(false) }
     var usernameInput by remember { mutableStateOf("") }
@@ -80,10 +84,49 @@ fun LoginScreen(
     var forgotPasswordError by remember { mutableStateOf<String?>(null) }
     var resolvedForgotAccount by remember { mutableStateOf<ForgotPasswordLookupResult?>(null) }
 
+    fun handleGoogleAuthenticated(user: FirebaseUser) {
+        isLoading = true
+        errorMessage = null
+        scope.launch {
+            val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+            val email = user.email.orEmpty().trim()
+            val remoteProfiles = MeraSukoonRepository.fetchLinkedProfilesForGoogleAccount(
+                db = db,
+                email = email,
+                ownerUid = user.uid
+            ).getOrNull().orEmpty()
+            if (remoteProfiles.isNotEmpty()) {
+                savedAccountsStore.mergeRemoteAccounts(
+                    remoteProfiles = remoteProfiles,
+                    fallbackEmail = email,
+                    fallbackOwnerUid = user.uid
+                )
+            }
+            val linkedCandidates = savedAccountsStore.getAccounts().filter { acc ->
+                !acc.isGuest && !acc.uid.startsWith("guest_") && (
+                    acc.ownerUid == user.uid ||
+                        acc.uid == user.uid ||
+                        (email.isNotBlank() && acc.email.equals(email, ignoreCase = true))
+                    )
+            }.distinctBy { it.uid }
+
+            isLoading = false
+            if (linkedCandidates.size >= 2) {
+                pendingGoogleChooser = user to linkedCandidates
+            } else {
+                val sole = linkedCandidates.firstOrNull()
+                val targetId = sole?.uid?.ifBlank { user.uid } ?: user.uid
+                val targetHandle = sole?.uniqueId?.ifBlank { null }
+                savedAccountsStore.clearExplicitLogoutFlag()
+                savedAccountsStore.saveActiveSession(targetId, targetHandle.orEmpty(), email)
+                onAuthSuccess(user, targetId, targetHandle)
+            }
+        }
+    }
+
     val classicSignInLauncher = rememberClassicGoogleSignInLauncher(
         onAuthSuccess = { user ->
-            isLoading = false
-            onAuthSuccess(user)
+            handleGoogleAuthenticated(user)
         },
         onAuthError = { msg ->
             isLoading = false
@@ -94,12 +137,72 @@ fun LoginScreen(
         }
     )
 
-    // Open Home directly if already signed in; never auto-open Google account picker popup
+    // Open Home directly if already signed in and not explicitly logged out; never auto-open Google popup
     LaunchedEffect(Unit) {
         val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-        if (currentUser != null) {
-            onAuthSuccess(currentUser)
+        if (currentUser != null && !savedAccountsStore.isLoggedOutExplicitly()) {
+            val storedId = savedAccountsStore.getActiveUserId().ifBlank { currentUser.uid }
+            val storedUsername = savedAccountsStore.getActiveUsername().ifBlank { null }
+            onAuthSuccess(currentUser, storedId, storedUsername)
         }
+    }
+
+    pendingGoogleChooser?.let { (googleUser, candidates) ->
+        val email = googleUser.email.orEmpty()
+        AccountSwitcherBottomSheet(
+            currentUid = "",
+            currentAuthUid = googleUser.uid,
+            currentEmail = email,
+            currentProfile = null,
+            savedAccounts = candidates,
+            onSelectSameAccountProfile = { chosen ->
+                pendingGoogleChooser = null
+                savedAccountsStore.clearExplicitLogoutFlag()
+                savedAccountsStore.saveActiveSession(chosen.uid, chosen.uniqueId, email)
+                onAuthSuccess(googleUser, chosen.uid, chosen.uniqueId)
+            },
+            onSwitchGoogleAccount = {
+                pendingGoogleChooser = null
+                isLoading = true
+                onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = credentialManager,
+                    onAuthSuccess = { user -> handleGoogleAuthenticated(user) },
+                    onAuthError = { msg ->
+                        isLoading = false
+                        errorMessage = msg
+                    },
+                    scope = scope,
+                    onAuthCancelled = { isLoading = false },
+                    classicSignInLauncher = classicSignInLauncher,
+                    forceAccountPicker = true
+                )
+            },
+            onCreateLinkedProfile = { nickname, requestedUsername, avatarIndex, onResult ->
+                scope.launch {
+                    val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+                    val repo = MeraSukoonRepository(db = db, isGuestMode = false)
+                    val res = repo.createLinkedProfileForCurrentAccount(
+                        nickname = nickname,
+                        requestedUsername = requestedUsername,
+                        avatarIndex = avatarIndex
+                    )
+                    onResult(res)
+                }
+            },
+            onDismiss = {
+                pendingGoogleChooser = null
+                signOutUser(credentialManager, scope, context = context)
+            },
+            allowCreateNewId = true,
+            allowAddGoogleAccount = false,
+            headerTitle = "Apni ID Chunein",
+            headerSubtitle = if (email.isNotBlank()) {
+                "$email par multiple @username IDs mile hain. Jis ID se login karna hai uspe tap karein."
+            } else {
+                "Apni ID par tap karke chat shuru karein."
+            }
+        )
     }
 
     if (showPasswordLoginDialog) {
@@ -237,15 +340,25 @@ fun LoginScreen(
                         errorMessage = null
                         scope.launch {
                             val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-                            val res = signInWithUsernameAndPassword(
+                            val res = signInWithUsernameAndPasswordWithProfile(
                                 db = db,
                                 rawUsername = usernameInput,
                                 password = passwordInput
                             )
                             isSigningInWithPassword = false
-                            res.onSuccess { loggedInUser ->
+                            res.onSuccess { loginResult ->
                                 showPasswordLoginDialog = false
-                                onAuthSuccess(loggedInUser)
+                                savedAccountsStore.clearExplicitLogoutFlag()
+                                savedAccountsStore.saveActiveSession(
+                                    userId = loginResult.resolvedProfileId,
+                                    username = loginResult.resolvedUsername,
+                                    email = loginResult.user.email.orEmpty()
+                                )
+                                onAuthSuccess(
+                                    loginResult.user,
+                                    loginResult.resolvedProfileId,
+                                    loginResult.resolvedUsername
+                                )
                             }.onFailure { err ->
                                 passwordLoginError = err.localizedMessage ?: "Login nahi ho saka."
                             }
@@ -663,8 +776,7 @@ fun LoginScreen(
                                 context = context,
                                 credentialManager = credentialManager,
                                 onAuthSuccess = { user ->
-                                    isLoading = false
-                                    onAuthSuccess(user)
+                                    handleGoogleAuthenticated(user)
                                 },
                                 onAuthError = { msg ->
                                     isLoading = false

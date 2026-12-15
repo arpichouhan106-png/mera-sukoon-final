@@ -36,12 +36,14 @@ class MeraSukoonRepository(
     private val db: FirebaseFirestore?,
     private val auth: FirebaseAuth = Firebase.auth,
     val isGuestMode: Boolean = false,
-    private val guestStore: GuestSessionStore? = null
+    private val guestStore: GuestSessionStore? = null,
+    private val activeUserIdOverride: String = ""
 ) {
     constructor(context: Context, isGuestMode: Boolean = false) : this(
         db = runCatching { FirebaseFirestore.getInstance() }.getOrNull(),
         isGuestMode = isGuestMode,
-        guestStore = GuestSessionStore(context)
+        guestStore = GuestSessionStore(context),
+        activeUserIdOverride = ""
     )
 
     private val guestId: String = guestStore?.getOrCreateGuestId() ?: GUEST_UID
@@ -158,9 +160,15 @@ class MeraSukoonRepository(
     private fun requireDb(): FirebaseFirestore =
         db ?: throw IllegalStateException("Firestore unavailable.")
 
+    private fun effectiveUidOrNull(): String? {
+        if (isGuestMode) return guestId
+        val authUid = auth.currentUser?.uid ?: return null
+        return activeUserIdOverride.takeIf { it.isNotBlank() } ?: authUid
+    }
+
     private fun requireUserId(): String =
         if (isGuestMode) guestId
-        else auth.currentUser?.uid
+        else effectiveUidOrNull()
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     fun todayDateString(): String =
@@ -176,7 +184,7 @@ class MeraSukoonRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+        if (exceptionToLog != null && effectiveUidOrNull() == uid) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
         throw error
@@ -190,8 +198,9 @@ class MeraSukoonRepository(
         if (db == null) {
             return Result.failure(IllegalStateException("Firestore unavailable."))
         }
-        val uid = auth.currentUser?.uid
+        val authUid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("User not authenticated."))
+        val uid = effectiveUidOrNull() ?: authUid
         val userPath = "users/$uid"
         return try {
             val firestore = requireDb()
@@ -209,11 +218,18 @@ class MeraSukoonRepository(
             // Returning Google user: preserve existing Nickname, Custom Username, DP, and chats!
             val existingNick = userSnap.getString("nickname").orEmpty()
             val existingUnique = userSnap.getString("uniqueId").orEmpty()
+            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }
             val loginUpdates = mutableMapOf<String, Any>(
                 "online" to true,
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (userSnap.getString("ownerUid").isNullOrBlank()) {
+                loginUpdates["ownerUid"] = authUid
+            }
+            if (userSnap.getString("email").isNullOrBlank() && cleanEmail.isNotBlank()) {
+                loginUpdates["email"] = cleanEmail.take(200)
+            }
             if (userSnap.getString("nicknameLower").isNullOrBlank() && existingNick.length >= 2) {
                 loginUpdates["nicknameLower"] = existingNick.trim().lowercase()
             }
@@ -227,7 +243,7 @@ class MeraSukoonRepository(
             if (!privateSnap.exists()) {
                 val privatePayload = mapOf(
                     "userId" to uid,
-                    "email" to email.take(200),
+                    "email" to cleanEmail.take(200),
                     "googleName" to googleName.take(120),
                     "blockedUserIds" to emptyList<String>(),
                     "sukoonUnlocked" to false,
@@ -251,8 +267,9 @@ class MeraSukoonRepository(
 
     suspend fun createDefaultGoogleProfileIfMissing(email: String, googleName: String): Result<Unit> {
         if (isGuestMode || db == null) return Result.success(Unit)
-        val uid = auth.currentUser?.uid
+        val authUid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("User not authenticated."))
+        val uid = effectiveUidOrNull() ?: authUid
         val userPath = "users/$uid"
         return try {
             val firestore = requireDb()
@@ -280,8 +297,10 @@ class MeraSukoonRepository(
                 }
 
                 val defaultNickname = "Dost_${Random.nextInt(100, 999)}"
-                val publicPayload = mapOf(
+                val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }
+                val publicPayload = mutableMapOf<String, Any>(
                     "userId" to uid,
+                    "ownerUid" to authUid,
                     "nickname" to defaultNickname,
                     "nicknameLower" to defaultNickname.lowercase(),
                     "uniqueId" to chosenCode,
@@ -292,6 +311,9 @@ class MeraSukoonRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanEmail.isNotBlank()) {
+                    publicPayload["email"] = cleanEmail.take(200)
+                }
                 userRef.set(publicPayload).await()
 
                 val uniquePayload = mapOf(
@@ -552,7 +574,7 @@ class MeraSukoonRepository(
             guestPublicProfile.value = guestPublicProfile.value?.copy(online = online, updatedAt = Timestamp.now())
             return Result.success(Unit)
         }
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = effectiveUidOrNull() ?: return Result.success(Unit)
         val path = "users/$uid"
         return try {
             requireDb().collection("users").document(uid).update(
@@ -683,7 +705,8 @@ class MeraSukoonRepository(
             } else {
                 null
             }
-            val currentAuthEmail = auth.currentUser?.email.orEmpty()
+            val currentAuthUid = auth.currentUser?.uid ?: uid
+            val currentAuthEmail = auth.currentUser?.email.orEmpty().trim()
             val currentAuthName = auth.currentUser?.displayName.orEmpty()
 
             firestore.runTransaction { tx ->
@@ -701,6 +724,7 @@ class MeraSukoonRepository(
                 if (!existingUserSnap.exists()) {
                     val createPayload = mutableMapOf<String, Any>(
                         "userId" to uid,
+                        "ownerUid" to currentAuthUid,
                         "nickname" to trimmed,
                         "nicknameLower" to trimmed.lowercase(),
                         "uniqueId" to targetDisplayId,
@@ -711,6 +735,9 @@ class MeraSukoonRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (currentAuthEmail.isNotBlank()) {
+                        createPayload["email"] = currentAuthEmail.take(200)
+                    }
                     if (!avatarBase64.isNullOrBlank() && !removeCustomPhoto) {
                         createPayload["avatarBase64"] = avatarBase64
                     }
@@ -724,6 +751,12 @@ class MeraSukoonRepository(
                         "avatarIndex" to avatarIndex,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (existingUserSnap.getString("ownerUid").isNullOrBlank()) {
+                        userUpdates["ownerUid"] = currentAuthUid
+                    }
+                    if (existingUserSnap.getString("email").isNullOrBlank() && currentAuthEmail.isNotBlank()) {
+                        userUpdates["email"] = currentAuthEmail.take(200)
+                    }
                     if (removeCustomPhoto) {
                         userUpdates["avatarBase64"] = FieldValue.delete()
                     } else if (!avatarBase64.isNullOrBlank()) {
@@ -1173,13 +1206,20 @@ class MeraSukoonRepository(
         }
         return flow {
             val uid = requireUserId()
+            val authUid = auth.currentUser?.uid ?: uid
             val path = "private_chats"
-            emitAll(
+            val query = if (uid == authUid) {
                 requireDb().collection("private_chats")
                     .whereArrayContains("participantIds", uid)
-                    .snapshots()
+            } else {
+                requireDb().collection("private_chats")
+                    .whereArrayContains("ownerUids", authUid)
+            }
+            emitAll(
+                query.snapshots()
                     .map { snap ->
                         snap.toObjects(PrivateChat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .filter { uid in it.participantIds }
                             .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                     }
                     .handleStreamErrors(OperationType.LIST, path, uid)
@@ -1195,13 +1235,20 @@ class MeraSukoonRepository(
         }
         return flow {
             val uid = requireUserId()
+            val authUid = auth.currentUser?.uid ?: uid
             val path = "chat_requests"
-            emitAll(
+            val query = if (uid == authUid) {
                 requireDb().collection("chat_requests")
                     .whereArrayContains("participantIds", uid)
-                    .snapshots()
+            } else {
+                requireDb().collection("chat_requests")
+                    .whereArrayContains("ownerUids", authUid)
+            }
+            emitAll(
+                query.snapshots()
                     .map { snap ->
                         snap.toObjects(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .filter { uid in it.participantIds }
                             .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                     }
                     .handleStreamErrors(OperationType.LIST, path, uid)
@@ -1264,8 +1311,17 @@ class MeraSukoonRepository(
                 return Result.success(existing?.status ?: "PENDING")
             }
 
+            val myOwnerUid = auth.currentUser?.uid ?: uid
+            val targetOwnerUid = targetProfile.ownerUid.ifBlank {
+                runCatching {
+                    firestore.collection("users").document(targetProfile.userId).get().await().getString("ownerUid")
+                }.getOrNull().orEmpty().ifBlank { targetProfile.userId }
+            }
+            val ownerUids = listOf(myOwnerUid, targetOwnerUid).filter { it.isNotBlank() }.distinct()
+
             val payload = mapOf(
                 "participantIds" to sortedIds,
+                "ownerUids" to ownerUids,
                 "requesterId" to uid,
                 "requesterName" to myProfile.nickname.ifBlank { "Dost" },
                 "requesterUniqueId" to myProfile.uniqueId,
@@ -1318,11 +1374,14 @@ class MeraSukoonRepository(
         var path = "chat_requests/$pairId"
         return try {
             val uid = requireUserId()
+            val myOwnerUid = auth.currentUser?.uid ?: uid
             val firestore = requireDb()
             require(request.receiverId == uid) { "Sirf receiver hi request accept kar sakta hai." }
+            val mergedOwners = (request.ownerUids + myOwnerUid + request.requesterId).filter { it.isNotBlank() }.distinct()
             firestore.collection("chat_requests").document(pairId).update(
                 mapOf(
                     "status" to "ACCEPTED",
+                    "ownerUids" to mergedOwners,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1334,6 +1393,7 @@ class MeraSukoonRepository(
                 val u1IsRequester = request.requesterId == sortedIds[0]
                 val payload = mapOf(
                     "participantIds" to sortedIds,
+                    "ownerUids" to mergedOwners,
                     "user1Id" to if (u1IsRequester) request.requesterId else request.receiverId,
                     "user1Name" to if (u1IsRequester) request.requesterName else request.receiverName,
                     "user1UniqueId" to if (u1IsRequester) request.requesterUniqueId else request.receiverUniqueId,
@@ -1478,8 +1538,16 @@ class MeraSukoonRepository(
             if (!snap.exists()) {
                 val u1 = if (myProfile.userId == sortedIds[0]) myProfile else friendProfile
                 val u2 = if (myProfile.userId == sortedIds[0]) friendProfile else myProfile
+                val myOwnerUid = auth.currentUser?.uid ?: uid
+                val otherOwnerUid = friendProfile.ownerUid.ifBlank {
+                    runCatching {
+                        requireDb().collection("users").document(friendProfile.userId).get().await().getString("ownerUid")
+                    }.getOrNull().orEmpty().ifBlank { friendProfile.userId }
+                }
+                val ownerUids = listOf(myOwnerUid, otherOwnerUid).filter { it.isNotBlank() }.distinct()
                 val payload = mapOf(
                     "participantIds" to sortedIds,
+                    "ownerUids" to ownerUids,
                     "user1Id" to u1.userId,
                     "user1Name" to u1.nickname,
                     "user1UniqueId" to u1.uniqueId,
@@ -1510,13 +1578,19 @@ class MeraSukoonRepository(
         }
         return flow {
             val uid = requireUserId()
+            val authUid = auth.currentUser?.uid ?: uid
             val path = "private_chats/$chatId/messages"
+            val msgCol = requireDb().collection("private_chats").document(chatId).collection("messages")
+            val query = if (uid == authUid) {
+                msgCol.whereArrayContains("participantIds", uid)
+            } else {
+                msgCol.whereArrayContains("ownerUids", authUid)
+            }
             emitAll(
-                requireDb().collection("private_chats").document(chatId).collection("messages")
-                    .whereArrayContains("participantIds", uid)
-                    .snapshots()
+                query.snapshots()
                     .map { snap ->
                         snap.toObjects(PrivateMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .filter { uid in it.participantIds }
                             .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                     }
                     .handleStreamErrors(OperationType.LIST, path, uid)
@@ -1589,11 +1663,16 @@ class MeraSukoonRepository(
             if (reqSnap.exists() && reqSnap.getString("status") != "ACCEPTED") {
                 return Result.failure(IllegalStateException("Private message bhejne ke liye pehle Follow / Chat Request accept hona zaroori hai."))
             }
+            val chatSnap = firestore.collection("private_chats").document(chatId).get().await()
+            val chatOwnerUids = (chatSnap.get("ownerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            val myOwnerUid = auth.currentUser?.uid ?: uid
+            val ownerUids = (chatOwnerUids + myOwnerUid + participantIds).filter { it.isNotBlank() }.distinct()
             val msgRef = firestore.collection("private_chats").document(chatId).collection("messages").document(messageId)
             path = msgRef.path
             val msgPayload = mutableMapOf<String, Any>(
                 "chatId" to chatId,
                 "participantIds" to participantIds,
+                "ownerUids" to ownerUids,
                 "senderId" to uid,
                 "senderName" to myProfile.nickname.ifBlank { "Dost" },
                 "text" to trimmed,
@@ -2222,6 +2301,7 @@ class MeraSukoonRepository(
         }
         return flow {
             val uid = requireUserId()
+            val authUid = auth.currentUser?.uid ?: uid
             val firestore = requireDb()
             val storiesCol = firestore.collection("stories")
             val publicFlow = storiesCol
@@ -2231,18 +2311,30 @@ class MeraSukoonRepository(
                 .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .handleStreamErrors(OperationType.LIST, "stories", uid)
 
-            val ownFlow = storiesCol
-                .whereEqualTo("authorId", uid)
-                .limit(30)
+            val ownQuery = if (uid == authUid) {
+                storiesCol.whereEqualTo("authorId", uid).limit(30)
+            } else {
+                storiesCol.whereEqualTo("ownerUid", authUid).limit(30)
+            }
+            val ownFlow = ownQuery
                 .snapshots()
-                .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    snap.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.authorId == uid }
+                }
                 .handleStreamErrors(OperationType.LIST, "stories", uid)
 
-            val followersFlow = storiesCol
-                .whereArrayContains("allowedViewerIds", uid)
-                .limit(100)
+            val followersQuery = if (uid == authUid) {
+                storiesCol.whereArrayContains("allowedViewerIds", uid).limit(100)
+            } else {
+                storiesCol.whereArrayContains("allowedOwnerUids", authUid).limit(100)
+            }
+            val followersFlow = followersQuery
                 .snapshots()
-                .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    snap.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { uid in it.allowedViewerIds }
+                }
                 .handleStreamErrors(OperationType.LIST, "stories", uid)
 
             emitAll(
@@ -2284,7 +2376,8 @@ class MeraSukoonRepository(
         caption: String,
         bgStyleIndex: Long,
         visibility: String,
-        allowedViewerIds: List<String>
+        allowedViewerIds: List<String>,
+        allowedOwnerUids: List<String> = emptyList()
     ): Result<Unit> {
         val cleanType = when (storyType) {
             "PHOTO" -> "PHOTO"
@@ -2385,8 +2478,13 @@ class MeraSukoonRepository(
             val firestore = requireDb()
             val ref = firestore.collection("stories").document(storyId)
             path = ref.path
+            val currentOwnerUid = auth.currentUser?.uid ?: uid
+            val cleanAllowedOwners = if (cleanVisibility == "FOLLOWERS") {
+                (cleanAllowed + allowedOwnerUids).filter { it.isNotBlank() }.distinct().take(400)
+            } else emptyList()
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
+                "ownerUid" to currentOwnerUid,
                 "authorName" to myProfile.nickname.ifBlank { "Dost" },
                 "authorUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
                 "authorAvatarIndex" to myProfile.avatarIndex,
@@ -2396,6 +2494,7 @@ class MeraSukoonRepository(
                 "bgStyleIndex" to safeBg,
                 "visibility" to cleanVisibility,
                 "allowedViewerIds" to cleanAllowed,
+                "allowedOwnerUids" to cleanAllowedOwners,
                 "viewerIds" to emptyList<String>(),
                 "likes" to emptyList<String>(),
                 "createdAtMs" to nowMs,
@@ -2842,7 +2941,7 @@ class MeraSukoonRepository(
 
     private suspend fun resolveSenderProfileForNotification(senderProfile: UserPublicProfile?): UserPublicProfile? {
         if (senderProfile != null && senderProfile.uniqueId.isNotBlank()) return senderProfile
-        val senderUid = auth.currentUser?.uid ?: return senderProfile
+        val senderUid = effectiveUidOrNull() ?: return senderProfile
         return runCatching {
             requireDb().collection("users").document(senderUid).get().await()
                 .toObject(UserPublicProfile::class.java)
@@ -2857,7 +2956,7 @@ class MeraSukoonRepository(
         body: String
     ) {
         if (isGuestMode || db == null) return
-        val senderUid = auth.currentUser?.uid ?: return
+        val senderUid = effectiveUidOrNull() ?: return
         if (targetUserId.isBlank() || targetUserId == senderUid) return
         runCatching {
             val resolved = resolveSenderProfileForNotification(senderProfile)
@@ -2951,7 +3050,7 @@ class MeraSukoonRepository(
 
     suspend fun markNotificationRead(notificationId: String) {
         if (isGuestMode || db == null || notificationId.isBlank()) return
-        val uid = auth.currentUser?.uid ?: return
+        val uid = effectiveUidOrNull() ?: return
         runCatching {
             requireDb().collection("notifications")
                 .document(uid)
@@ -2961,6 +3060,240 @@ class MeraSukoonRepository(
                 .await()
         }.onFailure { err ->
             Log.w(REPO_TAG, "Failed to mark notification $notificationId as read", err)
+        }
+    }
+
+    suspend fun createLinkedProfileForCurrentAccount(
+        nickname: String,
+        requestedUsername: String,
+        avatarIndex: Long = 0L,
+        avatarBase64: String? = null
+    ): Result<UserPublicProfile> {
+        if (db == null) return Result.failure(IllegalStateException("Firestore unavailable."))
+        val currentUser = auth.currentUser
+            ?: return Result.failure(IllegalStateException("User not authenticated."))
+        val authUid = currentUser.uid
+        val authEmail = currentUser.email.orEmpty().trim()
+        val authName = currentUser.displayName.orEmpty()
+
+        val trimmedNick = nickname.trim().take(30)
+        if (trimmedNick.length < 2) {
+            return Result.failure(IllegalArgumentException("Nickname kam se kam 2 letters ka hona chahiye."))
+        }
+        if (avatarIndex !in 0L..6L) {
+            return Result.failure(IllegalArgumentException("Invalid avatar selection."))
+        }
+        val normalized = normalizeCustomUsername(requestedUsername)
+        if (normalized.isFailure) {
+            return Result.failure(normalized.exceptionOrNull()!!)
+        }
+        val (targetDisplayId, targetKey) = normalized.getOrThrow()
+        val targetLowerKey = targetKey.lowercase()
+        val newProfileId = "${authUid}_${System.currentTimeMillis()}"
+        var path = "users/$newProfileId"
+
+        return try {
+            val firestore = requireDb()
+            val lookupRef = firestore.collection("unique_ids").document(targetKey)
+            val lookupSnap = lookupRef.get().await()
+            if (lookupSnap.exists()) {
+                return Result.failure(
+                    IllegalArgumentException("Yeh username '$targetDisplayId' pehle se kisi aur ne le rakha hai. Kripya koi doosra username chunein.")
+                )
+            }
+            val dupUsersSnap = runCatching {
+                firestore.collection("users")
+                    .whereEqualTo("usernameLower", targetLowerKey)
+                    .limit(5)
+                    .get()
+                    .await()
+            }.getOrNull()
+            if (dupUsersSnap != null && !dupUsersSnap.isEmpty) {
+                return Result.failure(
+                    IllegalArgumentException("Yeh username '$targetDisplayId' pehle se kisi aur ne le rakha hai. Kripya koi doosra username chunein.")
+                )
+            }
+
+            val userRef = firestore.collection("users").document(newProfileId)
+            val privateRef = userRef.collection("private").document("info")
+
+            firestore.runTransaction { tx ->
+                val newSnap = tx.get(lookupRef)
+                if (newSnap.exists()) {
+                    throw IllegalStateException(
+                        "Yeh username '$targetDisplayId' pehle se kisi aur ne le rakha hai. Kripya koi doosra username chunein."
+                    )
+                }
+                val createPayload = mutableMapOf<String, Any>(
+                    "userId" to newProfileId,
+                    "ownerUid" to authUid,
+                    "nickname" to trimmedNick,
+                    "nicknameLower" to trimmedNick.lowercase(),
+                    "uniqueId" to targetDisplayId,
+                    "usernameLower" to targetLowerKey,
+                    "avatarIndex" to avatarIndex,
+                    "online" to true,
+                    "lastSeenAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (authEmail.isNotBlank()) {
+                    createPayload["email"] = authEmail.take(200)
+                }
+                if (!avatarBase64.isNullOrBlank() && avatarBase64.length <= 360_000) {
+                    createPayload["avatarBase64"] = avatarBase64
+                }
+                tx.set(userRef, createPayload)
+
+                tx.set(
+                    privateRef,
+                    mapOf(
+                        "userId" to newProfileId,
+                        "email" to authEmail.take(200),
+                        "googleName" to authName.take(120),
+                        "blockedUserIds" to emptyList<String>(),
+                        "sukoonUnlocked" to false,
+                        "extraMessagesUnlocked" to false,
+                        "dailyAiCount" to 0L,
+                        "dailyAiDate" to todayDateString(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    lookupRef,
+                    mapOf(
+                        "userId" to newProfileId,
+                        "uniqueId" to targetDisplayId,
+                        "usernameLower" to targetLowerKey,
+                        "nickname" to trimmedNick,
+                        "nicknameLower" to trimmedNick.lowercase(),
+                        "avatarIndex" to avatarIndex,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            val newUsernameKey = com.example.auth.normalizeUsernameKey(targetDisplayId)
+            if (newUsernameKey.length >= 3 && authEmail.isNotBlank() &&
+                com.example.auth.hasPasswordProviderLinked(currentUser)
+            ) {
+                runCatching {
+                    com.example.auth.saveUsernameEmailMapping(
+                        db = firestore,
+                        rawUsername = newUsernameKey,
+                        uid = newProfileId,
+                        email = authEmail
+                    )
+                }
+            }
+
+            Result.success(
+                UserPublicProfile(
+                    id = newProfileId,
+                    userId = newProfileId,
+                    ownerUid = authUid,
+                    email = authEmail,
+                    nickname = trimmedNick,
+                    nicknameLower = trimmedNick.lowercase(),
+                    uniqueId = targetDisplayId,
+                    usernameLower = targetLowerKey,
+                    avatarIndex = avatarIndex,
+                    avatarBase64 = avatarBase64,
+                    online = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            Result.failure(e)
+        } catch (e: IllegalStateException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        suspend fun fetchLinkedProfilesForGoogleAccount(
+            db: FirebaseFirestore?,
+            email: String,
+            ownerUid: String
+        ): Result<List<UserPublicProfile>> {
+            if (db == null) return Result.success(emptyList())
+            val merged = LinkedHashMap<String, UserPublicProfile>()
+            return try {
+                val cleanEmail = email.trim()
+                if (cleanEmail.isNotBlank()) {
+                    runCatching {
+                        val byEmail = db.collection("users")
+                            .whereEqualTo("email", cleanEmail)
+                            .limit(20)
+                            .get()
+                            .await()
+                        byEmail.toObjects(
+                            UserPublicProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).forEach { profile ->
+                            val id = profile.userId.ifBlank { profile.id }
+                            if (id.isNotBlank()) merged[id] = profile
+                        }
+                    }
+                    val lowerEmail = cleanEmail.lowercase()
+                    if (lowerEmail != cleanEmail) {
+                        runCatching {
+                            val byLower = db.collection("users")
+                                .whereEqualTo("email", lowerEmail)
+                                .limit(20)
+                                .get()
+                                .await()
+                            byLower.toObjects(
+                                UserPublicProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            ).forEach { profile ->
+                                val id = profile.userId.ifBlank { profile.id }
+                                if (id.isNotBlank()) merged[id] = profile
+                            }
+                        }
+                    }
+                }
+                if (ownerUid.isNotBlank()) {
+                    runCatching {
+                        val byOwner = db.collection("users")
+                            .whereEqualTo("ownerUid", ownerUid)
+                            .limit(20)
+                            .get()
+                            .await()
+                        byOwner.toObjects(
+                            UserPublicProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).forEach { profile ->
+                            val id = profile.userId.ifBlank { profile.id }
+                            if (id.isNotBlank()) merged[id] = profile
+                        }
+                    }
+                    if (!merged.containsKey(ownerUid)) {
+                        runCatching {
+                            val primarySnap = db.collection("users").document(ownerUid).get().await()
+                            primarySnap.toObject(
+                                UserPublicProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )?.let { profile ->
+                                val id = profile.userId.ifBlank { profile.id }
+                                if (id.isNotBlank()) merged[id] = profile
+                            }
+                        }
+                    }
+                }
+                Result.success(merged.values.toList())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
         }
     }
 }

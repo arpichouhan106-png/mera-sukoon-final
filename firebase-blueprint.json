@@ -5,7 +5,9 @@
       "description": "Public non-PII profile shown to other chat users",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "userId": { "type": "string", "description": "Profile / Firebase Auth UID" },
+        "ownerUid": { "type": "string", "description": "Owning Firebase Auth UID for linked multi-ID profiles" },
+        "email": { "type": "string", "description": "Owner Google account email for linked ID discovery" },
         "nickname": { "type": "string", "description": "Display nickname or Dost_XXX" },
         "nicknameLower": { "type": "string", "description": "Lowercase nickname for case-insensitive search" },
         "uniqueId": { "type": "string", "description": "Shareable unique username/ID like @arpi_01 or #SUK4821" },
@@ -81,6 +83,7 @@
       "type": "object",
       "properties": {
         "participantIds": { "type": "array" },
+        "ownerUids": { "type": "array", "description": "Firebase Auth UIDs of participating profile owners" },
         "user1Id": { "type": "string" },
         "user1Name": { "type": "string" },
         "user1UniqueId": { "type": "string" },
@@ -171,6 +174,7 @@
       "type": "object",
       "properties": {
         "authorId": { "type": "string" },
+        "ownerUid": { "type": "string" },
         "authorName": { "type": "string" },
         "authorUniqueId": { "type": "string" },
         "authorAvatarIndex": { "type": "integer" },
@@ -197,6 +201,7 @@
         "bgStyleIndex": { "type": "integer" },
         "visibility": { "type": "string", "enum": ["EVERYONE", "FOLLOWERS"] },
         "allowedViewerIds": { "type": "array" },
+        "allowedOwnerUids": { "type": "array" },
         "viewerIds": { "type": "array" },
         "likes": { "type": "array" },
         "createdAtMs": { "type": "integer" },
