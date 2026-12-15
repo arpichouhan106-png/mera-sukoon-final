@@ -1088,10 +1088,7 @@ fun StoryViewerDialog(
 
     // Music Playback Controller (for Online tracks + Phone Audio Clips)
     val audioPlayer = remember { StoryAudioPlayerController(context) }
-    DisposableEffect(Unit) {
-        onDispose { audioPlayer.stop() }
-    }
-    LaunchedEffect(currentStory.id) {
+    DisposableEffect(currentStory.id) {
         val hasMusic = !currentStory.musicTitle.isNullOrBlank() ||
             !currentStory.musicUrl.isNullOrBlank() ||
             !currentStory.musicAudioBase64.isNullOrBlank()
@@ -1107,6 +1104,9 @@ fun StoryViewerDialog(
                 synthPresetIndex = matchingTrackIdx
             )
         } else {
+            audioPlayer.stop()
+        }
+        onDispose {
             audioPlayer.stop()
         }
     }

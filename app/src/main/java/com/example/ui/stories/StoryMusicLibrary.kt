@@ -2,8 +2,6 @@ package com.example.ui.stories
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -18,13 +16,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -41,14 +40,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,8 +66,6 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import kotlin.math.PI
-import kotlin.math.sin
 
 data class StoryMusicSelection(
     val title: String,
@@ -226,19 +227,17 @@ suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> = withConte
 }
 
 /**
- * Plays either a streamed online music URL (such as iTunes previewUrl), a local/Base64 audio clip,
- * or falls back smoothly to a built-in soothing ambient synth tone generator.
+ * Plays either a streamed online music URL (such as iTunes previewUrl) or a local/Base64 audio clip.
  * Supports Instagram-style `[startMs, startMs + durationMs]` segment seeking & looping + mute control.
  */
 class StoryAudioPlayerController(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
-    private var synthJob: Job? = null
     private var loopMonitorJob: Job? = null
-    private var audioTrack: AudioTrack? = null
     private var isCurrentlyPaused: Boolean = false
     private var isMuted: Boolean = false
     private var activeSeekMs: Int = 0
     private var activeLoopEndMs: Int = Int.MAX_VALUE
+    private var lastSeekTriggeredAtMs: Long = 0L
     private val scope = CoroutineScope(Dispatchers.Main)
 
     fun start(
@@ -247,7 +246,7 @@ class StoryAudioPlayerController(private val context: Context) {
         localUri: Uri? = null,
         startMs: Long = 0L,
         durationMs: Long = 15_000L,
-        synthPresetIndex: Int = 0,
+        @Suppress("UNUSED_PARAMETER") synthPresetIndex: Int = 0,
         onDurationKnown: ((Long) -> Unit)? = null
     ) {
         stop()
@@ -263,7 +262,6 @@ class StoryAudioPlayerController(private val context: Context) {
                         setup = { setDataSource(context, localUri) },
                         seekMs = cleanStart,
                         clipDurationMs = cleanDur,
-                        fallbackPreset = synthPresetIndex,
                         onDurationKnown = onDurationKnown
                     )
                 }
@@ -279,7 +277,6 @@ class StoryAudioPlayerController(private val context: Context) {
                         setup = { setDataSource(file.absolutePath) },
                         seekMs = 0,
                         clipDurationMs = cleanDur,
-                        fallbackPreset = synthPresetIndex,
                         onDurationKnown = onDurationKnown
                     )
                 }
@@ -288,16 +285,12 @@ class StoryAudioPlayerController(private val context: Context) {
                         setup = { setDataSource(streamUrl) },
                         seekMs = cleanStart,
                         clipDurationMs = cleanDur,
-                        fallbackPreset = synthPresetIndex,
                         onDurationKnown = onDurationKnown
                     )
                 }
-                else -> {
-                    startAmbientSynth(synthPresetIndex)
-                }
             }
         } catch (_: Exception) {
-            startAmbientSynth(synthPresetIndex)
+            stop()
         }
     }
 
@@ -314,6 +307,7 @@ class StoryAudioPlayerController(private val context: Context) {
             val safeSeek = if (total > 1000) cleanStart.coerceIn(0, (total - 1000).coerceAtLeast(0)) else cleanStart
             activeSeekMs = safeSeek
             activeLoopEndMs = if (total > 0) (safeSeek + cleanDur).coerceAtMost(total) else (safeSeek + cleanDur)
+            lastSeekTriggeredAtMs = System.currentTimeMillis()
             mp.seekTo(safeSeek)
             if (isCurrentlyPaused) {
                 isCurrentlyPaused = false
@@ -326,16 +320,15 @@ class StoryAudioPlayerController(private val context: Context) {
         isMuted = muted
         val vol = if (muted) 0f else 1f
         runCatching { mediaPlayer?.setVolume(vol, vol) }
-        runCatching { audioTrack?.setVolume(vol) }
     }
 
     private fun playWithMediaPlayer(
         setup: MediaPlayer.() -> Unit,
         seekMs: Int,
         clipDurationMs: Int,
-        fallbackPreset: Int,
         onDurationKnown: ((Long) -> Unit)?
     ) {
+        isCurrentlyPaused = false
         val player = MediaPlayer()
         mediaPlayer = player
         activeSeekMs = seekMs
@@ -343,11 +336,10 @@ class StoryAudioPlayerController(private val context: Context) {
         var prepared = false
 
         val fallbackTimer = scope.launch {
-            delay(3600L)
+            delay(15000L)
             if (!prepared && mediaPlayer === player) {
                 runCatching { player.release() }
                 mediaPlayer = null
-                startAmbientSynth(fallbackPreset)
             }
         }
 
@@ -369,6 +361,7 @@ class StoryAudioPlayerController(private val context: Context) {
             activeSeekMs = safeSeek
             activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(totalDur)
             if (safeSeek > 0) {
+                lastSeekTriggeredAtMs = System.currentTimeMillis()
                 runCatching { mp.seekTo(safeSeek) }
             }
             if (!isCurrentlyPaused) {
@@ -381,7 +374,6 @@ class StoryAudioPlayerController(private val context: Context) {
             loopMonitorJob?.cancel()
             runCatching { mp.release() }
             if (mediaPlayer === mp) mediaPlayer = null
-            startAmbientSynth(fallbackPreset)
             true
         }
         try {
@@ -391,7 +383,6 @@ class StoryAudioPlayerController(private val context: Context) {
             fallbackTimer.cancel()
             runCatching { player.release() }
             mediaPlayer = null
-            startAmbientSynth(fallbackPreset)
         }
     }
 
@@ -399,86 +390,21 @@ class StoryAudioPlayerController(private val context: Context) {
         loopMonitorJob?.cancel()
         loopMonitorJob = scope.launch {
             while (isActive && mediaPlayer === mp) {
-                delay(120L)
+                delay(150L)
                 if (!isCurrentlyPaused) {
                     runCatching {
                         if (mp.isPlaying) {
                             val pos = mp.currentPosition
-                            if (pos >= activeLoopEndMs || (activeSeekMs > 500 && pos < activeSeekMs - 500)) {
+                            val nowMs = System.currentTimeMillis()
+                            val pastEnd = pos >= activeLoopEndMs
+                            val beforeStart = activeSeekMs > 800 && pos < activeSeekMs - 800 && (nowMs - lastSeekTriggeredAtMs > 900L)
+                            if (pastEnd || beforeStart) {
+                                lastSeekTriggeredAtMs = nowMs
                                 mp.seekTo(activeSeekMs)
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-
-    private fun startAmbientSynth(presetIndex: Int) {
-        synthJob?.cancel()
-        val sampleRate = 22050
-        val chords = when (presetIndex % 4) {
-            0 -> arrayOf(doubleArrayOf(261.63, 329.63, 392.00), doubleArrayOf(220.00, 261.63, 329.63))
-            1 -> arrayOf(doubleArrayOf(293.66, 369.99, 440.00), doubleArrayOf(246.94, 293.66, 369.99))
-            2 -> arrayOf(doubleArrayOf(246.94, 311.13, 392.00), doubleArrayOf(196.00, 246.94, 329.63))
-            else -> arrayOf(doubleArrayOf(220.00, 277.18, 329.63), doubleArrayOf(174.61, 220.00, 261.63))
-        }
-        synthJob = scope.launch(Dispatchers.IO) {
-            val minBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
-
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBuf)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-            audioTrack = track
-            runCatching {
-                track.setVolume(if (isMuted) 0f else 1f)
-                track.play()
-            }
-
-            val chunkSamples = 1024
-            val buffer = ShortArray(chunkSamples)
-            var sampleOffset = 0L
-            while (isActive) {
-                if (isCurrentlyPaused || isMuted) {
-                    delay(80L)
-                    continue
-                }
-                val chordIdx = ((sampleOffset / (sampleRate * 3L)) % chords.size).toInt()
-                val freqs = chords[chordIdx]
-                for (i in 0 until chunkSamples) {
-                    val t = (sampleOffset + i).toDouble() / sampleRate.toDouble()
-                    val env = 0.72 + 0.28 * sin(2.0 * PI * 0.25 * t)
-                    var wave = 0.0
-                    for (f in freqs) {
-                        wave += sin(2.0 * PI * f * t)
-                    }
-                    val sample = (wave / freqs.size) * env * 0.28 * Short.MAX_VALUE
-                    buffer[i] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                }
-                sampleOffset += chunkSamples
-                runCatching { track.write(buffer, 0, chunkSamples) }
-            }
-            runCatching {
-                track.stop()
-                track.release()
             }
         }
     }
@@ -498,16 +424,6 @@ class StoryAudioPlayerController(private val context: Context) {
     fun stop() {
         loopMonitorJob?.cancel()
         loopMonitorJob = null
-        synthJob?.cancel()
-        synthJob = null
-        audioTrack?.let { tr ->
-            runCatching {
-                tr.pause()
-                tr.flush()
-                tr.release()
-            }
-        }
-        audioTrack = null
         mediaPlayer?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()
@@ -664,13 +580,8 @@ fun StoryMusicPickerSheet(
     var playingTrackId by remember { mutableStateOf<String?>(null) }
     var isPausedPreview by remember { mutableStateOf(false) }
 
-    // Unified Instagram-style Trimmer Target (Online OR Local Phone Track)
+    // Unified Instagram-style Full-Screen Trimmer Target (Online OR Local Phone Track)
     var trimTarget by remember { mutableStateOf<ActiveTrimTarget?>(null) }
-    var trimStartMs by remember { mutableLongStateOf(currentSelection?.startMs ?: 0L) }
-    var trimClipSec by remember {
-        mutableIntStateOf(((currentSelection?.durationMs ?: 15_000L) / 1000L).toInt().coerceIn(5, 30))
-    }
-    var isConfirmingTrim by remember { mutableStateOf(false) }
 
     // Live debounced iTunes Search API call
     LaunchedEffect(searchQuery) {
@@ -694,539 +605,193 @@ fun StoryMusicPickerSheet(
         isSearchingOnline = false
     }
 
-    fun startTrimmingTarget(target: ActiveTrimTarget, initialStartMs: Long = 0L, initialClipSec: Int = 15) {
-        val cappedClipSec = initialClipSec.coerceIn(5, ((target.totalDurationMs / 1000L).toInt()).coerceIn(5, 30))
-        val maxStart = (target.totalDurationMs - cappedClipSec * 1000L).coerceAtLeast(0L)
-        val safeStart = initialStartMs.coerceIn(0L, maxStart)
-
-        trimTarget = target
-        trimClipSec = cappedClipSec
-        trimStartMs = safeStart
-        playingTrackId = target.id
-        isPausedPreview = false
-
-        player.start(
-            streamUrl = target.streamUrl,
-            audioBase64 = null,
-            localUri = target.localUri,
-            startMs = safeStart,
-            durationMs = cappedClipSec * 1000L,
-            synthPresetIndex = target.synthPresetIndex,
-            onDurationKnown = { realDur ->
-                if (trimTarget?.id == target.id && realDur > 3_000L && realDur != target.totalDurationMs) {
-                    trimTarget = trimTarget?.copy(totalDurationMs = realDur)
-                }
-            }
-        )
-    }
-
     // Zero-permission OpenDocument picker per Google Play Policy
     val phoneAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            player.stop()
+            playingTrackId = null
             scope.launch {
                 val meta = inspectLocalAudioUri(context, uri)
-                val defaultClipSec = ((meta.durationMs / 1000L).toInt()).coerceIn(5, 30).coerceAtMost(15)
-                startTrimmingTarget(
-                    target = ActiveTrimTarget(
-                        id = "local_${uri.hashCode()}",
-                        title = meta.title,
-                        artist = meta.artist,
-                        coverUrl = null,
-                        streamUrl = null,
-                        localUri = uri,
-                        totalDurationMs = meta.durationMs,
-                        synthPresetIndex = 0
-                    ),
-                    initialStartMs = 0L,
-                    initialClipSec = defaultClipSec
+                trimTarget = ActiveTrimTarget(
+                    id = "local_${uri.hashCode()}",
+                    title = meta.title,
+                    artist = meta.artist,
+                    coverUrl = null,
+                    streamUrl = null,
+                    localUri = uri,
+                    totalDurationMs = meta.durationMs,
+                    synthPresetIndex = 0
                 )
             }
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = {
-            player.stop()
-            onDismiss()
-        },
-        containerColor = Color(0xFF131A1E),
-        contentColor = Color.White
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    if (trimTarget == null) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                player.stop()
+                onDismiss()
+            },
+            containerColor = Color(0xFF131A1E),
+            contentColor = Color.White
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF26A69A))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Add Story Music 🎵",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-                if (currentSelection != null) {
-                    TextButton(
-                        onClick = {
-                            player.stop()
-                            onSelectMusic(null)
-                            onDismiss()
-                        }
-                    ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF8A80), modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Remove", color = Color(0xFFFF8A80))
-                    }
-                }
-            }
-
-            // Live Online Song Search Bar (iTunes Search API)
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search songs, artists, or mood...", color = Color.White.copy(alpha = 0.55f)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f)) },
-                trailingIcon = {
-                    if (isSearchingOnline) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF26A69A))
-                    } else if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White)
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedBorderColor = Color(0xFF26A69A),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
-                ),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("music_search_input")
-            )
-
-            // Instagram-Style Audio Trim & Preview Scrubber Card (shown whenever any song is selected to trim)
-            trimTarget?.let { target ->
-                val clipMs = (trimClipSec * 1000L).coerceIn(5_000L, target.totalDurationMs.coerceAtLeast(5_000L))
-                val maxStartMs = (target.totalDurationMs - clipMs).coerceAtLeast(0L)
-                val safeStartMs = trimStartMs.coerceIn(0L, maxStartMs)
-                val endMs = (safeStartMs + clipMs).coerceAtMost(target.totalDurationMs)
-                val isPlayingThis = playingTrackId == target.id && !isPausedPreview
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF1A302E),
-                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFF26A69A)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("music_trimmer_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            AlbumCoverArt(coverUrl = target.coverUrl, size = 46.dp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = target.title,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${target.artist} • ${formatMusicTime(safeStartMs)} – ${formatMusicTime(endMs)}",
-                                    color = Color(0xFF80CBC4),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (playingTrackId != target.id) {
-                                        playingTrackId = target.id
-                                        isPausedPreview = false
-                                        player.start(
-                                            streamUrl = target.streamUrl,
-                                            audioBase64 = null,
-                                            localUri = target.localUri,
-                                            startMs = safeStartMs,
-                                            durationMs = clipMs,
-                                            synthPresetIndex = target.synthPresetIndex
-                                        )
-                                    } else {
-                                        val nextPaused = !isPausedPreview
-                                        isPausedPreview = nextPaused
-                                        player.setPaused(nextPaused)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF26A69A))
-                            ) {
-                                Icon(
-                                    imageVector = if (isPlayingThis) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isPlayingThis) "Pause Preview" else "Play Preview",
-                                    tint = Color.White
-                                )
-                            }
-                        }
-
-                        // Waveform Scrubber Highlight Indicator
-                        val startFraction = if (target.totalDurationMs > 0L) safeStartMs.toFloat() / target.totalDurationMs.toFloat() else 0f
-                        val endFraction = if (target.totalDurationMs > 0L) endMs.toFloat() / target.totalDurationMs.toFloat() else 1f
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            WAVEFORM_HEIGHTS.forEachIndexed { idx, ratio ->
-                                val barPos = idx.toFloat() / (WAVEFORM_HEIGHTS.size - 1).coerceAtLeast(1)
-                                val inWindow = barPos in startFraction..endFraction
-                                Box(
-                                    modifier = Modifier
-                                        .width(4.dp)
-                                        .fillMaxHeight(ratio)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(if (inWindow) Color(0xFF26A69A) else Color.White.copy(alpha = 0.25f))
-                                )
-                            }
-                        }
-
-                        // Draggable Start-Time Slider
-                        if (maxStartMs > 0L) {
-                            Column {
-                                Slider(
-                                    value = safeStartMs.toFloat(),
-                                    onValueChange = { nextVal ->
-                                        trimStartMs = nextVal.toLong().coerceIn(0L, maxStartMs)
-                                    },
-                                    valueRange = 0f..maxStartMs.toFloat(),
-                                    onValueChangeFinished = {
-                                        isPausedPreview = false
-                                        if (playingTrackId == target.id) {
-                                            player.updateTrimWindow(trimStartMs, clipMs)
-                                        } else {
-                                            playingTrackId = target.id
-                                            player.start(
-                                                streamUrl = target.streamUrl,
-                                                audioBase64 = null,
-                                                localUri = target.localUri,
-                                                startMs = trimStartMs,
-                                                durationMs = clipMs,
-                                                synthPresetIndex = target.synthPresetIndex
-                                            )
-                                        }
-                                    },
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFF80CBC4),
-                                        activeTrackColor = Color(0xFF26A69A),
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("music_trim_slider")
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Start: ${formatMusicTime(safeStartMs)}",
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        fontSize = 11.sp
-                                    )
-                                    Text(
-                                        text = "End: ${formatMusicTime(endMs)} / ${formatMusicTime(target.totalDurationMs)}",
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        // Clip Duration Selector (10s / 15s / 20s / 30s) + Done Button
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val maxPossibleSec = (target.totalDurationMs / 1000L).toInt().coerceIn(5, 30)
-                            listOf(10, 15, 20, 30).filter { it <= maxPossibleSec || it == 15 }.forEach { sec ->
-                                val actualSec = sec.coerceAtMost(maxPossibleSec)
-                                val selected = trimClipSec == actualSec
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.12f),
-                                    modifier = Modifier.clickable {
-                                        trimClipSec = actualSec
-                                        val nextMaxStart = (target.totalDurationMs - actualSec * 1000L).coerceAtLeast(0L)
-                                        trimStartMs = trimStartMs.coerceIn(0L, nextMaxStart)
-                                        isPausedPreview = false
-                                        player.updateTrimWindow(trimStartMs, actualSec * 1000L)
-                                    }
-                                ) {
-                                    Text(
-                                        text = "${actualSec}s",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.weight(1f))
-                            Button(
-                                onClick = {
-                                    if (isConfirmingTrim) return@Button
-                                    if (target.localUri != null) {
-                                        isConfirmingTrim = true
-                                        scope.launch {
-                                            val b64 = extractTrimmedPhoneAudioBase64(
-                                                context = context,
-                                                uri = target.localUri,
-                                                startMs = safeStartMs,
-                                                clipDurationMs = clipMs
-                                            )
-                                            isConfirmingTrim = false
-                                            player.stop()
-                                            onSelectMusic(
-                                                StoryMusicSelection(
-                                                    title = target.title,
-                                                    artist = target.artist,
-                                                    coverUrl = null,
-                                                    audioBase64 = b64,
-                                                    startMs = safeStartMs,
-                                                    durationMs = clipMs,
-                                                    synthPresetIndex = 0
-                                                )
-                                            )
-                                            onDismiss()
-                                        }
-                                    } else {
-                                        player.stop()
-                                        onSelectMusic(
-                                            StoryMusicSelection(
-                                                title = target.title,
-                                                artist = target.artist,
-                                                coverUrl = target.coverUrl,
-                                                streamUrl = target.streamUrl,
-                                                startMs = safeStartMs,
-                                                durationMs = clipMs,
-                                                synthPresetIndex = target.synthPresetIndex
-                                            )
-                                        )
-                                        onDismiss()
-                                    }
-                                },
-                                enabled = !isConfirmingTrim,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069)),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("music_trim_done_button")
-                            ) {
-                                if (isConfirmingTrim) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                                } else {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Done", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Pick Song from Phone 📁 (Zero-permission OpenDocument)
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1F2C34),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { phoneAudioLauncher.launch(arrayOf("audio/*")) }
-                    .testTag("pick_phone_music_button")
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(Color(0xFF008069), Color(0xFF26C6DA)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color.White)
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF26A69A))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Pick Song from Phone 📁",
+                            text = "Add Story Music 🎵",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodyMedium
+                            color = Color.White
                         )
-                        Text(
-                            text = "Phone ki koi bhi audio chunein",
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                    }
+                    if (currentSelection != null) {
+                        TextButton(
+                            onClick = {
+                                player.stop()
+                                onSelectMusic(null)
+                                onDismiss()
+                            }
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF8A80), modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Remove", color = Color(0xFFFF8A80))
+                        }
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (searchQuery.isBlank()) "Trending Songs & Moods ✨" else "Search Results 🎵",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFF80CBC4),
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Tap song to Open Trimmer",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.6f)
-                )
-            }
-
-            if (onlineTracks.isEmpty() && !isSearchingOnline) {
-                Box(
+                // Live Online Song Search Bar (iTunes Search API)
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search songs, artists, or mood...", color = Color.White.copy(alpha = 0.55f)) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f)) },
+                    trailingIcon = {
+                        if (isSearchingOnline) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF26A69A))
+                        } else if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.White)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF26A69A),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center
+                        .testTag("music_search_input")
+                )
+
+                // Pick Song from Phone 📁 (Zero-permission OpenDocument)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF1F2C34),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { phoneAudioLauncher.launch(arrayOf("audio/*")) }
+                        .testTag("pick_phone_music_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(Color(0xFF008069), Color(0xFF26C6DA)))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color.White)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pick Song from Phone 📁",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Phone ki koi bhi audio chunein",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Koi gaana nahi mila. Doosra naam ya artist search karein.",
-                        color = Color.White.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.bodySmall
+                        text = if (searchQuery.isBlank()) "Trending Songs & Moods ✨" else "Search Results 🎵",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFF80CBC4),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap song to trim",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.6f)
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(onlineTracks, key = { it.id }) { track ->
-                        val isPlaying = playingTrackId == track.id && !isPausedPreview
-                        val isPreviouslySelected = currentSelection?.title == track.title
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isPreviouslySelected) Color(0xFF004D40) else Color(0xFF1F2C34),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    player.stop()
-                                    trimTarget = ActiveTrimTarget(
-                                        id = track.id,
-                                        title = track.title,
-                                        artist = track.artist,
-                                        coverUrl = track.coverUrl,
-                                        streamUrl = track.streamUrl,
-                                        localUri = null,
-                                        totalDurationMs = track.totalDurationMs,
-                                        synthPresetIndex = track.synthPresetIndex
-                                    )
-                                }
-                                .testTag("music_track_${track.id}")
-                        ) {
-                            Row(
+
+                if (onlineTracks.isEmpty() && !isSearchingOnline) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Koi gaana nahi mila. Doosra naam ya artist search karein.",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(onlineTracks, key = { it.id }) { track ->
+                            val isPlaying = playingTrackId == track.id && !isPausedPreview
+                            val isPreviouslySelected = currentSelection?.title == track.title
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isPreviouslySelected) Color(0xFF004D40) else Color(0xFF1F2C34),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    AlbumCoverArt(coverUrl = track.coverUrl, size = 44.dp)
-                                    IconButton(
-                                        onClick = {
-                                            if (playingTrackId == track.id) {
-                                                val nextPaused = !isPausedPreview
-                                                isPausedPreview = nextPaused
-                                                player.setPaused(nextPaused)
-                                            } else {
-                                                playingTrackId = track.id
-                                                isPausedPreview = false
-                                                player.start(
-                                                    streamUrl = track.streamUrl,
-                                                    audioBase64 = null,
-                                                    startMs = 0L,
-                                                    durationMs = 30_000L,
-                                                    synthPresetIndex = track.synthPresetIndex
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.Black.copy(alpha = if (isPlaying) 0.55f else 0.30f))
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = if (isPlaying) "Pause ${track.title}" else "Play ${track.title}",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${track.artist} • ${track.mood}",
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                FilledTonalButton(
-                                    onClick = {
+                                    .clickable {
                                         player.stop()
+                                        playingTrackId = null
                                         trimTarget = ActiveTrimTarget(
                                             id = track.id,
                                             title = track.title,
@@ -1237,16 +802,92 @@ fun StoryMusicPickerSheet(
                                             totalDurationMs = track.totalDurationMs,
                                             synthPresetIndex = track.synthPresetIndex
                                         )
-                                    },
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = Color(0xFF26A69A),
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    }
+                                    .testTag("music_track_${track.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Select", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        AlbumCoverArt(coverUrl = track.coverUrl, size = 44.dp)
+                                        IconButton(
+                                            onClick = {
+                                                if (playingTrackId == track.id) {
+                                                    val nextPaused = !isPausedPreview
+                                                    isPausedPreview = nextPaused
+                                                    player.setPaused(nextPaused)
+                                                } else {
+                                                    playingTrackId = track.id
+                                                    isPausedPreview = false
+                                                    player.start(
+                                                        streamUrl = track.streamUrl,
+                                                        audioBase64 = null,
+                                                        startMs = 0L,
+                                                        durationMs = 30_000L,
+                                                        synthPresetIndex = track.synthPresetIndex
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.Black.copy(alpha = if (isPlaying) 0.55f else 0.30f))
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = if (isPlaying) "Pause ${track.title}" else "Play ${track.title}",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${track.artist} • ${track.mood}",
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    FilledTonalButton(
+                                        onClick = {
+                                            player.stop()
+                                            playingTrackId = null
+                                            trimTarget = ActiveTrimTarget(
+                                                id = track.id,
+                                                title = track.title,
+                                                artist = track.artist,
+                                                coverUrl = track.coverUrl,
+                                                streamUrl = track.streamUrl,
+                                                localUri = null,
+                                                totalDurationMs = track.totalDurationMs,
+                                                synthPresetIndex = track.synthPresetIndex
+                                            )
+                                        },
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = Color(0xFF26A69A),
+                                            contentColor = Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Select", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -1258,32 +899,43 @@ fun StoryMusicPickerSheet(
 
     // Full-Screen Instagram-Style Music Trimmer Overlay
     trimTarget?.let { target ->
-        InstagramFullTrimmerOverlay(
-            target = target,
-            initialStartMs = currentSelection?.startMs ?: 0L,
-            initialClipSec = ((currentSelection?.durationMs ?: 15_000L) / 1000L).toInt().coerceIn(5, 30),
-            onCancel = {
+        Dialog(
+            onDismissRequest = {
                 player.stop()
                 trimTarget = null
             },
-            onDone = { finalStartMs, finalClipMs, extractedAudioBase64 ->
-                player.stop()
-                onSelectMusic(
-                    StoryMusicSelection(
-                        title = target.title,
-                        artist = target.artist,
-                        coverUrl = target.coverUrl,
-                        streamUrl = target.streamUrl,
-                        audioBase64 = extractedAudioBase64,
-                        startMs = finalStartMs,
-                        durationMs = finalClipMs,
-                        synthPresetIndex = target.synthPresetIndex
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            InstagramFullTrimmerOverlay(
+                target = target,
+                initialStartMs = if (currentSelection?.title == target.title) currentSelection.startMs else 0L,
+                initialClipSec = ((currentSelection?.durationMs ?: 15_000L) / 1000L).toInt().coerceIn(5, 30),
+                onCancel = {
+                    player.stop()
+                    trimTarget = null
+                },
+                onDone = { finalStartMs, finalClipMs, extractedAudioBase64 ->
+                    player.stop()
+                    onSelectMusic(
+                        StoryMusicSelection(
+                            title = target.title,
+                            artist = target.artist,
+                            coverUrl = target.coverUrl,
+                            streamUrl = target.streamUrl,
+                            audioBase64 = extractedAudioBase64,
+                            startMs = finalStartMs,
+                            durationMs = finalClipMs,
+                            synthPresetIndex = target.synthPresetIndex
+                        )
                     )
-                )
-                trimTarget = null
-                onDismiss()
-            }
-        )
+                    trimTarget = null
+                    onDismiss()
+                }
+            )
+        }
     }
 }
 
@@ -1297,32 +949,48 @@ fun InstagramFullTrimmerOverlay(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val player = remember { StoryAudioPlayerController(context) }
+    val density = LocalDensity.current
+    val audioController = remember { StoryAudioPlayerController(context) }
 
-    var trimStartMs by remember { mutableLongStateOf(initialStartMs) }
-    var trimClipSec by remember { mutableIntStateOf(initialClipSec.coerceIn(5, 30)) }
-    var isPlaying by remember { mutableStateOf(true) }
+    var resolvedTotalDurationMs by remember(target.id) {
+        mutableLongStateOf(target.totalDurationMs.coerceAtLeast(5_000L))
+    }
+    var trimStartMs by remember(target.id) { mutableLongStateOf(initialStartMs.coerceAtLeast(0L)) }
+    var trimClipSec by remember(target.id) { mutableIntStateOf(initialClipSec.coerceIn(5, 30)) }
+    var isPlaying by remember(target.id) { mutableStateOf(true) }
     var isConfirming by remember { mutableStateOf(false) }
     var musicOnlyMode by remember { mutableStateOf(true) }
 
-    val clipMs = (trimClipSec * 1000L).coerceIn(5_000L, target.totalDurationMs.coerceAtLeast(5_000L))
-    val maxStartMs = (target.totalDurationMs - clipMs).coerceAtLeast(0L)
+    val clipMs = (trimClipSec * 1000L).coerceIn(5_000L, resolvedTotalDurationMs.coerceAtLeast(5_000L))
+    val maxStartMs = (resolvedTotalDurationMs - clipMs).coerceAtLeast(0L)
     val safeStartMs = trimStartMs.coerceIn(0L, maxStartMs)
-    val endMs = (safeStartMs + clipMs).coerceAtMost(target.totalDurationMs)
+    val endMs = (safeStartMs + clipMs).coerceAtMost(resolvedTotalDurationMs)
 
-    DisposableEffect(target.id) {
-        player.start(
+    val currentTrimStartMs by rememberUpdatedState(safeStartMs)
+    val currentMaxStartMs by rememberUpdatedState(maxStartMs)
+    val currentClipMs by rememberUpdatedState(clipMs)
+
+    DisposableEffect(target.id, target.streamUrl, target.localUri) {
+        audioController.start(
             streamUrl = target.streamUrl,
             audioBase64 = null,
             localUri = target.localUri,
             startMs = safeStartMs,
             durationMs = clipMs,
-            synthPresetIndex = target.synthPresetIndex
+            synthPresetIndex = target.synthPresetIndex,
+            onDurationKnown = { realDur ->
+                if (realDur > 3_000L) {
+                    resolvedTotalDurationMs = realDur
+                }
+            }
         )
-        onDispose { player.stop() }
+        onDispose { audioController.stop() }
     }
 
-    BackHandler { onCancel() }
+    BackHandler {
+        audioController.stop()
+        onCancel()
+    }
 
     Box(
         modifier = Modifier
@@ -1350,7 +1018,7 @@ fun InstagramFullTrimmerOverlay(
                 ) {
                     TextButton(
                         onClick = {
-                            player.stop()
+                            audioController.stop()
                             onCancel()
                         },
                         modifier = Modifier.testTag("trimmer_top_cancel")
@@ -1360,10 +1028,11 @@ fun InstagramFullTrimmerOverlay(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                     ) {
-                        AlbumCoverArt(coverUrl = target.coverUrl, size = 30.dp)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        AlbumCoverArt(coverUrl = target.coverUrl, size = 32.dp)
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = target.title,
                                 color = Color.White,
@@ -1395,7 +1064,7 @@ fun InstagramFullTrimmerOverlay(
                                     )
                                 }
                                 isConfirming = false
-                                player.stop()
+                                audioController.stop()
                                 onDone(safeStartMs, clipMs, audioB64)
                             }
                         },
@@ -1425,7 +1094,10 @@ fun InstagramFullTrimmerOverlay(
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = Color(0xFF131A1E),
-                    border = BorderStroke(1.5.dp, Brush.linearGradient(listOf(Color(0xFFFFB300), Color(0xFFFF7043), Color(0xFF26C6DA)))),
+                    border = BorderStroke(
+                        1.5.dp,
+                        Brush.linearGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF2D7A), Color(0xFF9C27B0)))
+                    ),
                     tonalElevation = 8.dp,
                     modifier = Modifier
                         .size(280.dp)
@@ -1461,12 +1133,15 @@ fun InstagramFullTrimmerOverlay(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Brush.verticalGradient(listOf(Color(0xFF4A148C), Color(0xFFAD1457))), RoundedCornerShape(16.dp))
+                                        .background(
+                                            Brush.verticalGradient(listOf(Color(0xFF4A148C), Color(0xFFAD1457))),
+                                            RoundedCornerShape(16.dp)
+                                        )
                                         .padding(16.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "♪ ${target.title} • ${formatMusicTime(safeStartMs)} – ${formatMusicTime(endMs)} ✨",
+                                        text = "♪ ${target.title} • ${formatMusicTime(safeStartMs)} - ${formatMusicTime(endMs)} ✨",
                                         color = Color.White,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
@@ -1479,7 +1154,7 @@ fun InstagramFullTrimmerOverlay(
                 }
             }
 
-            // 3. Bottom Controls & Draggable Timeline (Max 30s Waveform Scrubber)
+            // 3. Bottom Controls & Instagram-Style Full-Timeline Draggable Waveform (Max 30s)
             Surface(
                 color = Color(0xFF0F151A),
                 modifier = Modifier.fillMaxWidth()
@@ -1490,7 +1165,7 @@ fun InstagramFullTrimmerOverlay(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Style & Toggle Buttons (🚫, Aa, AI, Aa)
+                    // Style toggles & Clip Duration Pills (10s, 15s, 20s, 30s)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1517,10 +1192,9 @@ fun InstagramFullTrimmerOverlay(
                             }
                         }
 
-                        // Clip Duration Selector Pills (10s, 15s, 20s, 30s)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val maxPossibleSec = (target.totalDurationMs / 1000L).toInt().coerceIn(5, 30)
-                            listOf(10, 15, 20, 30).filter { it <= maxPossibleSec || it == 15 }.forEach { sec ->
+                            val maxPossibleSec = (resolvedTotalDurationMs / 1000L).toInt().coerceIn(5, 30)
+                            listOf(10, 15, 20, 30).filter { it <= maxPossibleSec || it == 15 }.distinct().forEach { sec ->
                                 val actualSec = sec.coerceAtMost(maxPossibleSec)
                                 val selected = trimClipSec == actualSec
                                 Surface(
@@ -1528,9 +1202,12 @@ fun InstagramFullTrimmerOverlay(
                                     color = if (selected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.12f),
                                     modifier = Modifier.clickable {
                                         trimClipSec = actualSec
-                                        val nextMaxStart = (target.totalDurationMs - actualSec * 1000L).coerceAtLeast(0L)
-                                        trimStartMs = trimStartMs.coerceIn(0L, nextMaxStart)
-                                        player.updateTrimWindow(trimStartMs, actualSec * 1000L)
+                                        val nextClipMs = actualSec * 1000L
+                                        val nextMaxStart = (resolvedTotalDurationMs - nextClipMs).coerceAtLeast(0L)
+                                        val nextStart = trimStartMs.coerceIn(0L, nextMaxStart)
+                                        trimStartMs = nextStart
+                                        isPlaying = true
+                                        audioController.updateTrimWindow(nextStart, nextClipMs)
                                     }
                                 ) {
                                     Text(
@@ -1545,76 +1222,153 @@ fun InstagramFullTrimmerOverlay(
                         }
                     }
 
-                    // Waveform with colorful gradient border window & interactive Slider
-                    val startFraction = if (target.totalDurationMs > 0L) safeStartMs.toFloat() / target.totalDurationMs.toFloat() else 0f
-                    val endFraction = if (target.totalDurationMs > 0L) endMs.toFloat() / target.totalDurationMs.toFloat() else 1f
+                    // Full-Timeline Draggable Waveform with Colorful Gradient Selection Box (Yellow-Pink-Purple)
+                    val windowFraction = (clipMs.toFloat() / resolvedTotalDurationMs.toFloat()).coerceIn(0.12f, 1f)
+                    val startFraction = if (maxStartMs > 0L) {
+                        (safeStartMs.toFloat() / resolvedTotalDurationMs.toFloat()).coerceIn(0f, (1f - windowFraction).coerceAtLeast(0f))
+                    } else 0f
+                    val endFraction = (startFraction + windowFraction).coerceAtMost(1f)
+                    val selectionBrush = Brush.linearGradient(
+                        listOf(Color(0xFFFFD54F), Color(0xFFFF2D7A), Color(0xFF9C27B0))
+                    )
 
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF1F2C34))
-                            .border(1.5.dp, Brush.linearGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF2D55), Color(0xFF26C6DA))), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF1A242B))
+                            .testTag("instagram_trimmer_slider")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        val containerMaxWidth = maxWidth
+                        val totalWidthPx = with(density) { containerMaxWidth.toPx() }.coerceAtLeast(1f)
+                        val windowWidthPx = (totalWidthPx * windowFraction).coerceAtLeast(1f)
+                        val draggableSpanPx = (totalWidthPx - windowWidthPx).coerceAtLeast(0f)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(target.id, draggableSpanPx, maxStartMs) {
+                                    detectTapGestures { offset ->
+                                        if (currentMaxStartMs <= 0L || draggableSpanPx <= 0f) return@detectTapGestures
+                                        val targetLeftPx = (offset.x - windowWidthPx / 2f).coerceIn(0f, draggableSpanPx)
+                                        val newStartMs = ((targetLeftPx / draggableSpanPx) * currentMaxStartMs.toFloat())
+                                            .toLong()
+                                            .coerceIn(0L, currentMaxStartMs)
+                                        trimStartMs = newStartMs
+                                        isPlaying = true
+                                        audioController.updateTrimWindow(newStartMs, currentClipMs)
+                                    }
+                                }
+                                .pointerInput(target.id, draggableSpanPx, maxStartMs) {
+                                    var dragLeftPx = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            dragLeftPx = if (currentMaxStartMs > 0L) {
+                                                (currentTrimStartMs.toFloat() / currentMaxStartMs.toFloat()) * draggableSpanPx
+                                            } else 0f
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            if (currentMaxStartMs <= 0L || draggableSpanPx <= 0f) return@detectHorizontalDragGestures
+                                            dragLeftPx = (dragLeftPx + dragAmount).coerceIn(0f, draggableSpanPx)
+                                            val newStartMs = ((dragLeftPx / draggableSpanPx) * currentMaxStartMs.toFloat())
+                                                .toLong()
+                                                .coerceIn(0L, currentMaxStartMs)
+                                            if (newStartMs != trimStartMs) {
+                                                trimStartMs = newStartMs
+                                                isPlaying = true
+                                                audioController.updateTrimWindow(newStartMs, currentClipMs)
+                                            }
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            WAVEFORM_HEIGHTS.forEachIndexed { idx, ratio ->
-                                val barPos = idx.toFloat() / (WAVEFORM_HEIGHTS.size - 1).coerceAtLeast(1)
-                                val inWindow = barPos in startFraction..endFraction
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .fillMaxHeight(ratio)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(if (inWindow) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.28f))
-                                )
+                            // Full-width waveform bars
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                WAVEFORM_HEIGHTS.forEachIndexed { idx, ratio ->
+                                    val barPos = idx.toFloat() / (WAVEFORM_HEIGHTS.size - 1).coerceAtLeast(1)
+                                    val inWindow = barPos in startFraction..endFraction
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .fillMaxHeight(ratio)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (inWindow) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.25f))
+                                    )
+                                }
+                            }
+
+                            // Draggable Yellow-Pink-Purple Gradient Selection Window
+                            val windowOffsetDp = containerMaxWidth * startFraction
+                            val windowWidthDp = (containerMaxWidth * windowFraction).coerceAtLeast(24.dp)
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = windowOffsetDp)
+                                    .width(windowWidthDp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(2.5.dp, selectionBrush, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(22.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFFFFD54F))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(22.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF9C27B0))
+                                    )
+                                }
                             }
                         }
                     }
 
-                    if (maxStartMs > 0L) {
-                        Slider(
-                            value = safeStartMs.toFloat(),
-                            onValueChange = { nextVal ->
-                                trimStartMs = nextVal.toLong().coerceIn(0L, maxStartMs)
-                            },
-                            valueRange = 0f..maxStartMs.toFloat(),
-                            onValueChangeFinished = {
-                                player.updateTrimWindow(trimStartMs, clipMs)
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFFFFD54F),
-                                activeTrackColor = Color(0xFFFF7043),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                            ),
-                            modifier = Modifier.fillMaxWidth().testTag("instagram_trimmer_slider")
-                        )
-                    }
-
-                    // Bottom info: Time Range + Play/Pause Button
+                    // Bottom info: Live Start/End Timestamps + Play/Pause Button
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "${formatMusicTime(safeStartMs)} — ${formatMusicTime(endMs)} (${trimClipSec}s)",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Column {
+                            Text(
+                                text = "${formatMusicTime(safeStartMs)} - ${formatMusicTime(endMs)} (${trimClipSec}s)",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (maxStartMs > 0L) "Drag box to select any part of song (${formatMusicTime(resolvedTotalDurationMs)})" else "Full track selected",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 11.sp
+                            )
+                        }
 
                         IconButton(
                             onClick = {
                                 val nextPlaying = !isPlaying
                                 isPlaying = nextPlaying
-                                player.setPaused(!nextPlaying)
+                                audioController.setPaused(!nextPlaying)
                             },
                             modifier = Modifier
                                 .size(42.dp)
