@@ -113,6 +113,7 @@ fun SettingsScreen(
     onOpenLanguageSettings: () -> Unit,
     onOpenCommunityRules: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
+    onOpenProfile: (() -> Unit)? = null,
     hasActiveVipFrame: Boolean = false,
     onUnlockVipFrame: () -> Unit = {},
     onSignOut: () -> Unit,
@@ -636,6 +637,47 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 18.dp, top = 16.dp, bottom = 6.dp)
                         )
+                        if (onOpenProfile != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_my_profile_row")
+                                    .clickable { onOpenProfile() }
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AvatarBadge(
+                                    avatarIndex = currentProfile?.avatarIndex ?: 0L,
+                                    avatarBase64 = currentProfile?.avatarBase64,
+                                    size = 44.dp,
+                                    showOnlineDot = true,
+                                    isOnline = true,
+                                    isVip = hasActiveVipFrame
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "My Profile",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${currentProfile?.nickname ?: "Dost"} • ${currentProfile?.uniqueId ?: "..."}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.outline,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Open My Profile",
+                                    tint = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

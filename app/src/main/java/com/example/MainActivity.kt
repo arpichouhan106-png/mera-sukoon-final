@@ -572,11 +572,11 @@ private fun AuthenticatedApp(
         }
         when (link) {
             is NotificationDeepLink.FollowRequests -> {
-                requestedHomeTab = 3
+                requestedHomeTab = 0
                 navController.popBackStack("home", inclusive = false)
             }
             is NotificationDeepLink.PrivateChat -> {
-                requestedHomeTab = 3
+                requestedHomeTab = 0
                 navController.popBackStack("home", inclusive = false)
                 val encName = Uri.encode(link.friendName)
                 val encUnique = Uri.encode(link.friendUniqueId)
@@ -722,6 +722,9 @@ private fun AuthenticatedApp(
                 },
                 onOpenPrivacyPolicy = {
                     navController.navigate("privacy_policy")
+                },
+                onOpenProfile = {
+                    navController.navigate("profile_settings")
                 },
                 hasActiveVipFrame = myProfile?.hasActiveVipFrame() == true,
                 onUnlockVipFrame = {

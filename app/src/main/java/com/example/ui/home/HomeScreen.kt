@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +58,7 @@ import com.example.ui.profile.FullHdDpViewerDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.stories.GlowingAddStoryBadge
 import com.example.ui.stories.StoriesBar
 import com.example.ui.stories.StoryCreatorDialog
 import com.example.ui.stories.StoryViewerDialog
@@ -82,7 +85,7 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val strings = remember(appLanguage) { appStringsFor(appLanguage) }
 
-    // Tab 0: GupShup Room | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: Meri Chats
+    // Tab 0: Meri Chats | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: GupShup Room
     var selectedTab by remember { mutableIntStateOf(0) }
     var isScreenResumed by remember { mutableStateOf(true) }
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
@@ -110,7 +113,7 @@ fun HomeScreen(
     }
 
     LaunchedEffect(isScreenResumed, selectedTab) {
-        viewModel.setMeriChatsOpen(isScreenResumed && selectedTab == 3)
+        viewModel.setMeriChatsOpen(isScreenResumed && selectedTab == 0)
     }
 
     BackHandler {
@@ -212,6 +215,9 @@ fun HomeScreen(
         .filter { it.authorId !in blockedIds }
     val storyGroups = remember(visibleStories, viewModel.currentUserId) {
         groupStoriesByAuthor(visibleStories, viewModel.currentUserId)
+    }
+    val myStoryGroup = remember(storyGroups, viewModel.currentUserId) {
+        storyGroups.firstOrNull { it.authorId == viewModel.currentUserId }
     }
 
     if (showStoryCreator) {
@@ -450,17 +456,41 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open Profile",
+                                onClick = onOpenProfileSettings
+                            )
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("home_profile_header_button")
+                    ) {
                         Text(
                             text = "Mera Sukoon",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "${myProfile?.nickname ?: "Dost"} • ${myProfile?.uniqueId ?: "..."}${if (viewModel.isGuestMode) " (Guest)" else ""}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${myProfile?.nickname ?: "Dost"} • ${myProfile?.uniqueId ?: "..."}${if (viewModel.isGuestMode) " (Guest)" else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Profile",
+                                tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -498,19 +528,20 @@ fun HomeScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = onOpenProfileSettings,
-                        modifier = Modifier.testTag("edit_profile_icon_button")
-                    ) {
-                        AvatarBadge(
-                            avatarIndex = myProfile?.avatarIndex ?: 0L,
-                            avatarBase64 = myProfile?.avatarBase64,
-                            size = 34.dp,
-                            showOnlineDot = true,
-                            isOnline = true,
-                            isVip = myProfile?.hasActiveVipFrame() == true
-                        )
-                    }
+                    TopBarStoryAddAction(
+                        avatarIndex = myProfile?.avatarIndex ?: 0L,
+                        avatarBase64 = myProfile?.avatarBase64,
+                        isVip = myProfile?.hasActiveVipFrame() == true,
+                        hasActiveStory = myStoryGroup != null,
+                        hasUnseenStory = myStoryGroup?.hasUnseen == true,
+                        onClick = {
+                            if (viewModel.isGuestMode) {
+                                showGuestGoogleDialog = true
+                            } else {
+                                showStoryCreator = true
+                            }
+                        }
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -527,17 +558,27 @@ fun HomeScreen(
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (incomingRequests.isNotEmpty()) {
+                                    Badge { Text("${incomingRequests.size}") }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
+                        }
+                    },
                     label = {
                         Text(
-                            text = strings.tabGupShup,
+                            text = strings.tabMeriChats,
                             fontSize = 10.sp,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    modifier = Modifier.testTag("tab_chat_rooms")
+                    modifier = Modifier.testTag("tab_meri_chats")
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -572,27 +613,17 @@ fun HomeScreen(
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (incomingRequests.isNotEmpty()) {
-                                    Badge { Text("${incomingRequests.size}") }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
-                        }
-                    },
+                    icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
                     label = {
                         Text(
-                            text = strings.tabMeriChats,
+                            text = strings.tabGupShup,
                             fontSize = 10.sp,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    modifier = Modifier.testTag("tab_meri_chats")
+                    modifier = Modifier.testTag("tab_chat_rooms")
                 )
             }
         }
@@ -604,8 +635,8 @@ fun HomeScreen(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             when (selectedTab) {
-                0 -> {
-                    // Tab 0: Single Live Public Room ('GupShup Room')
+                3 -> {
+                    // Tab 3: Single Live Public Room ('GupShup Room')
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -936,8 +967,8 @@ fun HomeScreen(
                     }
                 }
 
-                3 -> {
-                    // Tab 3: Meri Chats (Direct Google Sign-In Gate for Guests; 24h Stories + Search + Requests + Friends + Banner Ad)
+                0 -> {
+                    // Tab 0: Meri Chats (Direct Google Sign-In Gate for Guests; 24h Stories + Search + Requests + Friends + Banner Ad)
                     if (viewModel.isGuestMode) {
                         GuestGoogleCenteredGate()
                     } else {
@@ -1334,6 +1365,79 @@ fun HomeScreen(
                     }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBarStoryAddAction(
+    avatarIndex: Long,
+    avatarBase64: String?,
+    isVip: Boolean,
+    hasActiveStory: Boolean,
+    hasUnseenStory: Boolean,
+    onClick: () -> Unit
+) {
+    val activeStoryRingBrush = remember {
+        Brush.linearGradient(
+            listOf(Color(0xFF008069), Color(0xFF26C6DA), Color(0xFFFF7043), Color(0xFFFFB300))
+        )
+    }
+    val subtleStoryRingBrush = remember {
+        Brush.linearGradient(
+            listOf(Color(0xFF80CBC4), Color(0xFFFFFFFF), Color(0xFF26C6DA))
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Add Story",
+                onClick = onClick
+            )
+            .testTag("topbar_add_story_button"),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(37.dp)
+                    .align(Alignment.Center)
+                    .border(
+                        width = if (hasActiveStory && hasUnseenStory) 2.2.dp else 1.8.dp,
+                        brush = if (hasActiveStory && hasUnseenStory) activeStoryRingBrush else subtleStoryRingBrush,
+                        shape = CircleShape
+                    )
+                    .padding(2.5.dp)
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                AvatarBadge(
+                    avatarIndex = avatarIndex,
+                    avatarBase64 = avatarBase64,
+                    size = 30.dp,
+                    showOnlineDot = false,
+                    isVip = isVip
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 2.dp, y = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                GlowingAddStoryBadge(
+                    badgeSize = 15.dp,
+                    contentDescription = "Add Story"
+                )
             }
         }
     }
