@@ -104,6 +104,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.data.ProfanityFilter
 import com.example.data.StoryItem
 import com.example.data.UserPublicProfile
 import com.example.ui.ads.InterstitialAdDialog
@@ -1356,8 +1357,7 @@ fun StoryViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0C1216))
-                .statusBarsPadding()
+                .background(Color.Black)
                 .testTag("story_viewer_dialog")
         ) {
             // Story Body + Left/Right Tap & Long-Press Pause
@@ -1400,7 +1400,7 @@ fun StoryViewerDialog(
                             Image(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -1422,7 +1422,7 @@ fun StoryViewerDialog(
                                     PlayerView(ctx).apply {
                                         player = vp
                                         useController = false
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                     }
                                 },
                                 update = { view ->
@@ -1493,7 +1493,8 @@ fun StoryViewerDialog(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = 20.dp, vertical = 90.dp)
+                            .navigationBarsPadding()
+                            .padding(start = 20.dp, end = 20.dp, bottom = 112.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.Black.copy(alpha = 0.58f))
                             .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1514,8 +1515,15 @@ fun StoryViewerDialog(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent))
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.72f),
+                                Color.Black.copy(alpha = 0.34f),
+                                Color.Transparent
+                            )
+                        )
                     )
+                    .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
@@ -1672,7 +1680,13 @@ fun StoryViewerDialog(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.74f)))
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.42f),
+                                Color.Black.copy(alpha = 0.78f)
+                            )
+                        )
                     )
             ) {
                 if (isOwnStory) {
@@ -1797,10 +1811,19 @@ fun StoryViewerDialog(
                     val submitReply = {
                         val textToSend = replyText.trim()
                         if (textToSend.isNotEmpty()) {
-                            onReplyToStory(currentStory, textToSend) {
+                            if (ProfanityFilter.containsProfanity(textToSend)) {
+                                Toast.makeText(
+                                    context,
+                                    "Kripya shisht bhasha ka upyog karein.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                // Optimistic UI: clear input, resume timer, and confirm immediately
                                 replyText = ""
+                                isReplyFocused = false
                                 focusManager.clearFocus()
-                                Toast.makeText(context, "Reply sent ✨", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Reply sent ❤️", Toast.LENGTH_SHORT).show()
+                                onReplyToStory(currentStory, textToSend) {}
                             }
                         }
                     }
@@ -1811,7 +1834,7 @@ fun StoryViewerDialog(
                             .navigationBarsPadding()
                             .imePadding()
                             .padding(bottom = extraImeFallbackDp)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 24.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedTextField(

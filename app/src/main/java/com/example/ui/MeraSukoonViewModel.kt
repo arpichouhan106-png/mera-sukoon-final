@@ -31,6 +31,7 @@ import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -1453,7 +1454,8 @@ class MeraSukoonViewModel(
             avatarIndex = story.authorAvatarIndex,
             avatarBase64 = story.authorAvatarBase64
         )
-        viewModelScope.launch {
+        onDone()
+        viewModelScope.launch(Dispatchers.IO) {
             repository.createOrGetPrivateChat(myProfile, targetProfile)
                 .onSuccess { chatId ->
                     val participants = listOf(currentUserId, story.authorId).sorted()
@@ -1465,7 +1467,7 @@ class MeraSukoonViewModel(
                                 runCatching { repository.sendChatRequest(myProfile, targetProfile) }
                             }
                             if (story.authorId.isNotBlank() && story.authorId != currentUserId) {
-                                viewModelScope.launch {
+                                launch(Dispatchers.IO) {
                                     repository.sendStoryReplyNotification(
                                         targetUserId = story.authorId,
                                         senderProfile = myProfile,
@@ -1473,8 +1475,6 @@ class MeraSukoonViewModel(
                                     )
                                 }
                             }
-                            _statusBannerMessage.value = "Reply sent ✨"
-                            onDone()
                         }
                         .onFailure { err ->
                             _statusBannerMessage.value = err.localizedMessage ?: "Reply nahi bheja ja saka."
