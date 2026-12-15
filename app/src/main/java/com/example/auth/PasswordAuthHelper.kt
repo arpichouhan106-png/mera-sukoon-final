@@ -1,6 +1,7 @@
 package com.example.auth
 
 import android.util.Patterns
+import com.example.data.SavedAccount
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
@@ -15,6 +16,12 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+
+data class ForgotPasswordLookupResult(
+    val email: String,
+    val displayEmail: String,
+    val savedUsername: String?
+)
 
 fun normalizeUsernameKey(raw: String): String {
     return raw.trim()
@@ -141,6 +148,25 @@ suspend fun setOrChangeAccountPassword(
     }
 }
 
+fun findLocalSavedAccount(
+    savedAccounts: List<SavedAccount>,
+    rawInput: String
+): SavedAccount? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return null
+    val registered = savedAccounts.filter { !it.isGuest }
+    if (Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) {
+        return registered.firstOrNull {
+            it.email.trim().equals(trimmed, ignoreCase = true)
+        }
+    }
+    val key = normalizeUsernameKey(trimmed)
+    if (key.length < 3) return null
+    return registered.firstOrNull {
+        normalizeUsernameKey(it.uniqueId) == key
+    }
+}
+
 suspend fun lookupEmailForUsernameOrEmail(
     db: FirebaseFirestore?,
     rawInput: String
@@ -176,6 +202,72 @@ suspend fun lookupEmailForUsernameOrEmail(
     } catch (e: Exception) {
         Result.failure(IllegalStateException(e.localizedMessage ?: "@username lookup failed."))
     }
+}
+
+suspend fun lookupAccountForForgotPassword(
+    db: FirebaseFirestore?,
+    savedAccounts: List<SavedAccount>,
+    rawInput: String
+): Result<ForgotPasswordLookupResult> {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Kripya apna Gmail ya @Username daalein."))
+    }
+    val localMatch = findLocalSavedAccount(savedAccounts, trimmed)
+    if (Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) {
+        val savedHandle = localMatch?.uniqueId?.takeIf { it.isNotBlank() }
+        return Result.success(
+            ForgotPasswordLookupResult(
+                email = trimmed,
+                displayEmail = trimmed,
+                savedUsername = savedHandle
+            )
+        )
+    }
+
+    val key = normalizeUsernameKey(trimmed)
+    if (key.length < 3) {
+        return Result.failure(IllegalArgumentException("Sahi @username ya Gmail daalein (kam se kam 3 characters)."))
+    }
+
+    if (db != null) {
+        try {
+            val snap = db.collection("usernames").document(key).get().await()
+            val email = snap.getString("email").orEmpty().trim()
+            if (snap.exists() && email.isNotBlank()) {
+                val handle = localMatch?.uniqueId?.takeIf { it.isNotBlank() } ?: "@$key"
+                return Result.success(
+                    ForgotPasswordLookupResult(
+                        email = email,
+                        displayEmail = maskEmailForDisplay(email),
+                        savedUsername = handle
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Fall through to local fallback check if offline/unavailable
+        }
+    }
+
+    val localEmail = localMatch?.email?.trim().orEmpty()
+    if (localEmail.isNotBlank()) {
+        val handle = localMatch?.uniqueId?.takeIf { it.isNotBlank() } ?: "@$key"
+        return Result.success(
+            ForgotPasswordLookupResult(
+                email = localEmail,
+                displayEmail = maskEmailForDisplay(localEmail),
+                savedUsername = handle
+            )
+        )
+    }
+
+    return Result.failure(
+        IllegalArgumentException(
+            "Is @username ('$trimmed') ke liye password abhi set nahi hai. Pehle 'Continue with Google' se login karke Settings > Set / Change Password me password set karein."
+        )
+    )
 }
 
 suspend fun signInWithUsernameAndPassword(
@@ -224,6 +316,28 @@ suspend fun sendForgotPasswordResetEmail(
         FirebaseAuth.getInstance().sendPasswordResetEmail(email).await()
         val displayTarget = if (resolvedFromUsername) maskEmailForDisplay(email) else email
         Result.success(displayTarget)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: FirebaseAuthInvalidUserException) {
+        Result.failure(IllegalArgumentException("Is Gmail ke saath koi registered account nahi mila."))
+    } catch (e: FirebaseAuthException) {
+        Result.failure(IllegalStateException(friendlyAuthErrorMessage(e)))
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(e.localizedMessage ?: "Password reset email nahi bheji ja saki."))
+    }
+}
+
+suspend fun sendForgotPasswordResetEmailWithDetails(
+    db: FirebaseFirestore?,
+    savedAccounts: List<SavedAccount>,
+    rawUsernameOrEmail: String
+): Result<ForgotPasswordLookupResult> {
+    val lookup = lookupAccountForForgotPassword(db, savedAccounts, rawUsernameOrEmail)
+    val info = lookup.getOrElse { return Result.failure(it) }
+
+    return try {
+        FirebaseAuth.getInstance().sendPasswordResetEmail(info.email).await()
+        Result.success(info)
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthInvalidUserException) {
