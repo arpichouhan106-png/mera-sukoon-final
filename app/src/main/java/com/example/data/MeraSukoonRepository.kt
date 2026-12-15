@@ -2360,6 +2360,7 @@ class MeraSukoonRepository(
                 visibility = cleanVisibility,
                 allowedViewerIds = cleanAllowed,
                 viewerIds = emptyList(),
+                likes = emptyList(),
                 createdAtMs = nowMs,
                 expiresAtMs = expiresAtMs,
                 createdAt = Timestamp.now()
@@ -2385,6 +2386,7 @@ class MeraSukoonRepository(
                 "visibility" to cleanVisibility,
                 "allowedViewerIds" to cleanAllowed,
                 "viewerIds" to emptyList<String>(),
+                "likes" to emptyList<String>(),
                 "createdAtMs" to nowMs,
                 "expiresAtMs" to expiresAtMs,
                 "createdAt" to FieldValue.serverTimestamp()
@@ -2464,6 +2466,41 @@ class MeraSukoonRepository(
                 .update("viewerIds", FieldValue.arrayUnion(uid))
                 .await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleStoryLike(storyId: String): Result<Boolean> {
+        val uid = requireUserId()
+        if (isGuestMode || db == null) {
+            var nowLiked = false
+            guestStories.value = guestStories.value.map { story ->
+                if (story.id == storyId) {
+                    val isLiked = uid in story.likes
+                    nowLiked = !isLiked
+                    val newLikes = if (isLiked) story.likes - uid else story.likes + uid
+                    story.copy(likes = newLikes)
+                } else story
+            }
+            return Result.success(nowLiked)
+        }
+        val path = "stories/$storyId"
+        return try {
+            val docRef = requireDb().collection("stories").document(storyId)
+            val snapshot = docRef.get().await()
+            val existingLikes = (snapshot.get("likes") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            val isLiked = uid in existingLikes
+            if (isLiked) {
+                docRef.update("likes", FieldValue.arrayRemove(uid)).await()
+                Result.success(false)
+            } else {
+                docRef.update("likes", FieldValue.arrayUnion(uid)).await()
+                Result.success(true)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

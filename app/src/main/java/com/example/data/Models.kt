@@ -225,6 +225,7 @@ data class StoryItem(
     val visibility: String = "EVERYONE", // "EVERYONE" or "FOLLOWERS"
     val allowedViewerIds: List<String> = emptyList(),
     val viewerIds: List<String> = emptyList(),
+    val likes: List<String> = emptyList(),
     val createdAtMs: Long = 0L,
     val expiresAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null

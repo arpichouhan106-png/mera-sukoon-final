@@ -265,6 +265,7 @@ fun HomeScreen(
             currentUserId = viewModel.currentUserId,
             firestore = viewModel.firestoreForMedia(),
             onMarkViewed = { story -> viewModel.markStoryViewed(story) },
+            onToggleLike = { story -> viewModel.toggleStoryLike(story.id) },
             onReplyToStory = { story, replyText, onDone ->
                 viewModel.replyToStory(story, replyText, onDone)
             },
@@ -953,7 +954,8 @@ fun HomeScreen(
                                 myProfile = myProfile,
                                 storyGroups = storyGroups,
                                 onAddStoryClick = { showStoryCreator = true },
-                                onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx }
+                                onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },
+                                currentUserId = viewModel.currentUserId
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))

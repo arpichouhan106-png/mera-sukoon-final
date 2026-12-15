@@ -198,6 +198,7 @@
         "visibility": { "type": "string", "enum": ["EVERYONE", "FOLLOWERS"] },
         "allowedViewerIds": { "type": "array" },
         "viewerIds": { "type": "array" },
+        "likes": { "type": "array" },
         "createdAtMs": { "type": "integer" },
         "expiresAtMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }

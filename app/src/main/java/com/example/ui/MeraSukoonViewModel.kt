@@ -1424,6 +1424,19 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun toggleStoryLike(storyId: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.toggleStoryLike(storyId).fold(
+                onSuccess = { isLiked ->
+                    onDone(isLiked)
+                },
+                onFailure = { err ->
+                    showStatusBanner(err.message ?: "Story like update nahi ho saki.")
+                }
+            )
+        }
+    }
+
     fun deleteStory(storyId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteStory(storyId)
@@ -1444,7 +1457,6 @@ class MeraSukoonViewModel(
             _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein."
             return
         }
-        val (status, _) = connectionStateFor(story.authorId)
         val myProfile = effectiveProfile()
         val targetProfile = UserPublicProfile(
             userId = story.authorId,
@@ -1454,35 +1466,26 @@ class MeraSukoonViewModel(
             avatarBase64 = story.authorAvatarBase64
         )
         viewModelScope.launch {
-            if (status == ConnectionStatus.ACCEPTED) {
-                repository.createOrGetPrivateChat(myProfile, targetProfile)
-                    .onSuccess { chatId ->
-                        val participants = listOf(currentUserId, story.authorId).sorted()
-                        val msgText = "Story reply: \"$trimmed\""
-                        repository.sendPrivateMessage(chatId, participants, myProfile, msgText)
-                            .onSuccess {
-                                _statusBannerMessage.value = "${story.authorName} ko story reply bhej diya gaya! 💬"
-                                onDone()
+            repository.createOrGetPrivateChat(myProfile, targetProfile)
+                .onSuccess { chatId ->
+                    val participants = listOf(currentUserId, story.authorId).sorted()
+                    val msgText = "Story reply: \"$trimmed\""
+                    repository.sendPrivateMessage(chatId, participants, myProfile, msgText)
+                        .onSuccess {
+                            val (status, _) = connectionStateFor(story.authorId)
+                            if (status == ConnectionStatus.NONE) {
+                                runCatching { repository.sendChatRequest(myProfile, targetProfile) }
                             }
-                            .onFailure { err ->
-                                _statusBannerMessage.value = err.localizedMessage ?: "Reply nahi bheja ja saka."
-                            }
-                    }
-                    .onFailure { err ->
-                        _statusBannerMessage.value = err.localizedMessage ?: "Chat open nahi ho saki."
-                    }
-            } else if (status == ConnectionStatus.NONE) {
-                repository.sendChatRequest(myProfile, targetProfile)
-                    .onSuccess {
-                        _statusBannerMessage.value = "${story.authorName} ko Follow Request bheji gayi hai. Accept hone par aap reply chat kar sakte hain!"
-                        onDone()
-                    }
-                    .onFailure { err ->
-                        _statusBannerMessage.value = err.localizedMessage ?: "Request nahi bheji ja saki."
-                    }
-            } else {
-                _statusBannerMessage.value = "Aapki Follow Request abhi pending hai — accept hone par story reply chat khul jayegi."
-            }
+                            _statusBannerMessage.value = "Reply sent ✨"
+                            onDone()
+                        }
+                        .onFailure { err ->
+                            _statusBannerMessage.value = err.localizedMessage ?: "Reply nahi bheja ja saka."
+                        }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Chat open nahi ho saki."
+                }
         }
     }
 

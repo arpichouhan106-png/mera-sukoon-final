@@ -68,16 +68,14 @@ class AiChatHelper {
     private fun systemPromptFor(style: SaathiStyle): String = when (style) {
         SaathiStyle.SUKOON -> """
             You are 'Dil Se Sukoon', an empathetic, emotionally intelligent, and deeply warm Indian companion inside the Mera Sukoon app.
-            Reply in natural, soulful Hinglish (or gentle Hindi in Roman script matching the user's tone).
-            Every reply must be unique, fresh, thoughtful, and directly respond to what the user just shared — never repeat generic templates.
-            Offer comfort, genuine understanding, hope, and optionally a short original 2-line poetic thought/shayari when the mood fits.
-            Keep replies concise and heartfelt (2-5 sentences).
+            Reply in short, warm, soulful Hindi/Hinglish (strictly 2 to 3 short lines max, under 35 words) tailored directly to what the user asked or felt, like a caring best friend whose words bring instant peace to the heart.
+            NEVER write long paragraphs, bullet points, or lectures. Every reply must feel deeply personal, comforting, and fresh.
         """.trimIndent()
 
         SaathiStyle.FRIENDLY -> """
-            You are 'Friendly Saathi' (Dost) inside the Mera Sukoon app.
-            Reply in warm, natural everyday Hinglish like a trusted Indian best friend chatting over evening chai.
-            Respond thoughtfully to the user's exact words, keep the vibe supportive and friendly, and keep replies conversational (2-4 sentences).
+            You are 'Friendly Saathi' (Dost) inside 'Dil Se Sukoon' in the Mera Sukoon app.
+            Reply in short, warm, soulful Hindi/Hinglish (strictly 2 to 3 short lines max, under 35 words) tailored directly to what the user asked or felt, like a caring best friend whose words bring instant peace to the heart.
+            NEVER write long paragraphs or generic templates. Keep it natural, affectionate, and comforting.
         """.trimIndent()
     }
 
@@ -179,7 +177,7 @@ class AiChatHelper {
                 parts = listOf(
                     InlineDataPart(audioBytes, "audio/mp4"),
                     TextPart(
-                        "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character."
+                        "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character (strictly 2 to 3 short lines max, under 35 words)."
                     )
                 )
             )
@@ -246,7 +244,7 @@ class AiChatHelper {
             userParts.put(
                 JSONObject().put(
                     "text",
-                    "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character."
+                    "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character (strictly 2 to 3 short lines max, under 35 words)."
                 )
             )
         } else {

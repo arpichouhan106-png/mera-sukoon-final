@@ -10,11 +10,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,13 +30,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -57,11 +64,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import android.content.ContextWrapper
+import android.graphics.Rect
+import android.view.ViewTreeObserver
+import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,7 +92,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -91,6 +109,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.decodeBase64Bitmap
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -242,7 +261,8 @@ fun StoriesBar(
     storyGroups: List<AuthorStoryGroup>,
     onAddStoryClick: () -> Unit,
     onOpenStoryGroup: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currentUserId: String = myProfile?.userId.orEmpty()
 ) {
     val nowMs = System.currentTimeMillis()
     val myVip = myProfile?.hasActiveVipFrame(nowMs) == true
@@ -250,6 +270,17 @@ fun StoriesBar(
         Brush.linearGradient(
             listOf(Color(0xFF008069), Color(0xFF26C6DA), Color(0xFFFF7043), Color(0xFFFFB300))
         )
+    }
+
+    val effectiveMyUserId = currentUserId.ifBlank { myProfile?.userId.orEmpty() }
+    val myGroupIndex = if (effectiveMyUserId.isNotEmpty()) {
+        storyGroups.indexOfFirst { it.authorId == effectiveMyUserId }
+    } else -1
+    val myGroup = if (myGroupIndex >= 0) storyGroups[myGroupIndex] else null
+    val otherIndexedGroups = remember(storyGroups, effectiveMyUserId) {
+        storyGroups.mapIndexedNotNull { index, group ->
+            if (effectiveMyUserId.isNotEmpty() && group.authorId == effectiveMyUserId) null else (index to group)
+        }
     }
 
     Column(
@@ -283,53 +314,103 @@ fun StoriesBar(
             item(key = "add_your_story") {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(68.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onAddStoryClick)
-                        .testTag("add_story_button")
+                    modifier = Modifier.width(68.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(62.dp),
+                        modifier = Modifier.size(64.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        AvatarBadge(
-                            avatarIndex = myProfile?.avatarIndex ?: 0L,
-                            avatarBase64 = myProfile?.avatarBase64,
-                            size = 56.dp,
-                            isVip = myVip
-                        )
-                        GlowingAddStoryBadge(
-                            badgeSize = 22.dp,
-                            contentDescription = "Add Story",
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .align(Alignment.Center)
+                                .then(
+                                    when {
+                                        myGroup == null -> Modifier
+                                        myGroup.hasUnseen -> Modifier.border(2.6.dp, activeRingBrush, CircleShape)
+                                        else -> Modifier.border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    }
+                                )
+                                .padding(if (myGroup != null) 3.dp else 0.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = if (myGroup != null) "View Your Story" else "Add Story"
+                                ) {
+                                    if (myGroup != null) {
+                                        onOpenStoryGroup(myGroupIndex)
+                                    } else {
+                                        onAddStoryClick()
+                                    }
+                                }
+                                .testTag(if (myGroup != null) "story_ring_${myGroup.authorId}" else "add_story_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AvatarBadge(
+                                avatarIndex = myProfile?.avatarIndex ?: myGroup?.authorAvatarIndex ?: 0L,
+                                avatarBase64 = myProfile?.avatarBase64 ?: myGroup?.authorAvatarBase64,
+                                size = if (myGroup != null) 52.dp else 56.dp,
+                                isVip = myVip || (myGroup != null && myGroup.authorVipUntilMs > nowMs)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Add Story",
+                                    onClick = onAddStoryClick
+                                )
+                                .testTag("add_story_plus_badge"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            GlowingAddStoryBadge(
+                                badgeSize = 22.dp,
+                                contentDescription = "Add Story"
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "+ Your Story",
+                        text = "Your Story",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (myGroup?.hasUnseen == true) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                if (myGroup != null) {
+                                    onOpenStoryGroup(myGroupIndex)
+                                } else {
+                                    onAddStoryClick()
+                                }
+                            }
+                            .padding(horizontal = 2.dp, vertical = 1.dp)
                     )
                 }
             }
 
-            itemsIndexed(storyGroups, key = { _, g -> "story_group_${g.authorId}" }) { index, group ->
+            itemsIndexed(
+                items = otherIndexedGroups,
+                key = { _, (_, g) -> "story_group_${g.authorId}" }
+            ) { _, (originalIndex, group) ->
                 val isGroupVip = group.authorVipUntilMs > nowMs
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenStoryGroup(index) }
+                        .clickable { onOpenStoryGroup(originalIndex) }
                         .testTag("story_ring_${group.authorId}")
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(64.dp)
+                            .padding(1.dp)
                             .then(
                                 if (group.hasUnseen) {
                                     Modifier.border(2.6.dp, activeRingBrush, CircleShape)
@@ -349,7 +430,7 @@ fun StoriesBar(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (group.authorId == myProfile?.userId) "You" else group.authorName,
+                        text = group.authorName,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (group.hasUnseen) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
@@ -897,6 +978,62 @@ fun StoryCreatorDialog(
     }
 }
 
+@Composable
+fun FloatingHeartBurst(
+    trigger: Long,
+    modifier: Modifier = Modifier
+) {
+    if (trigger <= 0L) return
+
+    val animProgress = remember(trigger) { Animatable(0f) }
+
+    LaunchedEffect(trigger) {
+        animProgress.snapTo(0f)
+        animProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val progress = animProgress.value
+    if (progress in 0.001f..0.999f) {
+        val hearts = remember(trigger) {
+            listOf(
+                Triple(-22.dp, 28.dp, -14f),
+                Triple(0.dp, 36.dp, 0f),
+                Triple(22.dp, 30.dp, 16f),
+                Triple(-8.dp, 22.dp, -6f),
+                Triple(12.dp, 24.dp, 8f)
+            )
+        }
+        Box(
+            modifier = modifier
+                .padding(end = 16.dp, bottom = 72.dp),
+            contentAlignment = Alignment.BottomEnd
+        ) {
+            hearts.forEachIndexed { i, (xOffset, size, rotation) ->
+                val delayFraction = (i * 0.08f).coerceAtMost(0.35f)
+                val itemProgress = ((progress - delayFraction) / (1f - delayFraction)).coerceIn(0f, 1f)
+                if (itemProgress > 0f) {
+                    val scale = if (itemProgress < 0.25f) (itemProgress / 0.25f) * 1.35f else (1.35f - (itemProgress - 0.25f) * 0.45f)
+                    val alpha = (1f - (itemProgress * 1.15f).coerceAtMost(1f))
+                    val yOffset = (-190.dp * itemProgress)
+                    Icon(
+                        imageVector = Icons.Default.Favorite,
+                        contentDescription = null,
+                        tint = Color(0xFFFF2D55),
+                        modifier = Modifier
+                            .offset(x = xOffset, y = yOffset)
+                            .scale(scale)
+                            .graphicsLayer(rotationZ = rotation, alpha = alpha)
+                            .size(size)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun StoryViewerDialog(
@@ -905,6 +1042,7 @@ fun StoryViewerDialog(
     currentUserId: String,
     firestore: FirebaseFirestore? = null,
     onMarkViewed: (StoryItem) -> Unit,
+    onToggleLike: (StoryItem) -> Unit = {},
     onReplyToStory: (StoryItem, String, () -> Unit) -> Unit,
     onDeleteStory: (String, () -> Unit) -> Unit,
     onFetchViewerProfile: (String, (UserPublicProfile?) -> Unit) -> Unit,
@@ -935,12 +1073,16 @@ fun StoryViewerDialog(
     var isReplyFocused by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
     var showViewersSheet by remember { mutableStateOf(false) }
+    var selectedViewersSheetTab by remember { mutableStateOf("VIEWERS") } // "VIEWERS" or "LIKES"
+    var heartAnimationTrigger by remember { mutableLongStateOf(0L) }
     var showStoryAd by remember { mutableStateOf(false) }
     var swipeCount by remember { mutableIntStateOf(0) }
     var isMuted by remember(currentStory.id) { mutableStateOf(false) }
     val resolvedViewers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
+    val resolvedLikers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
-    val isPaused = isHoldingPause || isReplyFocused || showViewersSheet || showStoryAd
+    val focusManager = LocalFocusManager.current
+    val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() || showViewersSheet || showStoryAd
 
     // Music Playback Controller (for Online tracks + Phone Audio Clips)
     val audioPlayer = remember { StoryAudioPlayerController(context) }
@@ -1054,6 +1196,7 @@ fun StoryViewerDialog(
     BackHandler {
         when {
             showViewersSheet -> showViewersSheet = false
+            isReplyFocused -> focusManager.clearFocus()
             else -> onClose()
         }
     }
@@ -1117,50 +1260,150 @@ fun StoryViewerDialog(
     }
 
     if (showViewersSheet) {
-        LaunchedEffect(currentStory.viewerIds) {
+        LaunchedEffect(currentStory.viewerIds, currentStory.likes) {
             currentStory.viewerIds.forEach { vid ->
                 if (!resolvedViewers.containsKey(vid)) {
                     onFetchViewerProfile(vid) { prof -> resolvedViewers[vid] = prof }
                 }
             }
+            currentStory.likes.forEach { uid ->
+                if (!resolvedLikers.containsKey(uid)) {
+                    onFetchViewerProfile(uid) { prof -> resolvedLikers[uid] = prof }
+                }
+            }
         }
         AlertDialog(
             onDismissRequest = { showViewersSheet = false },
-            title = { Text("👁️ Story Viewers (${currentStory.viewerIds.size})", fontWeight = FontWeight.Bold) },
-            text = {
-                if (currentStory.viewerIds.isEmpty()) {
-                    Text("Abhi kisi ne yeh story nahi dekhi hai.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Column(
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = if (selectedViewersSheetTab == "VIEWERS") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(1f)
+                            .clickable { selectedViewersSheetTab = "VIEWERS" }
                     ) {
-                        currentStory.viewerIds.forEach { vid ->
-                            val prof = resolvedViewers[vid]
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                AvatarBadge(
-                                    avatarIndex = prof?.avatarIndex ?: 0L,
-                                    avatarBase64 = prof?.avatarBase64,
-                                    size = 34.dp,
-                                    isVip = prof?.hasActiveVipFrame() == true
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = if (vid == currentUserId) "You" else (prof?.nickname ?: "Dost"),
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.bodyMedium
+                        Text(
+                            text = "👁️ Views (${currentStory.viewerIds.size})",
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedViewersSheetTab == "VIEWERS") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    Surface(
+                        color = if (selectedViewersSheetTab == "LIKES") Color(0xFFFF2D55).copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedViewersSheetTab = "LIKES" }
+                    ) {
+                        Text(
+                            text = "❤️ Likes (${currentStory.likes.size})",
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedViewersSheetTab == "LIKES") Color(0xFFFF2D55) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                }
+            },
+            text = {
+                if (selectedViewersSheetTab == "VIEWERS") {
+                    if (currentStory.viewerIds.isEmpty()) {
+                        Text("Abhi kisi ne yeh story nahi dekhi hai.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            currentStory.viewerIds.forEach { vid ->
+                                val prof = resolvedViewers[vid]
+                                val hasLiked = vid in currentStory.likes
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    AvatarBadge(
+                                        avatarIndex = prof?.avatarIndex ?: 0L,
+                                        avatarBase64 = prof?.avatarBase64,
+                                        size = 36.dp,
+                                        isVip = prof?.hasActiveVipFrame() == true
                                     )
-                                    Text(
-                                        text = prof?.uniqueId ?: vid.take(12),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (vid == currentUserId) "You" else (prof?.nickname ?: "Dost"),
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            text = prof?.uniqueId ?: vid.take(12),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (hasLiked) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = "Liked",
+                                            tint = Color(0xFFFF2D55),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (currentStory.likes.isEmpty()) {
+                        Text("Abhi tak kisi ne yeh story like nahi ki hai. ❤️", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            currentStory.likes.forEach { uid ->
+                                val prof = resolvedLikers[uid] ?: resolvedViewers[uid]
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    AvatarBadge(
+                                        avatarIndex = prof?.avatarIndex ?: 0L,
+                                        avatarBase64 = prof?.avatarBase64,
+                                        size = 36.dp,
+                                        isVip = prof?.hasActiveVipFrame() == true
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (uid == currentUserId) "You" else (prof?.nickname ?: "Dost"),
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            text = prof?.uniqueId ?: uid.take(12),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = "Liked",
+                                        tint = Color(0xFFFF2D55),
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -1178,27 +1421,87 @@ fun StoryViewerDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
         )
     ) {
         val viewerDialogView = LocalView.current
-        SideEffect {
-            val window = (viewerDialogView.parent as? DialogWindowProvider)?.window
+        val density = LocalDensity.current
+        var detectedImeBottomPx by remember { mutableIntStateOf(0) }
+
+        DisposableEffect(viewerDialogView) {
+            val window = (viewerDialogView as? DialogWindowProvider ?: viewerDialogView.parent as? DialogWindowProvider)?.window
             if (window != null) {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                        WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                )
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                )
                 window.setLayout(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT
                 )
+                @Suppress("DEPRECATION")
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                ViewCompat.requestApplyInsets(window.decorView)
+            }
+
+            val hostActivity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+                .filterIsInstance<ComponentActivity>()
+                .firstOrNull()
+            val decorView = window?.decorView ?: viewerDialogView
+            val activityDecorView = hostActivity?.window?.decorView
+
+            val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+                val decorH = decorView.height
+                val activityH = activityDecorView?.height ?: decorH
+                val dialogAlreadyShrunk = activityH > 0 && decorH > 0 && decorH < activityH - (100 * decorView.resources.displayMetrics.density).toInt()
+                if (dialogAlreadyShrunk) {
+                    detectedImeBottomPx = 0
+                } else {
+                    val dialogImePx = ViewCompat.getRootWindowInsets(decorView)
+                        ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                    val activityImePx = activityDecorView?.let {
+                        ViewCompat.getRootWindowInsets(it)
+                            ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom
+                    } ?: 0
+                    val rect = Rect()
+                    decorView.getWindowVisibleDisplayFrame(rect)
+                    val navBarPx = ViewCompat.getRootWindowInsets(decorView)
+                        ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                    val minKeyboardThresholdPx = navBarPx + (80 * decorView.resources.displayMetrics.density).toInt()
+                    val frameDiffPx = if (decorH > 0 && rect.bottom in 1 until decorH) {
+                        val diff = decorH - rect.bottom
+                        if (diff > minKeyboardThresholdPx) diff else 0
+                    } else {
+                        0
+                    }
+                    detectedImeBottomPx = maxOf(dialogImePx, activityImePx, frameDiffPx)
+                }
+            }
+
+            decorView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+            activityDecorView?.viewTreeObserver?.addOnGlobalLayoutListener(layoutListener)
+            onDispose {
+                decorView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
+                activityDecorView?.viewTreeObserver?.removeOnGlobalLayoutListener(layoutListener)
             }
         }
+
+        val composeImeBottomPx = WindowInsets.ime.getBottom(density)
+        val composeNavBottomPx = WindowInsets.navigationBars.getBottom(density)
+        val extraImeFallbackPx = (detectedImeBottomPx - maxOf(composeImeBottomPx, composeNavBottomPx)).coerceAtLeast(0)
+        val extraImeFallbackDp = with(density) { extraImeFallbackPx.toDp() }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0C1216))
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
                 .testTag("story_viewer_dialog")
         ) {
             // Story Body + Left/Right Tap & Long-Press Pause
@@ -1212,8 +1515,16 @@ fun StoryViewerDialog(
                                 tryAwaitRelease()
                                 isHoldingPause = false
                             },
+                            onDoubleTap = {
+                                heartAnimationTrigger = System.currentTimeMillis()
+                                if (currentUserId !in currentStory.likes) {
+                                    onToggleLike(currentStory)
+                                }
+                            },
                             onTap = { offset ->
-                                if (offset.x < size.width * 0.35f) {
+                                if (isReplyFocused) {
+                                    focusManager.clearFocus()
+                                } else if (offset.x < size.width * 0.35f) {
                                     goPrevious()
                                 } else {
                                     advanceNext(fromSwipeOrTap = true)
@@ -1493,6 +1804,13 @@ fun StoryViewerDialog(
             }
 
             // Bottom Footer: Viewers (own story) or Quick Reply (other's story)
+            // Floating Hearts Particle Burst Container
+            FloatingHeartBurst(
+                trigger = heartAnimationTrigger,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Bottom Footer: Viewers & Likes (own story) or Quick Reply & Heart Like (other's story)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1503,34 +1821,77 @@ fun StoryViewerDialog(
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 if (currentStory.authorId == currentUserId) {
-                    Surface(
-                        color = Color.White.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .clickable { showViewersSheet = true }
-                            .testTag("story_viewers_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = Color.White.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .clickable {
+                                    selectedViewersSheetTab = "VIEWERS"
+                                    showViewersSheet = true
+                                }
+                                .testTag("story_viewers_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Visibility,
-                                contentDescription = "Views",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${currentStory.viewerIds.size} Views",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Visibility,
+                                    contentDescription = "Views",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${currentStory.viewerIds.size} Views",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = if (currentStory.likes.isNotEmpty()) Color(0xFFFF2D55).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(20.dp),
+                            border = if (currentStory.likes.isNotEmpty()) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF2D55).copy(alpha = 0.5f)) else null,
+                            modifier = Modifier
+                                .clickable {
+                                    selectedViewersSheetTab = "LIKES"
+                                    showViewersSheet = true
+                                }
+                                .testTag("story_likes_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = "Likes",
+                                    tint = if (currentStory.likes.isNotEmpty()) Color(0xFFFF2D55) else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${currentStory.likes.size} ${if (currentStory.likes.size == 1) "Like" else "Likes"}",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                         }
                     }
                 } else {
+                    val isLikedByMe = currentUserId in currentStory.likes
+                    val heartScale = remember { Animatable(1f) }
+                    val coroutineScope = rememberCoroutineScope()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -1555,26 +1916,75 @@ fun StoryViewerDialog(
                                 .onFocusChanged { isReplyFocused = it.isFocused }
                                 .testTag("story_quick_reply_input")
                         )
+
+                        if (replyText.trim().isNotEmpty()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(
+                                onClick = {
+                                    val textToSend = replyText.trim()
+                                    if (textToSend.isNotEmpty()) {
+                                        onReplyToStory(currentStory, textToSend) {
+                                            replyText = ""
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .testTag("story_quick_reply_send")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send Reply",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
                         Spacer(modifier = Modifier.width(8.dp))
+
+                        // Prominent Clickable Heart (❤️) Like button next to reply input
                         IconButton(
                             onClick = {
-                                val textToSend = replyText.trim()
-                                if (textToSend.isNotEmpty()) {
-                                    onReplyToStory(currentStory, textToSend) {
-                                        replyText = ""
-                                    }
+                                val willBeLiked = !isLikedByMe
+                                if (willBeLiked) {
+                                    heartAnimationTrigger = System.currentTimeMillis()
                                 }
+                                coroutineScope.launch {
+                                    heartScale.snapTo(0.72f)
+                                    heartScale.animateTo(
+                                        targetValue = 1.35f,
+                                        animationSpec = spring(dampingRatio = 0.38f, stiffness = 500f)
+                                    )
+                                    heartScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(dampingRatio = 0.6f)
+                                    )
+                                }
+                                onToggleLike(currentStory)
                             },
                             modifier = Modifier
                                 .size(48.dp)
+                                .scale(heartScale.value)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .testTag("story_quick_reply_send")
+                                .background(
+                                    if (isLikedByMe) Color(0xFFFF2D55).copy(alpha = 0.22f)
+                                    else Color.White.copy(alpha = 0.16f)
+                                )
+                                .border(
+                                    1.2.dp,
+                                    if (isLikedByMe) Color(0xFFFF2D55).copy(alpha = 0.6f)
+                                    else Color.White.copy(alpha = 0.25f),
+                                    CircleShape
+                                )
+                                .testTag("story_like_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send Reply",
-                                tint = Color.White
+                                imageVector = if (isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (isLikedByMe) "Unlike Story" else "Like Story",
+                                tint = if (isLikedByMe) Color(0xFFFF2D55) else Color.White,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
