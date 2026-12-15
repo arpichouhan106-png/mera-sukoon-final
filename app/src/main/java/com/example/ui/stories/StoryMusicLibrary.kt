@@ -11,8 +11,10 @@ import android.media.MediaMuxer
 import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -623,7 +626,7 @@ private fun readRawAudioFallback(context: Context, uri: Uri): String? {
     }
 }
 
-private data class ActiveTrimTarget(
+data class ActiveTrimTarget(
     val id: String,
     val title: String,
     val artist: String,
@@ -1094,7 +1097,7 @@ fun StoryMusicPickerSheet(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "Phone ki koi bhi audio (slide karke trim karein)",
+                            text = "Phone ki koi bhi audio chunein",
                             color = Color.White.copy(alpha = 0.7f),
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -1114,7 +1117,7 @@ fun StoryMusicPickerSheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Tap song to Trim & Preview",
+                    text = "Tap song to Open Trimmer",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.6f)
                 )
@@ -1137,34 +1140,28 @@ fun StoryMusicPickerSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = if (trimTarget != null) 220.dp else 330.dp),
+                        .heightIn(max = 340.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(onlineTracks, key = { it.id }) { track ->
                         val isPlaying = playingTrackId == track.id && !isPausedPreview
-                        val isTrimmingThis = trimTarget?.id == track.id
-                        val isPreviouslySelected = currentSelection?.title == track.title && trimTarget == null
+                        val isPreviouslySelected = currentSelection?.title == track.title
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = when {
-                                isTrimmingThis -> Color(0xFF005C4B)
-                                isPreviouslySelected -> Color(0xFF004D40)
-                                else -> Color(0xFF1F2C34)
-                            },
+                            color = if (isPreviouslySelected) Color(0xFF004D40) else Color(0xFF1F2C34),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    startTrimmingTarget(
-                                        target = ActiveTrimTarget(
-                                            id = track.id,
-                                            title = track.title,
-                                            artist = track.artist,
-                                            coverUrl = track.coverUrl,
-                                            streamUrl = track.streamUrl,
-                                            localUri = null,
-                                            totalDurationMs = track.totalDurationMs,
-                                            synthPresetIndex = track.synthPresetIndex
-                                        )
+                                    player.stop()
+                                    trimTarget = ActiveTrimTarget(
+                                        id = track.id,
+                                        title = track.title,
+                                        artist = track.artist,
+                                        coverUrl = track.coverUrl,
+                                        streamUrl = track.streamUrl,
+                                        localUri = null,
+                                        totalDurationMs = track.totalDurationMs,
+                                        synthPresetIndex = track.synthPresetIndex
                                     )
                                 }
                                 .testTag("music_track_${track.id}")
@@ -1229,32 +1226,27 @@ fun StoryMusicPickerSheet(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 FilledTonalButton(
                                     onClick = {
-                                        startTrimmingTarget(
-                                            target = ActiveTrimTarget(
-                                                id = track.id,
-                                                title = track.title,
-                                                artist = track.artist,
-                                                coverUrl = track.coverUrl,
-                                                streamUrl = track.streamUrl,
-                                                localUri = null,
-                                                totalDurationMs = track.totalDurationMs,
-                                                synthPresetIndex = track.synthPresetIndex
-                                            )
+                                        player.stop()
+                                        trimTarget = ActiveTrimTarget(
+                                            id = track.id,
+                                            title = track.title,
+                                            artist = track.artist,
+                                            coverUrl = track.coverUrl,
+                                            streamUrl = track.streamUrl,
+                                            localUri = null,
+                                            totalDurationMs = track.totalDurationMs,
+                                            synthPresetIndex = track.synthPresetIndex
                                         )
                                     },
                                     colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = if (isTrimmingThis) Color.White else Color(0xFF26A69A),
-                                        contentColor = if (isTrimmingThis) Color(0xFF005C4B) else Color.White
+                                        containerColor = Color(0xFF26A69A),
+                                        contentColor = Color.White
                                     ),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
                                     Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (isTrimmingThis) "Trimming" else "Trim & Use",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Text("Select", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1263,7 +1255,386 @@ fun StoryMusicPickerSheet(
             }
         }
     }
+
+    // Full-Screen Instagram-Style Music Trimmer Overlay
+    trimTarget?.let { target ->
+        InstagramFullTrimmerOverlay(
+            target = target,
+            initialStartMs = currentSelection?.startMs ?: 0L,
+            initialClipSec = ((currentSelection?.durationMs ?: 15_000L) / 1000L).toInt().coerceIn(5, 30),
+            onCancel = {
+                player.stop()
+                trimTarget = null
+            },
+            onDone = { finalStartMs, finalClipMs, extractedAudioBase64 ->
+                player.stop()
+                onSelectMusic(
+                    StoryMusicSelection(
+                        title = target.title,
+                        artist = target.artist,
+                        coverUrl = target.coverUrl,
+                        streamUrl = target.streamUrl,
+                        audioBase64 = extractedAudioBase64,
+                        startMs = finalStartMs,
+                        durationMs = finalClipMs,
+                        synthPresetIndex = target.synthPresetIndex
+                    )
+                )
+                trimTarget = null
+                onDismiss()
+            }
+        )
+    }
 }
+
+@Composable
+fun InstagramFullTrimmerOverlay(
+    target: ActiveTrimTarget,
+    initialStartMs: Long,
+    initialClipSec: Int,
+    onCancel: () -> Unit,
+    onDone: (Long, Long, String?) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val player = remember { StoryAudioPlayerController(context) }
+
+    var trimStartMs by remember { mutableLongStateOf(initialStartMs) }
+    var trimClipSec by remember { mutableIntStateOf(initialClipSec.coerceIn(5, 30)) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var isConfirming by remember { mutableStateOf(false) }
+    var musicOnlyMode by remember { mutableStateOf(true) }
+
+    val clipMs = (trimClipSec * 1000L).coerceIn(5_000L, target.totalDurationMs.coerceAtLeast(5_000L))
+    val maxStartMs = (target.totalDurationMs - clipMs).coerceAtLeast(0L)
+    val safeStartMs = trimStartMs.coerceIn(0L, maxStartMs)
+    val endMs = (safeStartMs + clipMs).coerceAtMost(target.totalDurationMs)
+
+    DisposableEffect(target.id) {
+        player.start(
+            streamUrl = target.streamUrl,
+            audioBase64 = null,
+            localUri = target.localUri,
+            startMs = safeStartMs,
+            durationMs = clipMs,
+            synthPresetIndex = target.synthPresetIndex
+        )
+        onDispose { player.stop() }
+    }
+
+    BackHandler { onCancel() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0E12))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("instagram_full_trimmer_overlay")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // 1. Top Bar: Cancel, Song Title + Lyric Style, Done
+            Surface(
+                color = Color(0xFF0F151A),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            player.stop()
+                            onCancel()
+                        },
+                        modifier = Modifier.testTag("trimmer_top_cancel")
+                    ) {
+                        Text("Cancel", color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AlbumCoverArt(coverUrl = target.coverUrl, size = 30.dp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = target.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (musicOnlyMode) "Music Only 🎵" else "Lyrics View ✨",
+                                color = Color(0xFF80CBC4),
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (isConfirming) return@Button
+                            isConfirming = true
+                            scope.launch {
+                                var audioB64: String? = null
+                                if (target.localUri != null) {
+                                    audioB64 = extractTrimmedPhoneAudioBase64(
+                                        context = context,
+                                        uri = target.localUri,
+                                        startMs = safeStartMs,
+                                        clipDurationMs = clipMs
+                                    )
+                                }
+                                isConfirming = false
+                                player.stop()
+                                onDone(safeStartMs, clipMs, audioB64)
+                            }
+                        },
+                        enabled = !isConfirming,
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069)),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("trimmer_top_done")
+                    ) {
+                        if (isConfirming) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        } else {
+                            Text("Done", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // 2. Center Preview: Full Screen Music Artwork / Lyrics Card
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF131A1E),
+                    border = BorderStroke(1.5.dp, Brush.linearGradient(listOf(Color(0xFFFFB300), Color(0xFFFF7043), Color(0xFF26C6DA)))),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .size(280.dp)
+                        .clickable { musicOnlyMode = !musicOnlyMode }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            if (musicOnlyMode) {
+                                AlbumCoverArt(coverUrl = target.coverUrl, size = 110.dp)
+                                Text(
+                                    text = target.title,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = target.targetArtistIfLocalOrOnline(),
+                                    color = Color(0xFF80CBC4),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Brush.verticalGradient(listOf(Color(0xFF4A148C), Color(0xFFAD1457))), RoundedCornerShape(16.dp))
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "♪ ${target.title} • ${formatMusicTime(safeStartMs)} – ${formatMusicTime(endMs)} ✨",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Bottom Controls & Draggable Timeline (Max 30s Waveform Scrubber)
+            Surface(
+                color = Color(0xFF0F151A),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Style & Toggle Buttons (🚫, Aa, AI, Aa)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IconButton(
+                                onClick = { musicOnlyMode = !musicOnlyMode },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Text("Aa", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            IconButton(
+                                onClick = { musicOnlyMode = true },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Text("🎵", fontSize = 14.sp)
+                            }
+                        }
+
+                        // Clip Duration Selector Pills (10s, 15s, 20s, 30s)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val maxPossibleSec = (target.totalDurationMs / 1000L).toInt().coerceIn(5, 30)
+                            listOf(10, 15, 20, 30).filter { it <= maxPossibleSec || it == 15 }.forEach { sec ->
+                                val actualSec = sec.coerceAtMost(maxPossibleSec)
+                                val selected = trimClipSec == actualSec
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.12f),
+                                    modifier = Modifier.clickable {
+                                        trimClipSec = actualSec
+                                        val nextMaxStart = (target.totalDurationMs - actualSec * 1000L).coerceAtLeast(0L)
+                                        trimStartMs = trimStartMs.coerceIn(0L, nextMaxStart)
+                                        player.updateTrimWindow(trimStartMs, actualSec * 1000L)
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${actualSec}s",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Waveform with colorful gradient border window & interactive Slider
+                    val startFraction = if (target.totalDurationMs > 0L) safeStartMs.toFloat() / target.totalDurationMs.toFloat() else 0f
+                    val endFraction = if (target.totalDurationMs > 0L) endMs.toFloat() / target.totalDurationMs.toFloat() else 1f
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF1F2C34))
+                            .border(1.5.dp, Brush.linearGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF2D55), Color(0xFF26C6DA))), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WAVEFORM_HEIGHTS.forEachIndexed { idx, ratio ->
+                                val barPos = idx.toFloat() / (WAVEFORM_HEIGHTS.size - 1).coerceAtLeast(1)
+                                val inWindow = barPos in startFraction..endFraction
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight(ratio)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (inWindow) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.28f))
+                                )
+                            }
+                        }
+                    }
+
+                    if (maxStartMs > 0L) {
+                        Slider(
+                            value = safeStartMs.toFloat(),
+                            onValueChange = { nextVal ->
+                                trimStartMs = nextVal.toLong().coerceIn(0L, maxStartMs)
+                            },
+                            valueRange = 0f..maxStartMs.toFloat(),
+                            onValueChangeFinished = {
+                                player.updateTrimWindow(trimStartMs, clipMs)
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFFFFD54F),
+                                activeTrackColor = Color(0xFFFF7043),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("instagram_trimmer_slider")
+                        )
+                    }
+
+                    // Bottom info: Time Range + Play/Pause Button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${formatMusicTime(safeStartMs)} — ${formatMusicTime(endMs)} (${trimClipSec}s)",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        IconButton(
+                            onClick = {
+                                val nextPlaying = !isPlaying
+                                isPlaying = nextPlaying
+                                player.setPaused(!nextPlaying)
+                            },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF008069))
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun ActiveTrimTarget.targetArtistIfLocalOrOnline(): String = artist.ifBlank { "Artist" }
 
 @Composable
 fun AlbumCoverArt(
