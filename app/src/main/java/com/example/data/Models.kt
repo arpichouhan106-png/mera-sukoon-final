@@ -249,6 +249,19 @@ data class DilKiBaatPost(
     fun isGoldHighlighted(nowMs: Long = System.currentTimeMillis()): Boolean = goldHighlightUntilMs > nowMs
 }
 
+@Keep
+@IgnoreExtraProperties
+data class UserNotificationItem(
+    @DocumentId val id: String = "",
+    val type: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val title: String = "",
+    val body: String = "",
+    @ServerTimestamp val timestamp: Timestamp? = null,
+    val isRead: Boolean = false
+)
+
 data class ChatRoomInfo(
     val id: String,
     val title: String,

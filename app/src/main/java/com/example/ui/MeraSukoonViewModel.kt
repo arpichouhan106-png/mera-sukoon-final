@@ -191,6 +191,7 @@ class MeraSukoonViewModel(
 
     private fun startRealTimeNotificationObservers(context: Context) {
         SukoonNotificationHelper.ensureNotificationChannel(context)
+        SukoonNotificationHelper.ensureAlertsNotificationChannel(context)
 
         // 1. Real-time personal chat messages & voice notes observer
         viewModelScope.launch {
@@ -225,7 +226,8 @@ class MeraSukoonViewModel(
 
                         lastKnownChats[chat.id] = updatedMs to chat.lastMessage
 
-                        if (isIncoming && hasChanged) {
+                        val isStoryReplyPreview = chat.lastMessage.startsWith("Story reply:", ignoreCase = true)
+                        if (isIncoming && hasChanged && !isStoryReplyPreview) {
                             val isViewingThisChat = isAppInForeground && _activePrivateChatId.value == chat.id
                             if (!isViewingThisChat) {
                                 val isUser1Sender = chat.user1Id == chat.lastSenderId
@@ -247,45 +249,30 @@ class MeraSukoonViewModel(
                 }
         }
 
-        // 2. Real-time incoming Follow / Chat Requests observer
+        // 2. Central Firestore Real-Time Notification Listener (notifications/{currentUserUid}/items where isRead == false)
         viewModelScope.launch {
-            var initialized = false
-            val knownPendingIds = mutableSetOf<String>()
-            repository.observeChatRequests()
+            val handledNotifIds = mutableSetOf<String>()
+            repository.observeUnreadNotifications()
                 .catch { error ->
                     if (error is CancellationException) throw error
-                    Log.w(TAG, "Notification requests listener error", error)
+                    Log.w(TAG, "Central notifications listener error", error)
                 }
-                .collect { requests ->
-                    val blockedIds = (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
-                    val incomingPending = requests.filter {
-                        it.status == "PENDING" &&
-                            it.receiverId == currentUserId &&
-                            it.requesterId !in blockedIds
-                    }
-                    val currentIds = incomingPending.mapTo(HashSet()) { it.id }
-
-                    if (!initialized) {
-                        knownPendingIds.addAll(currentIds)
-                        initialized = true
-                        return@collect
-                    }
-
-                    incomingPending.forEach { req ->
-                        if (req.id !in knownPendingIds) {
-                            knownPendingIds.add(req.id)
-                            val isViewingRequests = isAppInForeground && isMeriChatsOpen
-                            if (!isViewingRequests) {
-                                SukoonNotificationHelper.showFollowRequestNotification(
+                .collect { items ->
+                    items.forEach { item ->
+                        if (item.id.isNotBlank() && handledNotifIds.add(item.id)) {
+                            if (item.title.isNotBlank() && item.body.isNotBlank()) {
+                                SukoonNotificationHelper.showGeneralAlertNotification(
                                     context = context,
-                                    pairId = req.id,
-                                    requesterName = req.requesterName,
-                                    requesterUniqueId = req.requesterUniqueId
+                                    notifId = item.id,
+                                    title = item.title,
+                                    body = item.body
                                 )
+                            }
+                            viewModelScope.launch {
+                                repository.markNotificationRead(item.id)
                             }
                         }
                     }
-                    knownPendingIds.retainAll(currentIds)
                 }
         }
     }
@@ -1425,8 +1412,9 @@ class MeraSukoonViewModel(
     }
 
     fun toggleStoryLike(storyId: String, onDone: (Boolean) -> Unit = {}) {
+        val myProfile = effectiveProfile()
         viewModelScope.launch {
-            repository.toggleStoryLike(storyId).fold(
+            repository.toggleStoryLike(storyId, myProfile).fold(
                 onSuccess = { isLiked ->
                     onDone(isLiked)
                 },
@@ -1476,6 +1464,15 @@ class MeraSukoonViewModel(
                             if (status == ConnectionStatus.NONE) {
                                 runCatching { repository.sendChatRequest(myProfile, targetProfile) }
                             }
+                            if (story.authorId.isNotBlank() && story.authorId != currentUserId) {
+                                viewModelScope.launch {
+                                    repository.sendStoryReplyNotification(
+                                        targetUserId = story.authorId,
+                                        senderProfile = myProfile,
+                                        replyText = trimmed
+                                    )
+                                }
+                            }
                             _statusBannerMessage.value = "Reply sent ✨"
                             onDone()
                         }
@@ -1520,8 +1517,17 @@ class MeraSukoonViewModel(
             "HUG" -> "hugUserIds" to (currentUserId in post.hugUserIds)
             else -> "sparkleUserIds" to (currentUserId in post.sparkleUserIds)
         }
+        val myProfile = effectiveProfile()
         viewModelScope.launch {
             repository.toggleConfessionReaction(post.id, field, active)
+                .onSuccess {
+                    if (reactionType == "HEART" && !active && post.authorId.isNotBlank() && post.authorId != currentUserId) {
+                        repository.sendPostLikeNotification(
+                            targetUserId = post.authorId,
+                            senderProfile = myProfile
+                        )
+                    }
+                }
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Reaction update failed."
                 }

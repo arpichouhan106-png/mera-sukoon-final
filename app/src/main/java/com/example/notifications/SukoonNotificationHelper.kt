@@ -70,6 +70,35 @@ object SukoonNotificationHelper {
         }
     }
 
+    const val CHANNEL_ID_ALERTS = "mera_sukoon_alerts"
+    const val CHANNEL_NAME_ALERTS = "Mera Sukoon Alerts"
+
+    fun ensureAlertsNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID_ALERTS) != null) return
+
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                CHANNEL_ID_ALERTS,
+                CHANNEL_NAME_ALERTS,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Real-time alerts for story likes, replies, post likes, and follow requests."
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
+                setSound(soundUri, audioAttrs)
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -230,4 +259,50 @@ object SukoonNotificationHelper {
             // Ignored gracefully if permission was revoked at runtime
         }
     }
+
+    fun showGeneralAlertNotification(
+        context: Context,
+        notifId: String,
+        title: String,
+        body: String
+    ) {
+        val appContext = context.applicationContext
+        if (!ThemePreferences(appContext).isNotificationsEnabledNow()) return
+        if (!hasNotificationPermission(appContext)) return
+        ensureAlertsNotificationChannel(appContext)
+
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val requestCode = notifId.hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val iconRes = resolveNotificationIconRes(appContext)
+        val largeBitmap = runCatching { BitmapFactory.decodeResource(appContext.resources, iconRes) }.getOrNull()
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_ALERTS)
+            .setSmallIcon(iconRes)
+            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(requestCode, notification)
+        } catch (_: SecurityException) {
+            // Ignored gracefully
+        }
+    }
 }
+

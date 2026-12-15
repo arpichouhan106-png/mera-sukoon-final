@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Configure App Check, Notification Channel & AdMob safely before any UI, ViewModels, or Firebase ops
         configureAppCheck(this, intent)
         SukoonNotificationHelper.ensureNotificationChannel(this)
+        SukoonNotificationHelper.ensureAlertsNotificationChannel(this)
         AdMobConfig.initializeSafely(this)
 
         enableEdgeToEdge()

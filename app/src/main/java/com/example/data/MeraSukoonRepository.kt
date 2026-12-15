@@ -1279,6 +1279,17 @@ class MeraSukoonRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             reqRef.set(payload).await()
+            if (targetProfile.userId.isNotBlank() && targetProfile.userId != uid) {
+                val resolved = resolveSenderProfileForNotification(myProfile)
+                val handle = formatSenderHandle(resolved)
+                sendUserNotification(
+                    targetUserId = targetProfile.userId,
+                    type = "FOLLOW_REQUEST",
+                    senderProfile = resolved,
+                    title = "New Follow Request 🤝",
+                    body = "@$handle sent you a chat/follow request"
+                )
+            }
             Result.success("PENDING")
         } catch (e: CancellationException) {
             throw e
@@ -2474,7 +2485,7 @@ class MeraSukoonRepository(
         }
     }
 
-    suspend fun toggleStoryLike(storyId: String): Result<Boolean> {
+    suspend fun toggleStoryLike(storyId: String, senderProfile: UserPublicProfile? = null): Result<Boolean> {
         val uid = requireUserId()
         if (isGuestMode || db == null) {
             var nowLiked = false
@@ -2499,6 +2510,18 @@ class MeraSukoonRepository(
                 Result.success(false)
             } else {
                 docRef.update("likes", FieldValue.arrayUnion(uid)).await()
+                val authorId = snapshot.getString("authorId").orEmpty()
+                if (authorId.isNotBlank() && authorId != uid) {
+                    val resolved = resolveSenderProfileForNotification(senderProfile)
+                    val handle = formatSenderHandle(resolved)
+                    sendUserNotification(
+                        targetUserId = authorId,
+                        type = "STORY_LIKE",
+                        senderProfile = resolved,
+                        title = "Story Liked ❤️",
+                        body = "@$handle liked your story"
+                    )
+                }
                 Result.success(true)
             }
         } catch (e: CancellationException) {
@@ -2804,6 +2827,140 @@ class MeraSukoonRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    // --- Central Firestore Real-Time Notifications (Spark-Plan Compatible) ---
+
+    private fun formatSenderHandle(profile: UserPublicProfile?): String {
+        val rawUnique = profile?.uniqueId?.trim().orEmpty()
+        val cleanUnique = rawUnique.removePrefix("@").removePrefix("#").trim()
+        if (cleanUnique.isNotBlank()) return cleanUnique
+        val rawNick = profile?.nickname?.trim().orEmpty().replace(" ", "_").lowercase()
+        return rawNick.ifBlank { "dost" }
+    }
+
+    private suspend fun resolveSenderProfileForNotification(senderProfile: UserPublicProfile?): UserPublicProfile? {
+        if (senderProfile != null && senderProfile.uniqueId.isNotBlank()) return senderProfile
+        val senderUid = auth.currentUser?.uid ?: return senderProfile
+        return runCatching {
+            requireDb().collection("users").document(senderUid).get().await()
+                .toObject(UserPublicProfile::class.java)
+        }.getOrNull() ?: senderProfile
+    }
+
+    suspend fun sendUserNotification(
+        targetUserId: String,
+        type: String,
+        senderProfile: UserPublicProfile?,
+        title: String,
+        body: String
+    ) {
+        if (isGuestMode || db == null) return
+        val senderUid = auth.currentUser?.uid ?: return
+        if (targetUserId.isBlank() || targetUserId == senderUid) return
+        runCatching {
+            val resolved = resolveSenderProfileForNotification(senderProfile)
+            val senderName = resolved?.nickname?.ifBlank { resolved.uniqueId }.orEmpty().ifBlank { "Dost" }.take(60)
+            val notifId = UUID.randomUUID().toString()
+            val payload = mapOf(
+                "type" to type,
+                "senderUid" to senderUid,
+                "senderName" to senderName,
+                "title" to title.take(100),
+                "body" to body.take(300),
+                "timestamp" to FieldValue.serverTimestamp(),
+                "isRead" to false
+            )
+            requireDb()
+                .collection("notifications")
+                .document(targetUserId)
+                .collection("items")
+                .document(notifId)
+                .set(payload)
+                .await()
+        }.onFailure { err ->
+            Log.w(REPO_TAG, "Failed to write notification ($type) for $targetUserId", err)
+        }
+    }
+
+    suspend fun sendStoryReplyNotification(
+        targetUserId: String,
+        senderProfile: UserPublicProfile?,
+        replyText: String
+    ) {
+        val resolved = resolveSenderProfileForNotification(senderProfile)
+        val handle = formatSenderHandle(resolved)
+        sendUserNotification(
+            targetUserId = targetUserId,
+            type = "STORY_REPLY",
+            senderProfile = resolved,
+            title = "New Story Reply 💬",
+            body = "@$handle: $replyText"
+        )
+    }
+
+    suspend fun sendPostLikeNotification(
+        targetUserId: String,
+        senderProfile: UserPublicProfile?
+    ) {
+        val resolved = resolveSenderProfileForNotification(senderProfile)
+        val handle = formatSenderHandle(resolved)
+        sendUserNotification(
+            targetUserId = targetUserId,
+            type = "POST_LIKE",
+            senderProfile = resolved,
+            title = "New Like ❤️",
+            body = "@$handle liked your post"
+        )
+    }
+
+    fun observeUnreadNotifications(): Flow<List<UserNotificationItem>> {
+        if (isGuestMode || db == null) {
+            return flowOf(emptyList())
+        }
+        return flow {
+            val uid = requireUserId()
+            val path = "notifications/$uid/items"
+            emitAll(
+                requireDb().collection("notifications")
+                    .document(uid)
+                    .collection("items")
+                    .whereEqualTo("isRead", false)
+                    .snapshots()
+                    .map { snap ->
+                        snap.documents.mapNotNull { doc ->
+                            val isRead = doc.getBoolean("isRead") ?: false
+                            if (isRead) return@mapNotNull null
+                            UserNotificationItem(
+                                id = doc.id,
+                                type = doc.getString("type").orEmpty(),
+                                senderUid = doc.getString("senderUid").orEmpty(),
+                                senderName = doc.getString("senderName").orEmpty(),
+                                title = doc.getString("title").orEmpty(),
+                                body = doc.getString("body").orEmpty(),
+                                timestamp = doc.getTimestamp("timestamp"),
+                                isRead = false
+                            )
+                        }
+                    }
+                    .handleStreamErrors(OperationType.LIST, path, uid)
+            )
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String) {
+        if (isGuestMode || db == null || notificationId.isBlank()) return
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            requireDb().collection("notifications")
+                .document(uid)
+                .collection("items")
+                .document(notificationId)
+                .update("isRead", true)
+                .await()
+        }.onFailure { err ->
+            Log.w(REPO_TAG, "Failed to mark notification $notificationId as read", err)
         }
     }
 }

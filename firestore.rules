@@ -615,5 +615,25 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(confessionId) && (existing().authorId == request.auth.uid || isAdmin());
     }
+
+    // 10. Real-time Notifications for Users
+    match /notifications/{userId}/items/{itemId} {
+      allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(itemId) &&
+                       incoming().senderUid == request.auth.uid &&
+                       incoming().senderUid != userId &&
+                       incoming().senderName is string && incoming().senderName.size() <= 60 &&
+                       incoming().type in ['STORY_LIKE', 'STORY_REPLY', 'FOLLOW_REQUEST', 'POST_LIKE'] &&
+                       incoming().title is string && incoming().title.size() <= 100 &&
+                       incoming().body is string && incoming().body.size() <= 300 &&
+                       incoming().isRead == false &&
+                       incoming().timestamp is timestamp;
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
+                       incoming().isRead == true;
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
   }
 }

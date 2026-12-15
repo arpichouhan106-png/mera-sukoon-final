@@ -1687,6 +1687,7 @@ fun StoryViewerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
+                            .padding(bottom = 24.dp)
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
                         Surface(
