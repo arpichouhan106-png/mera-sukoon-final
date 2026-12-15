@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,7 +57,6 @@ import com.example.ui.profile.FullHdDpViewerDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.ui.stories.GlowingAddStoryBadge
 import com.example.ui.stories.StoriesBar
 import com.example.ui.stories.StoryCreatorDialog
 import com.example.ui.stories.StoryViewerDialog
@@ -215,9 +213,6 @@ fun HomeScreen(
         .filter { it.authorId !in blockedIds }
     val storyGroups = remember(visibleStories, viewModel.currentUserId) {
         groupStoriesByAuthor(visibleStories, viewModel.currentUserId)
-    }
-    val myStoryGroup = remember(storyGroups, viewModel.currentUserId) {
-        storyGroups.firstOrNull { it.authorId == viewModel.currentUserId }
     }
 
     if (showStoryCreator) {
@@ -528,20 +523,21 @@ fun HomeScreen(
                         )
                     }
 
-                    TopBarStoryAddAction(
-                        avatarIndex = myProfile?.avatarIndex ?: 0L,
-                        avatarBase64 = myProfile?.avatarBase64,
-                        isVip = myProfile?.hasActiveVipFrame() == true,
-                        hasActiveStory = myStoryGroup != null,
-                        hasUnseenStory = myStoryGroup?.hasUnseen == true,
-                        onClick = {
-                            if (viewModel.isGuestMode) {
-                                showGuestGoogleDialog = true
-                            } else {
-                                showStoryCreator = true
-                            }
-                        }
-                    )
+                    IconButton(
+                        onClick = onOpenProfileSettings,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .testTag("edit_profile_icon_button")
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = myProfile?.avatarIndex ?: 0L,
+                            avatarBase64 = myProfile?.avatarBase64,
+                            size = 34.dp,
+                            showOnlineDot = true,
+                            isOnline = true,
+                            isVip = myProfile?.hasActiveVipFrame() == true
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -1365,79 +1361,6 @@ fun HomeScreen(
                     }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TopBarStoryAddAction(
-    avatarIndex: Long,
-    avatarBase64: String?,
-    isVip: Boolean,
-    hasActiveStory: Boolean,
-    hasUnseenStory: Boolean,
-    onClick: () -> Unit
-) {
-    val activeStoryRingBrush = remember {
-        Brush.linearGradient(
-            listOf(Color(0xFF008069), Color(0xFF26C6DA), Color(0xFFFF7043), Color(0xFFFFB300))
-        )
-    }
-    val subtleStoryRingBrush = remember {
-        Brush.linearGradient(
-            listOf(Color(0xFF80CBC4), Color(0xFFFFFFFF), Color(0xFF26C6DA))
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = "Add Story",
-                onClick = onClick
-            )
-            .testTag("topbar_add_story_button"),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier.size(40.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(37.dp)
-                    .align(Alignment.Center)
-                    .border(
-                        width = if (hasActiveStory && hasUnseenStory) 2.2.dp else 1.8.dp,
-                        brush = if (hasActiveStory && hasUnseenStory) activeStoryRingBrush else subtleStoryRingBrush,
-                        shape = CircleShape
-                    )
-                    .padding(2.5.dp)
-                    .clip(CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                AvatarBadge(
-                    avatarIndex = avatarIndex,
-                    avatarBase64 = avatarBase64,
-                    size = 30.dp,
-                    showOnlineDot = false,
-                    isVip = isVip
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 2.dp, y = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                GlowingAddStoryBadge(
-                    badgeSize = 15.dp,
-                    contentDescription = "Add Story"
-                )
             }
         }
     }
