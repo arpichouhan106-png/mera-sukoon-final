@@ -1,14 +1,17 @@
 package com.example.ui.stories
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
-import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +69,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class StoryMusicSelection(
     val title: String,
@@ -170,73 +174,109 @@ fun formatMusicTime(ms: Long): String {
     return "$mins:${secs.toString().padStart(2, '0')}"
 }
 
-/**
- * Fetches live playable songs with album artwork & 30s previewUrl from the free public iTunes Search API.
- * Falls back gracefully to curated tracks if offline or blocked.
- */
-suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> = withContext(Dispatchers.IO) {
-    val effectiveQuery = query.trim().ifEmpty { "arijit singh hindi" }
-    var connection: HttpURLConnection? = null
-    try {
-        val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
-        val url = URL("https://itunes.apple.com/search?term=$encoded&media=music&entity=song&limit=20&country=IN")
-        connection = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 6000
-            setRequestProperty("Accept", "application/json")
-        }
-        if (connection.responseCode !in 200..299) {
-            return@withContext emptyList()
-        }
-        val body = connection.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(body)
-        val results = json.optJSONArray("results") ?: return@withContext emptyList()
-        val parsed = ArrayList<OnlineMusicTrack>(results.length())
-        for (i in 0 until results.length()) {
-            val item = results.optJSONObject(i) ?: continue
-            val previewUrl = item.optString("previewUrl", "").trim()
-            val title = item.optString("trackName", "").trim()
-            if (previewUrl.isEmpty() || title.isEmpty()) continue
-            val artist = item.optString("artistName", "Artist").trim().ifEmpty { "Artist" }
-            val genre = item.optString("primaryGenreName", "Music").trim().ifEmpty { "Music" }
-            val rawCover = item.optString("artworkUrl100", "").trim()
-            val coverUrl = rawCover.takeIf { it.isNotEmpty() }?.replace("100x100bb", "300x300bb")
-            val trackId = item.optLong("trackId", i.toLong()).toString()
-            // iTunes previewUrl streams are 30-second AAC previews
-            parsed.add(
-                OnlineMusicTrack(
-                    id = "itunes_$trackId",
-                    title = title,
-                    artist = artist,
-                    mood = genre,
-                    coverUrl = coverUrl,
-                    durationLabel = "0:30",
-                    totalDurationMs = 30_000L,
-                    streamUrl = previewUrl,
-                    synthPresetIndex = i % 7
-                )
-            )
-        }
-        parsed
-    } catch (_: Exception) {
-        emptyList()
-    } finally {
-        runCatching { connection?.disconnect() }
+private data class CachedItunesResult(
+    val tracks: List<OnlineMusicTrack>,
+    val cachedAtMs: Long
+)
+
+private const val ITUNES_CACHE_TTL_MS = 10L * 60L * 1000L
+private const val ITUNES_DEFAULT_QUERY = "arijit singh hindi"
+private val itunesSearchCache = ConcurrentHashMap<String, CachedItunesResult>()
+
+fun getCachedItunesSongs(query: String): List<OnlineMusicTrack>? {
+    val key = query.trim().lowercase().ifEmpty { ITUNES_DEFAULT_QUERY }
+    val cached = itunesSearchCache[key] ?: return null
+    val isFresh = System.currentTimeMillis() - cached.cachedAtMs <= ITUNES_CACHE_TTL_MS
+    return if (isFresh && cached.tracks.isNotEmpty()) cached.tracks else null
+}
+
+suspend fun prefetchDefaultItunesSongs() {
+    if (getCachedItunesSongs("") == null) {
+        searchItunesSongs("")
     }
 }
 
 /**
- * Plays either a streamed online music URL (such as iTunes previewUrl) or a local/Base64 audio clip.
+ * Fetches live playable songs with album artwork & 30s previewUrl from the free public iTunes Search API.
+ * Uses fast in-memory caching and aggressive HTTP timeouts for instant loading.
+ */
+suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> {
+    val effectiveQuery = query.trim().ifEmpty { ITUNES_DEFAULT_QUERY }
+    val cacheKey = effectiveQuery.lowercase()
+    getCachedItunesSongs(cacheKey)?.let { return it }
+
+    return withContext(Dispatchers.IO) {
+        getCachedItunesSongs(cacheKey)?.let { return@withContext it }
+        var connection: HttpURLConnection? = null
+        try {
+            val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
+            val url = URL("https://itunes.apple.com/search?term=$encoded&media=music&entity=song&limit=20&country=IN")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3500
+                readTimeout = 4500
+                useCaches = true
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "MeraSukoon/1.0 (Android)")
+            }
+            if (connection.responseCode !in 200..299) {
+                return@withContext emptyList()
+            }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val results = json.optJSONArray("results") ?: return@withContext emptyList()
+            val parsed = ArrayList<OnlineMusicTrack>(results.length())
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val previewUrl = item.optString("previewUrl", "").trim()
+                val title = item.optString("trackName", "").trim()
+                if (previewUrl.isEmpty() || title.isEmpty()) continue
+                val artist = item.optString("artistName", "Artist").trim().ifEmpty { "Artist" }
+                val genre = item.optString("primaryGenreName", "Music").trim().ifEmpty { "Music" }
+                val rawCover = item.optString("artworkUrl100", "").trim()
+                val coverUrl = rawCover.takeIf { it.isNotEmpty() }?.replace("100x100bb", "300x300bb")
+                val trackId = item.optLong("trackId", i.toLong()).toString()
+                parsed.add(
+                    OnlineMusicTrack(
+                        id = "itunes_$trackId",
+                        title = title,
+                        artist = artist,
+                        mood = genre,
+                        coverUrl = coverUrl,
+                        durationLabel = "0:30",
+                        totalDurationMs = 30_000L,
+                        streamUrl = previewUrl,
+                        synthPresetIndex = i % 7
+                    )
+                )
+            }
+            if (parsed.isNotEmpty()) {
+                itunesSearchCache[cacheKey] = CachedItunesResult(
+                    tracks = parsed,
+                    cachedAtMs = System.currentTimeMillis()
+                )
+            }
+            parsed
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            runCatching { connection?.disconnect() }
+        }
+    }
+}
+
+/**
+ * Plays streamed iTunes AAC preview URLs or local/Base64 audio clips via Media3 ExoPlayer.
  * Supports Instagram-style `[startMs, startMs + durationMs]` segment seeking & looping + mute control.
  */
 class StoryAudioPlayerController(private val context: Context) {
-    private var mediaPlayer: MediaPlayer? = null
+    private var exoPlayer: ExoPlayer? = null
+    private var loadJob: Job? = null
     private var loopMonitorJob: Job? = null
     private var isCurrentlyPaused: Boolean = false
     private var isMuted: Boolean = false
-    private var activeSeekMs: Int = 0
-    private var activeLoopEndMs: Int = Int.MAX_VALUE
+    private var activeSeekMs: Long = 0L
+    private var activeLoopEndMs: Long = Long.MAX_VALUE
     private var lastSeekTriggeredAtMs: Long = 0L
     private val scope = CoroutineScope(Dispatchers.Main)
 
@@ -247,71 +287,67 @@ class StoryAudioPlayerController(private val context: Context) {
         startMs: Long = 0L,
         durationMs: Long = 15_000L,
         @Suppress("UNUSED_PARAMETER") synthPresetIndex: Int = 0,
+        muted: Boolean = isMuted,
         onDurationKnown: ((Long) -> Unit)? = null
     ) {
         stop()
         isCurrentlyPaused = false
+        isMuted = muted
 
-        val cleanStart = startMs.toInt().coerceAtLeast(0)
-        val cleanDur = durationMs.toInt().coerceIn(3_000, 30_000)
+        val cleanStart = startMs.coerceAtLeast(0L)
+        val cleanDur = durationMs.coerceIn(3_000L, 30_000L)
 
-        try {
-            when {
-                localUri != null -> {
-                    playWithMediaPlayer(
-                        setup = { setDataSource(context, localUri) },
-                        seekMs = cleanStart,
-                        clipDurationMs = cleanDur,
-                        onDurationKnown = onDurationKnown
-                    )
-                }
-                !audioBase64.isNullOrBlank() -> {
-                    val bytes = Base64.decode(audioBase64, Base64.DEFAULT)
-                    val dir = File(context.cacheDir, "story_music_cache").apply { mkdirs() }
-                    val file = File(dir, "clip_${audioBase64.hashCode()}.m4a")
-                    if (!file.exists() || file.length().toInt() != bytes.size) {
-                        FileOutputStream(file).use { it.write(bytes) }
+        loadJob = scope.launch {
+            try {
+                val (mediaUri, initialSeek) = when {
+                    localUri != null -> localUri to cleanStart
+                    !audioBase64.isNullOrBlank() -> {
+                        val file = withContext(Dispatchers.IO) {
+                            val bytes = Base64.decode(audioBase64, Base64.DEFAULT)
+                            val dir = File(context.cacheDir, "story_music_cache").apply { mkdirs() }
+                            val f = File(dir, "clip_${audioBase64.hashCode()}.m4a")
+                            if (!f.exists() || f.length().toInt() != bytes.size) {
+                                FileOutputStream(f).use { it.write(bytes) }
+                            }
+                            f
+                        }
+                        Uri.fromFile(file) to 0L
                     }
-                    // Pre-trimmed phone clip starts at 0 internally
-                    playWithMediaPlayer(
-                        setup = { setDataSource(file.absolutePath) },
-                        seekMs = 0,
-                        clipDurationMs = cleanDur,
-                        onDurationKnown = onDurationKnown
-                    )
+                    !streamUrl.isNullOrBlank() -> Uri.parse(streamUrl) to cleanStart
+                    else -> return@launch
                 }
-                !streamUrl.isNullOrBlank() -> {
-                    playWithMediaPlayer(
-                        setup = { setDataSource(streamUrl) },
-                        seekMs = cleanStart,
-                        clipDurationMs = cleanDur,
-                        onDurationKnown = onDurationKnown
-                    )
-                }
+                if (!isActive) return@launch
+                playWithExoPlayer(
+                    mediaUri = mediaUri,
+                    seekMs = initialSeek,
+                    clipDurationMs = cleanDur,
+                    onDurationKnown = onDurationKnown
+                )
+            } catch (_: Exception) {
+                stop()
             }
-        } catch (_: Exception) {
-            stop()
         }
     }
 
     /**
-     * Seeks an already-prepared MediaPlayer smoothly without re-buffering when adjusting trimmer sliders.
+     * Seeks an already-prepared ExoPlayer smoothly without re-buffering when adjusting trimmer sliders.
      */
     fun updateTrimWindow(startMs: Long, durationMs: Long) {
-        val cleanStart = startMs.toInt().coerceAtLeast(0)
-        val cleanDur = durationMs.toInt().coerceIn(3_000, 30_000)
+        val cleanStart = startMs.coerceAtLeast(0L)
+        val cleanDur = durationMs.coerceIn(3_000L, 30_000L)
         activeSeekMs = cleanStart
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         runCatching {
-            val total = mp.duration
-            val safeSeek = if (total > 1000) cleanStart.coerceIn(0, (total - 1000).coerceAtLeast(0)) else cleanStart
+            val rawTotal = player.duration
+            val total = if (rawTotal > 0L && rawTotal != C.TIME_UNSET) rawTotal else (cleanStart + cleanDur)
+            val safeSeek = if (total > 1000L) cleanStart.coerceIn(0L, (total - 1000L).coerceAtLeast(0L)) else cleanStart
             activeSeekMs = safeSeek
-            activeLoopEndMs = if (total > 0) (safeSeek + cleanDur).coerceAtMost(total) else (safeSeek + cleanDur)
+            activeLoopEndMs = (safeSeek + cleanDur).coerceAtMost(total)
             lastSeekTriggeredAtMs = System.currentTimeMillis()
-            mp.seekTo(safeSeek)
+            player.seekTo(safeSeek)
             if (isCurrentlyPaused) {
                 isCurrentlyPaused = false
-                if (!mp.isPlaying) mp.start()
+                player.playWhenReady = true
             }
         }
     }
@@ -319,89 +355,73 @@ class StoryAudioPlayerController(private val context: Context) {
     fun setMuted(muted: Boolean) {
         isMuted = muted
         val vol = if (muted) 0f else 1f
-        runCatching { mediaPlayer?.setVolume(vol, vol) }
+        runCatching { exoPlayer?.volume = vol }
     }
 
-    private fun playWithMediaPlayer(
-        setup: MediaPlayer.() -> Unit,
-        seekMs: Int,
-        clipDurationMs: Int,
+    private fun playWithExoPlayer(
+        mediaUri: Uri,
+        seekMs: Long,
+        clipDurationMs: Long,
         onDurationKnown: ((Long) -> Unit)?
     ) {
-        isCurrentlyPaused = false
-        val player = MediaPlayer()
-        mediaPlayer = player
+        val audioAttrs = Media3AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val player = ExoPlayer.Builder(context)
+            .setAudioAttributes(audioAttrs, true)
+            .build()
+        exoPlayer = player
         activeSeekMs = seekMs
         activeLoopEndMs = seekMs + clipDurationMs
-        var prepared = false
+        var didSyncDuration = false
 
-        val fallbackTimer = scope.launch {
-            delay(15000L)
-            if (!prepared && mediaPlayer === player) {
-                runCatching { player.release() }
-                mediaPlayer = null
-            }
-        }
+        player.repeatMode = Player.REPEAT_MODE_ONE
+        player.volume = if (isMuted) 0f else 1f
+        player.playWhenReady = !isCurrentlyPaused
 
-        player.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-        )
-        player.isLooping = true
-        val initialVol = if (isMuted) 0f else 1f
-        player.setVolume(initialVol, initialVol)
-        player.setOnPreparedListener { mp ->
-            prepared = true
-            fallbackTimer.cancel()
-            val totalDur = mp.duration.takeIf { it > 0 } ?: (seekMs + clipDurationMs)
-            onDurationKnown?.invoke(totalDur.toLong())
-            val safeSeek = seekMs.coerceIn(0, (totalDur - 1000).coerceAtLeast(0))
-            activeSeekMs = safeSeek
-            activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(totalDur)
-            if (safeSeek > 0) {
-                lastSeekTriggeredAtMs = System.currentTimeMillis()
-                runCatching { mp.seekTo(safeSeek) }
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && !didSyncDuration && exoPlayer === player) {
+                    didSyncDuration = true
+                    val rawDur = player.duration
+                    val totalDur = if (rawDur > 0L && rawDur != C.TIME_UNSET) rawDur else (seekMs + clipDurationMs)
+                    onDurationKnown?.invoke(totalDur)
+                    val safeSeek = seekMs.coerceIn(0L, (totalDur - 1000L).coerceAtLeast(0L))
+                    activeSeekMs = safeSeek
+                    activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(totalDur)
+                    if (safeSeek > 0L && kotlin.math.abs(player.currentPosition - safeSeek) > 600L) {
+                        lastSeekTriggeredAtMs = System.currentTimeMillis()
+                        player.seekTo(safeSeek)
+                    }
+                }
             }
-            if (!isCurrentlyPaused) {
-                runCatching { mp.start() }
-            }
-            startLoopMonitor(mp)
+        })
+
+        player.setMediaItem(MediaItem.fromUri(mediaUri))
+        if (seekMs > 0L) {
+            lastSeekTriggeredAtMs = System.currentTimeMillis()
+            player.seekTo(seekMs)
         }
-        player.setOnErrorListener { mp, _, _ ->
-            fallbackTimer.cancel()
-            loopMonitorJob?.cancel()
-            runCatching { mp.release() }
-            if (mediaPlayer === mp) mediaPlayer = null
-            true
-        }
-        try {
-            player.setup()
-            player.prepareAsync()
-        } catch (_: Exception) {
-            fallbackTimer.cancel()
-            runCatching { player.release() }
-            mediaPlayer = null
-        }
+        player.prepare()
+        startLoopMonitor(player)
     }
 
-    private fun startLoopMonitor(mp: MediaPlayer) {
+    private fun startLoopMonitor(player: ExoPlayer) {
         loopMonitorJob?.cancel()
         loopMonitorJob = scope.launch {
-            while (isActive && mediaPlayer === mp) {
+            while (isActive && exoPlayer === player) {
                 delay(150L)
-                if (!isCurrentlyPaused) {
+                if (!isCurrentlyPaused && player.playbackState == Player.STATE_READY) {
                     runCatching {
-                        if (mp.isPlaying) {
-                            val pos = mp.currentPosition
-                            val nowMs = System.currentTimeMillis()
-                            val pastEnd = pos >= activeLoopEndMs
-                            val beforeStart = activeSeekMs > 800 && pos < activeSeekMs - 800 && (nowMs - lastSeekTriggeredAtMs > 900L)
-                            if (pastEnd || beforeStart) {
-                                lastSeekTriggeredAtMs = nowMs
-                                mp.seekTo(activeSeekMs)
-                            }
+                        val pos = player.currentPosition
+                        val nowMs = System.currentTimeMillis()
+                        val pastEnd = pos >= activeLoopEndMs
+                        val beforeStart = activeSeekMs > 800L && pos < activeSeekMs - 800L && (nowMs - lastSeekTriggeredAtMs > 900L)
+                        if (pastEnd || beforeStart) {
+                            lastSeekTriggeredAtMs = nowMs
+                            player.seekTo(activeSeekMs)
                         }
                     }
                 }
@@ -411,26 +431,24 @@ class StoryAudioPlayerController(private val context: Context) {
 
     fun setPaused(paused: Boolean) {
         isCurrentlyPaused = paused
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         runCatching {
-            if (paused && mp.isPlaying) {
-                mp.pause()
-            } else if (!paused && !mp.isPlaying) {
-                mp.start()
-            }
+            player.playWhenReady = !paused
         }
     }
 
     fun stop() {
+        loadJob?.cancel()
+        loadJob = null
         loopMonitorJob?.cancel()
         loopMonitorJob = null
-        mediaPlayer?.let { mp ->
+        exoPlayer?.let { player ->
             runCatching {
-                if (mp.isPlaying) mp.stop()
-                mp.release()
+                player.stop()
+                player.release()
             }
         }
-        mediaPlayer = null
+        exoPlayer = null
     }
 }
 
@@ -575,7 +593,9 @@ fun StoryMusicPickerSheet(
     }
 
     var searchQuery by remember { mutableStateOf("") }
-    var onlineTracks by remember { mutableStateOf(SOOTHING_ONLINE_TRACKS) }
+    var onlineTracks by remember {
+        mutableStateOf(getCachedItunesSongs("") ?: SOOTHING_ONLINE_TRACKS)
+    }
     var isSearchingOnline by remember { mutableStateOf(false) }
     var playingTrackId by remember { mutableStateOf<String?>(null) }
     var isPausedPreview by remember { mutableStateOf(false) }
@@ -583,10 +603,18 @@ fun StoryMusicPickerSheet(
     // Unified Instagram-style Full-Screen Trimmer Target (Online OR Local Phone Track)
     var trimTarget by remember { mutableStateOf<ActiveTrimTarget?>(null) }
 
-    // Live debounced iTunes Search API call
+    // Live fast debounced + cached iTunes Search API call
     LaunchedEffect(searchQuery) {
+        val cached = getCachedItunesSongs(searchQuery)
+        if (cached != null) {
+            onlineTracks = cached
+            isSearchingOnline = false
+            return@LaunchedEffect
+        }
         isSearchingOnline = true
-        delay(350L)
+        if (searchQuery.isNotBlank()) {
+            delay(180L)
+        }
         val liveResults = searchItunesSongs(searchQuery)
         if (liveResults.isNotEmpty()) {
             onlineTracks = liveResults

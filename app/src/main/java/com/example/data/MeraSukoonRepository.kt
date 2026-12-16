@@ -1430,6 +1430,21 @@ class MeraSukoonRepository(
                 path = chatRef.path
                 chatRef.set(payload).await()
             }
+            if (request.requesterId.isNotBlank() && request.requesterId != uid) {
+                val myProfileSnap = runCatching {
+                    firestore.collection("users").document(uid).get().await()
+                        .toObject(UserPublicProfile::class.java)
+                }.getOrNull()
+                val resolved = resolveSenderProfileForNotification(myProfileSnap)
+                val handle = formatSenderHandle(resolved)
+                sendUserNotification(
+                    targetUserId = request.requesterId,
+                    type = "NEW_FOLLOWER",
+                    senderProfile = resolved,
+                    title = "New Follower / Accepted 🎉",
+                    body = "@$handle accepted your follow request"
+                )
+            }
             Result.success(pairId)
         } catch (e: CancellationException) {
             throw e
@@ -1711,6 +1726,21 @@ class MeraSukoonRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+
+            val otherUserId = participantIds.firstOrNull { it.isNotBlank() && it != uid }.orEmpty()
+            val isStoryReplyPreview = trimmed.startsWith("Story reply:", ignoreCase = true)
+            if (otherUserId.isNotBlank() && !isStoryReplyPreview) {
+                val resolved = resolveSenderProfileForNotification(myProfile)
+                val senderLabel = resolved?.nickname?.ifBlank { formatSenderHandle(resolved) }.orEmpty().ifBlank { "Dost" }
+                val notifBody = if (isVoice) "Sent a voice message 🎙️" else trimmed.take(120)
+                sendUserNotification(
+                    targetUserId = otherUserId,
+                    type = "CHAT_MESSAGE",
+                    senderProfile = resolved,
+                    title = "New Message from $senderLabel 💬",
+                    body = notifBody
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2705,7 +2735,22 @@ class MeraSukoonRepository(
         }
     }
 
-    suspend fun createConfession(rawText: String, category: String): Result<String> {
+    suspend fun createConfession(
+        rawText: String,
+        category: String,
+        moodTag: String = "✨ Sukoon",
+        bgThemeId: String = "SHAAM_CHAI_MOON",
+        customImageBase64: String? = null,
+        particleEffect: String = "NONE",
+        fontStyle: String = "POETIC_ITALIC",
+        musicTitle: String? = null,
+        musicArtist: String? = null,
+        musicCoverUrl: String? = null,
+        musicUrl: String? = null,
+        musicAudioBase64: String? = null,
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 15_000L
+    ): Result<String> {
         val trimmed = rawText.trim()
         if (trimmed.length < 2 || trimmed.length > 600) {
             return Result.failure(IllegalArgumentException("Dil ki baat 2 se 600 characters ke beech honi chahiye."))
@@ -2714,6 +2759,23 @@ class MeraSukoonRepository(
             return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
         }
         val cleanCategory = category.trim().ifBlank { "Dil Ki Baat" }.take(30)
+        val cleanMoodTag = moodTag.trim().ifBlank { "✨ Sukoon" }.take(40)
+        val cleanThemeId = bgThemeId.trim().ifBlank { "SHAAM_CHAI_MOON" }.take(40)
+        val cleanEffect = particleEffect.trim().uppercase().takeIf {
+            it in setOf("NONE", "HEARTS", "BUBBLES", "FLOWERS", "FIREFLIES", "RAINDROPS")
+        } ?: "NONE"
+        val cleanFont = fontStyle.trim().uppercase().takeIf {
+            it in setOf("POETIC_ITALIC", "MODERN_BOLD", "CLASSIC_SERIF", "CURSIVE")
+        } ?: "POETIC_ITALIC"
+        val cleanImage = customImageBase64?.takeIf { it.isNotBlank() && it.length <= 320_000 }
+        val cleanMusicTitle = musicTitle?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+        val cleanMusicArtist = musicArtist?.trim()?.takeIf { it.isNotBlank() }?.take(100)
+        val cleanMusicCover = musicCoverUrl?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanMusicUrl = musicUrl?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanMusicAudioBase64 = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 450_000 }
+        val cleanMusicStart = musicStartMs.coerceIn(0L, 3_600_000L)
+        val cleanMusicDur = musicDurationMs.coerceIn(3_000L, 30_000L)
+
         val nowMs = System.currentTimeMillis()
         val confessionId = UUID.randomUUID().toString()
         val uid = requireUserId()
@@ -2725,6 +2787,18 @@ class MeraSukoonRepository(
                 displayAlias = "Ek Anjaan Saathi",
                 text = trimmed,
                 category = cleanCategory,
+                moodTag = cleanMoodTag,
+                bgThemeId = cleanThemeId,
+                customImageBase64 = cleanImage,
+                particleEffect = cleanEffect,
+                fontStyle = cleanFont,
+                musicTitle = cleanMusicTitle,
+                musicArtist = cleanMusicArtist,
+                musicCoverUrl = cleanMusicCover,
+                musicUrl = cleanMusicUrl,
+                musicAudioBase64 = cleanMusicAudioBase64,
+                musicStartMs = cleanMusicStart,
+                musicDurationMs = cleanMusicDur,
                 goldHighlightUntilMs = 0L,
                 createdAtMs = nowMs,
                 createdAt = Timestamp.now()
@@ -2735,20 +2809,33 @@ class MeraSukoonRepository(
 
         val path = "confessions/$confessionId"
         return try {
-            requireDb().collection("confessions").document(confessionId).set(
-                mapOf(
-                    "authorId" to uid,
-                    "displayAlias" to "Ek Anjaan Saathi",
-                    "text" to trimmed,
-                    "category" to cleanCategory,
-                    "heartUserIds" to emptyList<String>(),
-                    "hugUserIds" to emptyList<String>(),
-                    "sparkleUserIds" to emptyList<String>(),
-                    "goldHighlightUntilMs" to 0L,
-                    "createdAtMs" to nowMs,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = hashMapOf<String, Any>(
+                "authorId" to uid,
+                "displayAlias" to "Ek Anjaan Saathi",
+                "text" to trimmed,
+                "category" to cleanCategory,
+                "moodTag" to cleanMoodTag,
+                "bgThemeId" to cleanThemeId,
+                "particleEffect" to cleanEffect,
+                "fontStyle" to cleanFont,
+                "heartUserIds" to emptyList<String>(),
+                "hugUserIds" to emptyList<String>(),
+                "sparkleUserIds" to emptyList<String>(),
+                "goldHighlightUntilMs" to 0L,
+                "createdAtMs" to nowMs,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanImage != null) payload["customImageBase64"] = cleanImage
+            if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {
+                payload["musicTitle"] = cleanMusicTitle
+                if (cleanMusicArtist != null) payload["musicArtist"] = cleanMusicArtist
+                if (cleanMusicCover != null) payload["musicCoverUrl"] = cleanMusicCover
+                if (cleanMusicUrl != null) payload["musicUrl"] = cleanMusicUrl
+                if (cleanMusicAudioBase64 != null) payload["musicAudioBase64"] = cleanMusicAudioBase64
+                payload["musicStartMs"] = cleanMusicStart
+                payload["musicDurationMs"] = cleanMusicDur
+            }
+            requireDb().collection("confessions").document(confessionId).set(payload).await()
             Result.success(confessionId)
         } catch (e: CancellationException) {
             throw e
@@ -3029,8 +3116,8 @@ class MeraSukoonRepository(
             targetUserId = targetUserId,
             type = "POST_LIKE",
             senderProfile = resolved,
-            title = "New Like ❤️",
-            body = "@$handle liked your post"
+            title = "Dil Ki Baat Liked ❤️",
+            body = "@$handle liked your Dil Ki Baat post ❤️"
         )
     }
 
@@ -3068,6 +3155,39 @@ class MeraSukoonRepository(
         }
     }
 
+    fun observeAllNotifications(): Flow<List<UserNotificationItem>> {
+        if (isGuestMode || db == null) {
+            return flowOf(emptyList())
+        }
+        return flow {
+            val uid = requireUserId()
+            val path = "notifications/$uid/items"
+            emitAll(
+                requireDb().collection("notifications")
+                    .document(uid)
+                    .collection("items")
+                    .orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(60)
+                    .snapshots()
+                    .map { snap ->
+                        snap.documents.map { doc ->
+                            UserNotificationItem(
+                                id = doc.id,
+                                type = doc.getString("type").orEmpty(),
+                                senderUid = doc.getString("senderUid").orEmpty(),
+                                senderName = doc.getString("senderName").orEmpty(),
+                                title = doc.getString("title").orEmpty(),
+                                body = doc.getString("body").orEmpty(),
+                                timestamp = doc.getTimestamp("timestamp"),
+                                isRead = doc.getBoolean("isRead") ?: false
+                            )
+                        }
+                    }
+                    .handleStreamErrors(OperationType.LIST, path, uid)
+            )
+        }
+    }
+
     suspend fun markNotificationRead(notificationId: String) {
         if (isGuestMode || db == null || notificationId.isBlank()) return
         val uid = effectiveUidOrNull() ?: return
@@ -3080,6 +3200,28 @@ class MeraSukoonRepository(
                 .await()
         }.onFailure { err ->
             Log.w(REPO_TAG, "Failed to mark notification $notificationId as read", err)
+        }
+    }
+
+    suspend fun markAllNotificationsRead() {
+        if (isGuestMode || db == null) return
+        val uid = effectiveUidOrNull() ?: return
+        runCatching {
+            val firestore = requireDb()
+            val unreadSnap = firestore.collection("notifications")
+                .document(uid)
+                .collection("items")
+                .whereEqualTo("isRead", false)
+                .get()
+                .await()
+            if (unreadSnap.isEmpty) return
+            val batch = firestore.batch()
+            unreadSnap.documents.forEach { doc ->
+                batch.update(doc.reference, "isRead", true)
+            }
+            batch.commit().await()
+        }.onFailure { err ->
+            Log.w(REPO_TAG, "Failed to mark all notifications as read", err)
         }
     }
 

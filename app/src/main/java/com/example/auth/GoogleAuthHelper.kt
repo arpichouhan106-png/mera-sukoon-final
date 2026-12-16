@@ -28,10 +28,12 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -44,6 +46,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "Auth"
+private const val SECONDARY_APP_NAME = "mera_sukoon_add_account"
+
+fun getOrCreateSecondaryApp(context: Context): FirebaseApp {
+    val appContext = context.applicationContext
+    return FirebaseApp.getApps(appContext).firstOrNull { it.name == SECONDARY_APP_NAME }
+        ?: FirebaseApp.initializeApp(appContext, FirebaseApp.getInstance().options, SECONDARY_APP_NAME)
+}
+
+fun getSecondaryFirebaseAuth(context: Context): FirebaseAuth =
+    FirebaseAuth.getInstance(getOrCreateSecondaryApp(context))
+
+fun getSecondaryFirestore(context: Context): FirebaseFirestore =
+    FirebaseFirestore.getInstance(getOrCreateSecondaryApp(context))
 
 private fun getWebClientId(context: Context): String {
     return try {
@@ -74,12 +89,14 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 fun rememberClassicGoogleSignInLauncher(
     onAuthSuccess: (FirebaseUser) -> Unit,
     onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    targetAuth: FirebaseAuth = Firebase.auth
 ): ActivityResultLauncher<Intent> {
     val scope = rememberCoroutineScope()
     val currentOnAuthSuccess by rememberUpdatedState(onAuthSuccess)
     val currentOnAuthError by rememberUpdatedState(onAuthError)
     val currentOnAuthCancelled by rememberUpdatedState(onAuthCancelled)
+    val currentTargetAuth by rememberUpdatedState(targetAuth)
 
     return rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -90,7 +107,8 @@ fun rememberClassicGoogleSignInLauncher(
             scope = scope,
             onAuthSuccess = currentOnAuthSuccess,
             onAuthError = currentOnAuthError,
-            onAuthCancelled = currentOnAuthCancelled
+            onAuthCancelled = currentOnAuthCancelled,
+            targetAuth = currentTargetAuth
         )
     }
 }
@@ -101,7 +119,8 @@ fun handleClassicGoogleSignInResult(
     scope: CoroutineScope,
     onAuthSuccess: (FirebaseUser) -> Unit,
     onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    targetAuth: FirebaseAuth = Firebase.auth
 ) {
     if (resultCode == Activity.RESULT_CANCELED && data == null) {
         onAuthCancelled()
@@ -116,7 +135,7 @@ fun handleClassicGoogleSignInResult(
                 onAuthError("Google Sign-In failed: missing ID token.")
                 return@launch
             }
-            val result = Firebase.auth.signInWithCredential(
+            val result = targetAuth.signInWithCredential(
                 GoogleAuthProvider.getCredential(idToken, null)
             ).await()
             val user = result.user
@@ -213,7 +232,8 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
     classicSignInLauncher: ActivityResultLauncher<Intent>? = null,
-    forceAccountPicker: Boolean = false
+    forceAccountPicker: Boolean = false,
+    targetAuth: FirebaseAuth = Firebase.auth
 ) {
     val activity = context as? Activity
     if (activity == null) {
@@ -239,7 +259,7 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val result = Firebase.auth.signInWithCredential(
+                val result = targetAuth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
                 val user = result.user
@@ -280,7 +300,8 @@ fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {},
-    context: Context? = null
+    context: Context? = null,
+    targetAuth: FirebaseAuth = Firebase.auth
 ) {
     scope.launch {
         withContext(NonCancellable) {
@@ -292,7 +313,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                targetAuth.signOut()
                 onSignOutComplete()
             }
         }

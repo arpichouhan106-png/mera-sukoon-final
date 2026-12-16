@@ -1,21 +1,16 @@
 package com.example.ui.confessions
 
-import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -25,200 +20,94 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import com.example.data.DilKiBaatPost
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.RewardedVideoAdDialog
+import com.example.ui.stories.StoryAudioPlayerController
 
-private val CONFESSION_CATEGORIES = listOf("Dil Ki Baat", "Shayari", "Sukoon", "Pyar", "Dost")
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DilKiBaatTab(
     viewModel: MeraSukoonViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val confessionsState by viewModel.confessions.collectAsState()
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
-    // Observe privateInfo so remainingDailyPostsAndStories stays fresh
     @Suppress("UNUSED_VARIABLE")
     val privData = (privateInfoState as? UiState.Success)?.data
 
+    // Single wall audio controller so at most 1 confession card plays music at a time
+    val wallAudioPlayer = remember { StoryAudioPlayerController(context) }
+    var playingPostId by remember { mutableStateOf<String?>(null) }
+    var isWallAudioPaused by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { wallAudioPlayer.stop() }
+    }
+
     var showComposer by remember { mutableStateOf(false) }
-    var confessionText by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(CONFESSION_CATEGORIES.first()) }
     var rewardAdTitle by remember { mutableStateOf("") }
     var rewardAutoComplete by remember { mutableStateOf(false) }
     var pendingRewardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     if (showComposer) {
-        Dialog(
-            onDismissRequest = { showComposer = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
-            val dialogView = LocalView.current
-            SideEffect {
-                val window = (dialogView.parent as? DialogWindowProvider)?.window
-                if (window != null) {
-                    WindowCompat.setDecorFitsSystemWindows(window, false)
-                    window.setLayout(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.MATCH_PARENT
-                    )
-                    @Suppress("DEPRECATION")
-                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                    ViewCompat.requestApplyInsets(dialogView)
-                }
-            }
-            BackHandler { showComposer = false }
-
-            Scaffold(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("confession_composer_fullscreen"),
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                topBar = {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(start = 8.dp)
-                            ) {
-                                Text(
-                                    text = "Dil Ki Baat Likhein ✨",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Aapka naam hamesha 'Ek Anjaan Saathi' dikhega",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
-                                )
-                            }
-                            IconButton(
-                                onClick = { showComposer = false },
-                                modifier = Modifier.testTag("confession_composer_close_button")
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close")
-                            }
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(horizontal = 16.dp, vertical = 16.dp)
-                        .padding(bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CONFESSION_CATEGORIES.forEach { cat ->
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
-                                label = { Text(cat, fontSize = 12.sp) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = confessionText,
-                        onValueChange = { if (it.length <= 600) confessionText = it },
-                        placeholder = { Text("Bina kisi jhijhak ke apne dil ki baat yahan likhein...") },
-                        minLines = 6,
-                        maxLines = 12,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("confession_input")
-                    )
-
-                    Text(
-                        text = "${confessionText.length}/600",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Button(
-                        onClick = {
+        DilKiBaatComposerDialog(
+            onDismiss = { showComposer = false },
+            onPublish = { text, moodTag, theme, customImg, effect, font, music, onSuccess ->
+                viewModel.postConfession(
+                    text = text,
+                    category = moodTagToCategory(moodTag),
+                    moodTag = moodTag,
+                    bgThemeId = theme.id,
+                    customImageBase64 = customImg,
+                    particleEffect = effect.id,
+                    fontStyle = font.id,
+                    musicTitle = music?.title,
+                    musicArtist = music?.artist,
+                    musicCoverUrl = music?.coverUrl,
+                    musicUrl = music?.streamUrl,
+                    musicAudioBase64 = music?.audioBase64,
+                    musicStartMs = music?.startMs ?: 0L,
+                    musicDurationMs = music?.durationMs ?: 15_000L,
+                    bypassDailyQuota = false,
+                    onNeedRewardAd = {
+                        rewardAdTitle = "Publishing your Dil Ki Baat ✨"
+                        rewardAutoComplete = true
+                        pendingRewardAction = {
+                            viewModel.unlockExtraDailyPostsReward()
                             viewModel.postConfession(
-                                text = confessionText,
-                                category = selectedCategory,
-                                bypassDailyQuota = false,
-                                onNeedRewardAd = {
-                                    rewardAdTitle = "Publishing your Dil Ki Baat ✨"
-                                    rewardAutoComplete = true
-                                    pendingRewardAction = {
-                                        viewModel.unlockExtraDailyPostsReward()
-                                        viewModel.postConfession(
-                                            text = confessionText,
-                                            category = selectedCategory,
-                                            bypassDailyQuota = true,
-                                            onNeedRewardAd = {},
-                                            onPosted = {
-                                                confessionText = ""
-                                                showComposer = false
-                                            }
-                                        )
-                                    }
-                                },
-                                onPosted = {
-                                    confessionText = ""
-                                    showComposer = false
-                                }
+                                text = text,
+                                category = moodTagToCategory(moodTag),
+                                moodTag = moodTag,
+                                bgThemeId = theme.id,
+                                customImageBase64 = customImg,
+                                particleEffect = effect.id,
+                                fontStyle = font.id,
+                                musicTitle = music?.title,
+                                musicArtist = music?.artist,
+                                musicCoverUrl = music?.coverUrl,
+                                musicUrl = music?.streamUrl,
+                                musicAudioBase64 = music?.audioBase64,
+                                musicStartMs = music?.startMs ?: 0L,
+                                musicDurationMs = music?.durationMs ?: 15_000L,
+                                bypassDailyQuota = true,
+                                onNeedRewardAd = {},
+                                onPosted = onSuccess
                             )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("publish_confession_button")
-                    ) {
-                        Text("Anonymously Share Karein ✨", fontWeight = FontWeight.Bold)
-                    }
-                }
+                        }
+                    },
+                    onPosted = onSuccess
+                )
             }
-        }
+        )
     }
 
     if (pendingRewardAction != null) {
@@ -243,7 +132,7 @@ fun DilKiBaatTab(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(vertical = 14.dp)
         ) {
             item {
@@ -266,11 +155,7 @@ fun DilKiBaatTab(
                                     .background(MaterialTheme.colorScheme.primary),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color.White
-                                )
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White)
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -280,7 +165,7 @@ fun DilKiBaatTab(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "100% Anonymous Wall • Har post 'Ek Anjaan Saathi' ke naam se",
+                                    text = "100% Anonymous Card Studio • Live Sukoon Themes & Music",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -288,7 +173,11 @@ fun DilKiBaatTab(
                         }
 
                         Button(
-                            onClick = { showComposer = true },
+                            onClick = {
+                                wallAudioPlayer.stop()
+                                playingPostId = null
+                                showComposer = true
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -297,11 +186,7 @@ fun DilKiBaatTab(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Dil Ki Baat Likhein ✨",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
+                            Text("Dil Ki Baat Likhein ✨", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }
@@ -313,9 +198,7 @@ fun DilKiBaatTab(
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(32.dp),
                             contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                        ) { CircularProgressIndicator() }
                     }
                 }
                 is UiState.Error -> {
@@ -343,7 +226,7 @@ fun DilKiBaatTab(
                                     Text("🕊️", fontSize = 34.sp)
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = "Abhi koi Dil Ki Baat post nahi hai. Pehli anonymous baat share karke shuruwat karein!",
+                                        text = "Abhi koi Dil Ki Baat post nahi hai. Pehli anonymous card share karke shuruwat karein!",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.outline,
                                         textAlign = TextAlign.Center
@@ -353,17 +236,42 @@ fun DilKiBaatTab(
                         }
                     } else {
                         items(state.data, key = { it.id }) { post ->
+                            val isCardPlaying = playingPostId == post.id && !isWallAudioPaused
                             ConfessionCard(
                                 post = post,
                                 currentUserId = viewModel.currentUserId,
                                 isOwner = viewModel.isOwner,
+                                isMusicPlaying = isCardPlaying,
+                                onToggleMusic = {
+                                    if (playingPostId == post.id) {
+                                        val nextPaused = !isWallAudioPaused
+                                        isWallAudioPaused = nextPaused
+                                        wallAudioPlayer.setPaused(nextPaused)
+                                    } else {
+                                        playingPostId = post.id
+                                        isWallAudioPaused = false
+                                        wallAudioPlayer.start(
+                                            streamUrl = post.musicUrl,
+                                            audioBase64 = post.musicAudioBase64,
+                                            startMs = post.musicStartMs,
+                                            durationMs = post.musicDurationMs.coerceIn(3_000L, 30_000L),
+                                            muted = false
+                                        )
+                                    }
+                                },
                                 onToggleReaction = { type -> viewModel.toggleConfessionReaction(post, type) },
                                 onGoldHighlightClick = {
                                     rewardAdTitle = "Watch 1 Ad to Highlight Your Post in Gold for 2 Hours"
                                     rewardAutoComplete = false
                                     pendingRewardAction = { viewModel.highlightConfessionGold(post.id) }
                                 },
-                                onDeleteClick = { viewModel.deleteConfession(post.id) }
+                                onDeleteClick = {
+                                    if (playingPostId == post.id) {
+                                        wallAudioPlayer.stop()
+                                        playingPostId = null
+                                    }
+                                    viewModel.deleteConfession(post.id)
+                                }
                             )
                         }
                     }
@@ -384,169 +292,175 @@ private fun ConfessionCard(
     post: DilKiBaatPost,
     currentUserId: String,
     isOwner: Boolean,
+    isMusicPlaying: Boolean,
+    onToggleMusic: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onGoldHighlightClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val isGold = post.isGoldHighlighted()
-    val isAuthor = post.authorId == currentUserId
+    val isAuthor = post.authorId.isNotBlank() && post.authorId == currentUserId
     val canDelete = isAuthor || isOwner
+
+    val theme = remember(post.bgThemeId, post.customImageBase64) {
+        if (post.bgThemeId.isBlank() && post.customImageBase64.isNullOrBlank()) {
+            SukoonBackgroundTheme.SHAAM_CHAI_MOON
+        } else {
+            SukoonBackgroundTheme.fromId(post.bgThemeId)
+        }
+    }
+    val effect = remember(post.particleEffect) { SukoonParticleEffect.fromId(post.particleEffect) }
+    val fontStyle = remember(post.fontStyle) { SukoonFontStyle.fromId(post.fontStyle) }
 
     val goldBorder = if (isGold) {
         BorderStroke(
             width = 2.dp,
-            brush = Brush.linearGradient(
-                listOf(Color(0xFFFFD54F), Color(0xFFFFA000), Color(0xFFFFE082))
-            )
+            brush = Brush.linearGradient(listOf(Color(0xFFFFD54F), Color(0xFFFFA000), Color(0xFFFFE082)))
         )
     } else {
-        null
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         border = goldBorder,
-        colors = CardDefaults.cardColors(
-            containerColor = if (isGold) Color(0xFFFFF8E1).copy(alpha = 0.22f).let {
-                MaterialTheme.colorScheme.surface
-            } else MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isGold) 4.dp else 1.5.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isGold) 6.dp else 2.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("confession_card_${post.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isGold) {
-                        Modifier.background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color(0xFFFFD54F).copy(alpha = 0.16f),
-                                    Color(0xFFFFA000).copy(alpha = 0.08f)
-                                )
-                            )
-                        )
-                    } else Modifier
-                )
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isGold) Color(0xFFFFB300).copy(alpha = 0.22f)
-                                else MaterialTheme.colorScheme.secondaryContainer
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(if (isGold) "🌟" else "🕊️", fontSize = 16.sp)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = post.displayAlias.ifBlank { "Ek Anjaan Saathi" },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isGold) Color(0xFFD48806) else MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = post.category,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                }
-
-                if (isGold) {
-                    Surface(
-                        color = Color(0xFFFFB300),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = "✨ Gold Pin",
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black
-                        )
-                    }
-                }
-
-                if (canDelete) {
-                    IconButton(onClick = onDeleteClick) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Confession",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = post.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                lineHeight = 21.sp
+        Box(modifier = Modifier.fillMaxWidth()) {
+            SukoonCardBackgroundLayer(
+                theme = theme,
+                customImageBase64 = post.customImageBase64,
+                modifier = Modifier.matchParentSize()
+            )
+            SukoonLiveParticleCanvas(
+                effect = effect,
+                modifier = Modifier.matchParentSize()
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReactionPill(
-                        emoji = "❤️",
-                        count = post.heartUserIds.size,
-                        selected = currentUserId in post.heartUserIds,
-                        onClick = { onToggleReaction("HEART") }
-                    )
-                    ReactionPill(
-                        emoji = "🫂",
-                        count = post.hugUserIds.size,
-                        selected = currentUserId in post.hugUserIds,
-                        onClick = { onToggleReaction("HUG") }
-                    )
-                    ReactionPill(
-                        emoji = "✨",
-                        count = post.sparkleUserIds.size,
-                        selected = currentUserId in post.sparkleUserIds,
-                        onClick = { onToggleReaction("SPARKLE") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isGold) Color(0xFFFFB300).copy(alpha = 0.35f)
+                                    else Color.White.copy(alpha = 0.18f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(if (isGold) "🌟" else "🕊️", fontSize = 16.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = post.displayAlias.ifBlank { "Ek Anjaan Saathi" },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isGold) Color(0xFFFFE082) else Color.White
+                            )
+                            Text(
+                                text = post.moodTag.ifBlank { post.category },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.80f)
+                            )
+                        }
+                    }
+
+                    if (isGold) {
+                        Surface(color = Color(0xFFFFB300), shape = RoundedCornerShape(10.dp)) {
+                            Text(
+                                text = "✨ Gold Pin",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black
+                            )
+                        }
+                    }
+
+                    // Strict Author-Only or Admin-Only Delete Control
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDeleteClick,
+                            modifier = Modifier.testTag("delete_confession_button_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete Confession",
+                                tint = Color(0xFFFF8A80),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = post.text,
+                    style = fontStyle.toTextStyle(16f),
+                    color = Color.White,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                if (post.hasMusic()) {
+                    ConfessionMiniMusicPlayerBar(
+                        title = post.musicTitle.orEmpty(),
+                        artist = post.musicArtist,
+                        coverUrl = post.musicCoverUrl,
+                        isPlaying = isMusicPlaying,
+                        onTogglePlay = onToggleMusic
                     )
                 }
 
-                if (isAuthor && !isGold) {
-                    TextButton(
-                        onClick = onGoldHighlightClick,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.testTag("gold_highlight_button_${post.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = Color(0xFFFFA000),
-                            modifier = Modifier.size(15.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ReactionPill(
+                            emoji = "❤️",
+                            count = post.heartUserIds.size,
+                            selected = currentUserId in post.heartUserIds,
+                            onClick = { onToggleReaction("HEART") }
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Gold Pin (2h)",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFD48806)
+                        ReactionPill(
+                            emoji = "🫂",
+                            count = post.hugUserIds.size,
+                            selected = currentUserId in post.hugUserIds,
+                            onClick = { onToggleReaction("HUG") }
                         )
+                        ReactionPill(
+                            emoji = "✨",
+                            count = post.sparkleUserIds.size,
+                            selected = currentUserId in post.sparkleUserIds,
+                            onClick = { onToggleReaction("SPARKLE") }
+                        )
+                    }
+
+                    if (isAuthor && !isGold) {
+                        TextButton(
+                            onClick = onGoldHighlightClick,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("gold_highlight_button_${post.id}")
+                        ) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFD54F), modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Gold Pin (2h)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFE082))
+                        }
                     }
                 }
             }
@@ -563,14 +477,15 @@ private fun ReactionPill(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+        color = if (selected) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.30f),
+        border = BorderStroke(1.dp, if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.20f)),
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(text = emoji, fontSize = 13.sp)
@@ -580,7 +495,7 @@ private fun ReactionPill(
                     text = "$count",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color.White
                 )
             }
         }

@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,6 +19,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -451,26 +454,26 @@ fun StoriesBar(
 fun StoryCreatorDialog(
     remainingPostsToday: Int,
     onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
+    @Suppress("UNUSED_PARAMETER")
     onPostTextStory: (caption: String, bgIndex: Long, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
     onPostRichStory: ((request: StoryPublishRequest, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER")
     onUnlockExtraPostsReward: () -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
 
-    var storyMode by remember { mutableStateOf("TEXT") } // "TEXT", "PHOTO", "VIDEO"
+    var storyMode by remember { mutableStateOf("PHOTO") } // "PHOTO", "VIDEO"
     var isPublishing by remember { mutableStateOf(false) }
-    var caption by remember { mutableStateOf("") }
-    var bgIndex by remember { mutableLongStateOf(0L) }
     var visibility by remember { mutableStateOf("EVERYONE") } // "EVERYONE" or "FOLLOWERS"
-    var selectedTextMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
-    var showTextMusicSheet by remember { mutableStateOf(false) }
 
     var pendingEditorMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) } // "PHOTO"/"VIDEO" to Uri
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraAction by remember { mutableStateOf("PHOTO") } // "PHOTO" or "VIDEO"
     var pendingDirectPublishAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showContent by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { showContent = true }
 
     // 1. Photo Gallery Picker -> opens Full-Screen Story Editor (NEVER posts immediately)
     val photoGalleryLauncher = rememberLauncherForActivityResult(
@@ -567,11 +570,9 @@ fun StoryCreatorDialog(
                             onDismiss()
                         }
                     } else {
-                        onPostTextStory(request.caption, request.bgStyleIndex, request.visibility, true, {}) {
-                            isPublishing = false
-                            pendingEditorMedia = null
-                            onDismiss()
-                        }
+                        isPublishing = false
+                        pendingEditorMedia = null
+                        onDismiss()
                     }
                 }
             }
@@ -586,7 +587,7 @@ fun StoryCreatorDialog(
             } else if (request.storyType == "PHOTO" && !request.imageBase64.isNullOrBlank()) {
                 onPostPhotoStory(request.imageBase64, request.caption, request.visibility, bypass, onNeedAdCallback, onDoneCallback)
             } else {
-                onPostTextStory(request.caption, request.bgStyleIndex, request.visibility, bypass, onNeedAdCallback, onDoneCallback)
+                onDoneCallback()
             }
         }
 
@@ -610,14 +611,6 @@ fun StoryCreatorDialog(
             onDismiss = {
                 pendingDirectPublishAction = null
             }
-        )
-    }
-
-    if (showTextMusicSheet) {
-        StoryMusicPickerSheet(
-            currentSelection = selectedTextMusic,
-            onSelectMusic = { selectedTextMusic = it },
-            onDismiss = { showTextMusicSheet = false }
         )
     }
 
@@ -655,15 +648,22 @@ fun StoryCreatorDialog(
                 )
             }
         }
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("story_creator_fullscreen")
+        AnimatedVisibility(
+            visible = showContent,
+            enter = slideInHorizontally(
+                initialOffsetX = { -it / 2 },
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 180))
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize()
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("story_creator_fullscreen")
             ) {
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                ) {
                 // Full-Screen Header Bar
                 Surface(
                     color = MaterialTheme.colorScheme.primary,
@@ -707,85 +707,26 @@ fun StoryCreatorDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
 
-                // 3 Mode Chips: Text/Shayari, Full HD Photo, Video (up to 30s)
+                // 2 Mode Chips ONLY: Photo / Camera and Video (up to 30s)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilterChip(
-                        selected = storyMode == "TEXT",
-                        onClick = { storyMode = "TEXT" },
-                        label = { Text("✍️ Shayari", fontSize = 12.sp) },
-                        modifier = Modifier.weight(1f).testTag("story_mode_text_chip")
-                    )
                     FilterChip(
                         selected = storyMode == "PHOTO",
                         onClick = { storyMode = "PHOTO" },
-                        label = { Text("📷 Photo", fontSize = 12.sp) },
+                        label = { Text("📷 Photo / Camera", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier.weight(1f).testTag("story_mode_photo_chip")
                     )
                     FilterChip(
                         selected = storyMode == "VIDEO",
                         onClick = { storyMode = "VIDEO" },
-                        label = { Text("🎥 Video", fontSize = 12.sp) },
+                        label = { Text("🎥 Video", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier.weight(1f).testTag("story_mode_video_chip")
                     )
                 }
 
                 when (storyMode) {
-                    "PHOTO" -> {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "Full HD Photo Story Editor ✨",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Photo select karte hi Full-Screen Editor khulega jahan aap Zoom, Music 🎵 aur Text (Aa) add kar sakte hain.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            photoGalleryLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f).testTag("story_gallery_button"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Gallery")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { launchCamera("PHOTO") },
-                                        modifier = Modifier.weight(1f).testTag("story_camera_button"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Camera")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     "VIDEO" -> {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -840,143 +781,81 @@ fun StoryCreatorDialog(
                     }
 
                     else -> {
-                        val palette = STORY_TEXT_GRADIENTS[bgIndex.toInt().coerceIn(0, STORY_TEXT_GRADIENTS.lastIndex)]
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(155.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Brush.linearGradient(palette))
-                                .padding(18.dp),
-                            contentAlignment = Alignment.Center
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = caption.ifBlank { "Yahan aapki Shayari ya Dil Ki Baat chamkegi ✨" },
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 5,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            STORY_TEXT_GRADIENTS.forEachIndexed { idx, colors ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(colors))
-                                        .border(
-                                            width = if (bgIndex == idx.toLong()) 3.dp else 1.dp,
-                                            color = if (bgIndex == idx.toLong()) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable { bgIndex = idx.toLong() }
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "Full HD Photo / Camera Story ✨",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = { showTextMusicSheet = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("story_text_music_button")
-                        ) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = selectedTextMusic?.let {
-                                    "Music: ${it.title} (${formatMusicTime(it.startMs)}–${formatMusicTime(it.startMs + it.durationMs)}) ✓"
-                                } ?: "Add Background Music 🎵",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = caption,
-                            onValueChange = { if (it.length <= 280) caption = it },
-                            label = { Text("Apni Shayari ya Status likhein") },
-                            maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("story_caption_input")
-                        )
-
-                        // Visibility Choice
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = visibility == "EVERYONE",
-                                onClick = { visibility = "EVERYONE" },
-                                leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("Everyone") },
-                                modifier = Modifier.weight(1f).testTag("story_visibility_everyone")
-                            )
-                            FilterChip(
-                                selected = visibility == "FOLLOWERS",
-                                onClick = { visibility = "FOLLOWERS" },
-                                leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("Followers Only") },
-                                modifier = Modifier.weight(1f).testTag("story_visibility_followers")
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                if (isPublishing) return@Button
-                                if (caption.trim().isEmpty()) {
-                                    onShowMessage("Kripya apni shayari ya text likhein.")
-                                } else {
-                                    executePublish(
-                                        StoryPublishRequest(
-                                            storyType = "TEXT",
-                                            musicTitle = selectedTextMusic?.title,
-                                            musicArtist = selectedTextMusic?.artist,
-                                            musicCoverUrl = selectedTextMusic?.coverUrl,
-                                            musicUrl = selectedTextMusic?.streamUrl,
-                                            musicAudioBase64 = selectedTextMusic?.audioBase64,
-                                            musicStartMs = selectedTextMusic?.startMs ?: 0L,
-                                            musicDurationMs = selectedTextMusic?.durationMs ?: 0L,
-                                            caption = caption,
-                                            bgStyleIndex = bgIndex,
-                                            visibility = visibility
-                                        ),
-                                        bypassQuota = false
-                                    )
+                                Text(
+                                    text = "Photo select ya click karte hi Full-Screen Editor khulega jahan aap Zoom, Music 🎵 aur Text (Aa) add kar sakte hain.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            photoGalleryLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("story_gallery_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Gallery")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { launchCamera("PHOTO") },
+                                        modifier = Modifier.weight(1f).testTag("story_camera_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Camera")
+                                    }
                                 }
-                            },
-                            enabled = !isPublishing,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("publish_story_button")
-                        ) {
-                            if (isPublishing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Publishing Story...", fontWeight = FontWeight.Bold)
-                            } else {
-                                Text("Share Story ✨", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
+
+                // Story Visibility Pre-selection
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = visibility == "EVERYONE",
+                        onClick = { visibility = "EVERYONE" },
+                        leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Everyone") },
+                        modifier = Modifier.weight(1f).testTag("story_visibility_everyone")
+                    )
+                    FilterChip(
+                        selected = visibility == "FOLLOWERS",
+                        onClick = { visibility = "FOLLOWERS" },
+                        leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Followers Only") },
+                        modifier = Modifier.weight(1f).testTag("story_visibility_followers")
+                    )
                 }
+                }
+            }
             }
         }
     }
@@ -1087,13 +966,14 @@ fun StoryViewerDialog(
     val isOwnStory = currentStory.authorId == currentUserId
     val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() || showViewersSheet || showStoryAd
 
-    // Music Playback Controller (for Online tracks + Phone Audio Clips)
+    val hasMusic = !currentStory.musicUrl.isNullOrBlank() ||
+        !currentStory.musicAudioBase64.isNullOrBlank() ||
+        !currentStory.musicTitle.isNullOrBlank()
+
+    // Music Playback Controller (for streamed iTunes tracks + Phone Audio Clips)
     val audioPlayer = remember { StoryAudioPlayerController(context) }
-    DisposableEffect(currentStory.id) {
-        val hasMusic = !currentStory.musicTitle.isNullOrBlank() ||
-            !currentStory.musicUrl.isNullOrBlank() ||
-            !currentStory.musicAudioBase64.isNullOrBlank()
-        if (hasMusic) {
+    DisposableEffect(currentStory.id, currentStory.musicUrl, currentStory.musicAudioBase64) {
+        if (hasMusic && (!currentStory.musicUrl.isNullOrBlank() || !currentStory.musicAudioBase64.isNullOrBlank())) {
             val matchingTrackIdx = SOOTHING_ONLINE_TRACKS.indexOfFirst { it.title == currentStory.musicTitle }
                 .takeIf { it >= 0 } ?: 0
             val clipDurMs = currentStory.musicDurationMs.takeIf { it in 3_000L..30_000L } ?: 15_000L
@@ -1102,8 +982,10 @@ fun StoryViewerDialog(
                 audioBase64 = currentStory.musicAudioBase64,
                 startMs = currentStory.musicStartMs,
                 durationMs = clipDurMs,
-                synthPresetIndex = matchingTrackIdx
+                synthPresetIndex = matchingTrackIdx,
+                muted = isMuted
             )
+            audioPlayer.setPaused(isPaused)
         } else {
             audioPlayer.stop()
         }
@@ -1111,7 +993,7 @@ fun StoryViewerDialog(
             audioPlayer.stop()
         }
     }
-    LaunchedEffect(isPaused) {
+    LaunchedEffect(currentStory.id, isPaused) {
         audioPlayer.setPaused(isPaused)
     }
 
@@ -1139,7 +1021,7 @@ fun StoryViewerDialog(
                 setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                 repeatMode = Player.REPEAT_MODE_OFF
                 // Default to sound ON unless user muted or attached background music
-                volume = if (isMuted || !currentStory.musicTitle.isNullOrBlank()) 0f else 1f
+                volume = if (isMuted || hasMusic) 0f else 1f
                 playWhenReady = !isPaused
                 prepare()
             }
@@ -1156,9 +1038,9 @@ fun StoryViewerDialog(
     LaunchedEffect(videoPlayer, isPaused) {
         videoPlayer?.playWhenReady = !isPaused
     }
-    LaunchedEffect(isMuted, videoPlayer, currentStory.musicTitle) {
+    LaunchedEffect(isMuted, videoPlayer, hasMusic) {
         audioPlayer.setMuted(isMuted)
-        videoPlayer?.volume = if (isMuted || !currentStory.musicTitle.isNullOrBlank()) 0f else 1f
+        videoPlayer?.volume = if (isMuted || hasMusic) 0f else 1f
     }
 
     fun advanceNext(fromSwipeOrTap: Boolean) {
@@ -1587,7 +1469,7 @@ fun StoryViewerDialog(
                         )
                     }
 
-                    if (currentStory.storyType == "VIDEO" || !currentStory.musicTitle.isNullOrBlank()) {
+                    if (currentStory.storyType == "VIDEO" || hasMusic) {
                         IconButton(
                             onClick = { isMuted = !isMuted },
                             modifier = Modifier.testTag("story_viewer_mute_button")
@@ -1834,53 +1716,50 @@ fun StoryViewerDialog(
                             .navigationBarsPadding()
                             .imePadding()
                             .padding(bottom = extraImeFallbackDp)
-                            .padding(horizontal = 16.dp, vertical = 24.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedTextField(
                             value = replyText,
                             onValueChange = { if (it.length <= 200) replyText = it },
                             placeholder = {
-                                Text("Send message...", color = Color.White.copy(alpha = 0.72f))
+                                Text("Send message...", color = Color.White.copy(alpha = 0.78f))
                             },
+                            trailingIcon = if (replyText.trim().isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = submitReply,
+                                        modifier = Modifier.testTag("story_quick_reply_send")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send Reply",
+                                            tint = Color(0xFF80CBC4)
+                                        )
+                                    }
+                                }
+                            } else null,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { submitReply() }),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color.White,
+                                focusedContainerColor = Color.Black.copy(alpha = 0.52f),
+                                unfocusedContainerColor = Color.Black.copy(alpha = 0.36f),
                                 focusedBorderColor = Color.White,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.6f),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.65f),
                                 cursorColor = Color.White
                             ),
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(26.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .onFocusChanged { isReplyFocused = it.isFocused }
                                 .testTag("story_quick_reply_input")
                         )
 
-                        if (replyText.trim().isNotEmpty()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(
-                                onClick = submitReply,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .testTag("story_quick_reply_send")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send Reply",
-                                    tint = Color.White
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Prominent Clickable Heart (❤️) Like button next to reply input
+                        // Prominent Clickable Heart (❤️) Like button right beside reply input
                         IconButton(
                             onClick = {
                                 val willBeLiked = !isLikedByMe
@@ -1905,13 +1784,13 @@ fun StoryViewerDialog(
                                 .scale(heartScale.value)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isLikedByMe) Color(0xFFFF2D55).copy(alpha = 0.22f)
-                                    else Color.White.copy(alpha = 0.16f)
+                                    if (isLikedByMe) Color(0xFFFF2D55).copy(alpha = 0.28f)
+                                    else Color.Black.copy(alpha = 0.42f)
                                 )
                                 .border(
                                     1.2.dp,
-                                    if (isLikedByMe) Color(0xFFFF2D55).copy(alpha = 0.6f)
-                                    else Color.White.copy(alpha = 0.25f),
+                                    if (isLikedByMe) Color(0xFFFF2D55).copy(alpha = 0.75f)
+                                    else Color.White.copy(alpha = 0.45f),
                                     CircleShape
                                 )
                                 .testTag("story_like_button")

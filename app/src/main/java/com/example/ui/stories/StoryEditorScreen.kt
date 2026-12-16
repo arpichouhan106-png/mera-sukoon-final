@@ -154,6 +154,9 @@ fun StoryEditorDialog(
     DisposableEffect(Unit) {
         onDispose { musicPlayer.stop() }
     }
+    LaunchedEffect(Unit) {
+        prefetchDefaultItunesSongs()
+    }
     LaunchedEffect(selectedMusic, showMusicSheet) {
         val m = selectedMusic
         if (m != null && !showMusicSheet) {

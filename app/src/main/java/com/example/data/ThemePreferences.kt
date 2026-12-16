@@ -67,4 +67,19 @@ class ThemePreferences(context: Context) {
     fun markAskedNotificationPermission() {
         prefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
     }
+
+    fun getAlertedNotificationIds(uid: String): Set<String> {
+        val raw = prefs.getString("alerted_notif_ids_$uid", "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").filter { it.isNotBlank() }.toSet()
+    }
+
+    fun markNotificationAlerted(uid: String, notifId: String) {
+        if (uid.isBlank() || notifId.isBlank()) return
+        val existing = getAlertedNotificationIds(uid).toMutableList()
+        if (notifId in existing) return
+        existing.add(notifId)
+        val trimmed = if (existing.size > 200) existing.takeLast(200) else existing
+        prefs.edit().putString("alerted_notif_ids_$uid", trimmed.joinToString(",")).apply()
+    }
 }

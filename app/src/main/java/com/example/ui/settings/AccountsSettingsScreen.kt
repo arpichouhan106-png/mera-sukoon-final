@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -65,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -76,6 +79,7 @@ import com.example.data.SavedAccountsStore
 import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.ui.components.AvatarBadge
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
@@ -110,6 +114,7 @@ fun AccountSwitcherBottomSheet(
     headerSubtitle: String? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val savedStore = remember(context) { SavedAccountsStore(context) }
 
@@ -117,6 +122,12 @@ fun AccountSwitcherBottomSheet(
     var verifiedLocalAccounts by remember { mutableStateOf<List<SavedAccount>>(emptyList()) }
     var deletedLocalUids by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoadingRemote by remember(currentEmail, currentAuthUid) { mutableStateOf(true) }
+    var switchingAccountUid by remember { mutableStateOf<String?>(null) }
+    var switchError by remember { mutableStateOf<String?>(null) }
+    var passwordPromptAccount by remember { mutableStateOf<SavedAccount?>(null) }
+    var switchPasswordInput by remember { mutableStateOf("") }
+    var isVerifyingSwitchPassword by remember { mutableStateOf(false) }
+    var switchPasswordError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(currentEmail, currentAuthUid, savedAccounts) {
         isLoadingRemote = true
@@ -254,7 +265,7 @@ fun AccountSwitcherBottomSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (switchingAccountUid == null) onDismiss() },
         sheetState = sheetState
     ) {
         Column(
@@ -313,6 +324,7 @@ fun AccountSwitcherBottomSheet(
 
             displayAccounts.forEach { acc ->
                 val isCurrent = acc.uid == currentUid
+                val isSwitchingThis = switchingAccountUid == acc.uid
                 val belongsToSameGoogle =
                     (currentAuthUid.isNotBlank() && (acc.ownerUid == currentAuthUid || acc.uid == currentAuthUid)) ||
                         (currentEmail.isNotBlank() && acc.email.equals(currentEmail, ignoreCase = true))
@@ -329,13 +341,43 @@ fun AccountSwitcherBottomSheet(
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("switcher_account_row_${acc.uid}")
-                        .clickable(enabled = !isCurrent) {
+                        .clickable(enabled = !isCurrent && switchingAccountUid == null) {
                             if (belongsToSameGoogle) {
                                 onSelectSameAccountProfile(acc)
                             } else {
-                                savedStore.recordActiveUsername(acc.uniqueId)
-                                onDismiss()
-                                onSwitchGoogleAccount()
+                                val savedPwd = savedStore.getDecryptedReauthPassword(acc.uid, acc.email)
+                                if (!savedPwd.isNullOrEmpty() && acc.email.isNotBlank()) {
+                                    switchingAccountUid = acc.uid
+                                    switchError = null
+                                    scope.launch {
+                                        val signInRes = runCatching {
+                                            FirebaseAuth.getInstance()
+                                                .signInWithEmailAndPassword(acc.email.trim().lowercase(), savedPwd)
+                                                .await()
+                                        }
+                                        switchingAccountUid = null
+                                        if (signInRes.isSuccess) {
+                                            savedStore.saveActiveSession(
+                                                userId = acc.uid,
+                                                username = acc.uniqueId,
+                                                email = acc.email
+                                            )
+                                            onSelectSameAccountProfile(acc)
+                                        } else {
+                                            switchPasswordInput = ""
+                                            switchPasswordError = "Please confirm password for ${acc.uniqueId}"
+                                            passwordPromptAccount = acc
+                                        }
+                                    }
+                                } else if (acc.email.isNotBlank()) {
+                                    switchPasswordInput = ""
+                                    switchPasswordError = null
+                                    passwordPromptAccount = acc
+                                } else {
+                                    savedStore.recordActiveUsername(acc.uniqueId)
+                                    onDismiss()
+                                    onSwitchGoogleAccount()
+                                }
                             }
                         }
                 ) {
@@ -383,13 +425,19 @@ fun AccountSwitcherBottomSheet(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(24.dp)
                             )
+                        } else if (isSwitchingThis) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         } else {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                             ) {
                                 Text(
-                                    text = if (belongsToSameGoogle) "Switch" else "Sign In",
+                                    text = "Switch",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -401,8 +449,24 @@ fun AccountSwitcherBottomSheet(
                 }
             }
 
+            if (!switchError.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = switchError.orEmpty(),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
             if (allowAddGoogleAccount) {
                 Button(
+                    enabled = switchingAccountUid == null,
                     onClick = {
                         onDismiss()
                         onSwitchGoogleAccount()
@@ -419,6 +483,107 @@ fun AccountSwitcherBottomSheet(
                 }
             }
         }
+    }
+
+    val promptTarget = passwordPromptAccount
+    if (promptTarget != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isVerifyingSwitchPassword) {
+                    passwordPromptAccount = null
+                    switchPasswordError = null
+                }
+            },
+            title = {
+                Text("Switch to ${promptTarget.uniqueId}", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter password for ${promptTarget.email} to switch smoothly without signing out.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = switchPasswordInput,
+                        onValueChange = {
+                            switchPasswordInput = it
+                            switchPasswordError = null
+                        },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("switcher_password_confirm_input")
+                    )
+                    if (!switchPasswordError.isNullOrBlank()) {
+                        Text(
+                            text = switchPasswordError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isVerifyingSwitchPassword && switchPasswordInput.isNotBlank(),
+                    onClick = {
+                        isVerifyingSwitchPassword = true
+                        switchPasswordError = null
+                        scope.launch {
+                            val signInRes = runCatching {
+                                FirebaseAuth.getInstance()
+                                    .signInWithEmailAndPassword(promptTarget.email.trim().lowercase(), switchPasswordInput)
+                                    .await()
+                            }
+                            isVerifyingSwitchPassword = false
+                            if (signInRes.isSuccess) {
+                                savedStore.saveReauthCredential(
+                                    uid = promptTarget.uid,
+                                    email = promptTarget.email,
+                                    password = switchPasswordInput
+                                )
+                                savedStore.saveActiveSession(
+                                    userId = promptTarget.uid,
+                                    username = promptTarget.uniqueId,
+                                    email = promptTarget.email
+                                )
+                                passwordPromptAccount = null
+                                onSelectSameAccountProfile(promptTarget)
+                            } else {
+                                switchPasswordError = signInRes.exceptionOrNull()?.localizedMessage
+                                    ?: "Incorrect password."
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("switcher_password_confirm_button")
+                ) {
+                    if (isVerifyingSwitchPassword) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text("Switch Account", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isVerifyingSwitchPassword,
+                    onClick = {
+                        passwordPromptAccount = null
+                        switchPasswordError = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

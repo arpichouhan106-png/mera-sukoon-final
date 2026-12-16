@@ -6,10 +6,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,8 +29,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -37,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -79,7 +88,8 @@ fun HomeScreen(
     onOpenAiChat: (String?) -> Unit,
     onOpenHostPanel: () -> Unit,
     onOpenProfileSettings: () -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -147,6 +157,7 @@ fun HomeScreen(
     val chatRequestsState by viewModel.chatRequests.collectAsState()
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
+    val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
 
     val myProfile = (profileState as? UiState.Success)?.data
     val blockedIds = (privateInfoState as? UiState.Success)?.data?.blockedUserIds.orEmpty()
@@ -523,6 +534,28 @@ fun HomeScreen(
                                 imageVector = Icons.Default.AdminPanelSettings,
                                 contentDescription = "Owner Host Control Panel",
                                 tint = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("home_notifications_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotificationCount > 0) {
+                                    Badge {
+                                        Text(
+                                            text = if (unreadNotificationCount > 99) "99+" else "$unreadNotificationCount"
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = "Live Notifications"
                             )
                         }
                     }
@@ -978,12 +1011,87 @@ fun HomeScreen(
                 }
 
                 0 -> {
-                    // Tab 0: Meri Chats (Direct Google Sign-In Gate for Guests; 24h Stories + Search + Requests + Friends + Banner Ad)
+                    // Tab 0: Meri Chats (Direct Google Sign-In Gate for Guests; Swipe Right for Story Camera & Gallery + 24h Stories + Search + Requests + Friends + Banner Ad)
                     if (viewModel.isGuestMode) {
                         GuestGoogleCenteredGate()
                     } else {
+                    var storySwipeDragPx by remember { mutableFloatStateOf(0f) }
+                    val animatedSwipeOffset by animateFloatAsState(
+                        targetValue = storySwipeDragPx,
+                        label = "meriChatsStorySwipeOffset"
+                    )
+                    val storySwipeNestedScroll = remember {
+                        object : NestedScrollConnection {
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource
+                            ): Offset {
+                                if (source == NestedScrollSource.UserInput && !showStoryCreator) {
+                                    if (available.x > 0f || storySwipeDragPx > 0f) {
+                                        val next = (storySwipeDragPx + available.x).coerceIn(0f, 320f)
+                                        if (next > 0f) {
+                                            storySwipeDragPx = next
+                                            return Offset(x = available.x, y = 0f)
+                                        }
+                                    }
+                                }
+                                return Offset.Zero
+                            }
+
+                            override suspend fun onPreFling(available: Velocity): Velocity {
+                                if (storySwipeDragPx > 0f) {
+                                    if (storySwipeDragPx >= 110f || available.x > 700f) {
+                                        storySwipeDragPx = 0f
+                                        showStoryCreator = true
+                                    } else {
+                                        storySwipeDragPx = 0f
+                                    }
+                                }
+                                return Velocity.Zero
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("meri_chats_swipe_container")
+                            .nestedScroll(storySwipeNestedScroll)
+                            .pointerInput(showStoryCreator) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        storySwipeDragPx = 0f
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        if (!showStoryCreator && (dragAmount > 0f || storySwipeDragPx > 0f)) {
+                                            val next = (storySwipeDragPx + dragAmount).coerceIn(0f, 320f)
+                                            if (next > 0f) {
+                                                change.consume()
+                                                storySwipeDragPx = next
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (storySwipeDragPx >= 110f) {
+                                            storySwipeDragPx = 0f
+                                            showStoryCreator = true
+                                        } else {
+                                            storySwipeDragPx = 0f
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        storySwipeDragPx = 0f
+                                    }
+                                )
+                            }
+                    ) {
                     Column(
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = animatedSwipeOffset * 0.45f
+                            }
                     ) {
                         Column(
                             modifier = Modifier
@@ -1372,6 +1480,36 @@ fun HomeScreen(
                             }
                         }
                         }
+                    }
+                    if (animatedSwipeOffset > 8f) {
+                        val progress = (animatedSwipeOffset / 110f).coerceIn(0f, 1f)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 12.dp)
+                                .graphicsLayer {
+                                    alpha = progress
+                                    scaleX = 0.7f + 0.3f * progress
+                                    scaleY = 0.7f + 0.3f * progress
+                                    translationX = (animatedSwipeOffset * 0.25f) - 16f
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CameraAlt,
+                                    contentDescription = "Open Story Camera",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                    }
                     }
                     }
                 }

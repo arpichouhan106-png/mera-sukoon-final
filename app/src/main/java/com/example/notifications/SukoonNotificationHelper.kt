@@ -28,6 +28,7 @@ sealed interface NotificationDeepLink {
     ) : NotificationDeepLink
 
     data object FollowRequests : NotificationDeepLink
+    data object NotificationsCenter : NotificationDeepLink
 }
 
 object SukoonNotificationHelper {
@@ -43,6 +44,7 @@ object SukoonNotificationHelper {
 
     private const val TYPE_PRIVATE_CHAT = "PRIVATE_CHAT"
     private const val TYPE_FOLLOW_REQUEST = "FOLLOW_REQUEST"
+    private const val TYPE_NOTIFICATIONS_CENTER = "NOTIFICATIONS_CENTER"
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -126,6 +128,7 @@ object SukoonNotificationHelper {
                 )
             }
             TYPE_FOLLOW_REQUEST -> NotificationDeepLink.FollowRequests
+            TYPE_NOTIFICATIONS_CENTER -> NotificationDeepLink.NotificationsCenter
             else -> null
         }
     }
@@ -273,6 +276,7 @@ object SukoonNotificationHelper {
 
         val tapIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_NOTIFICATIONS_CENTER)
         }
         val requestCode = notifId.hashCode()
         val pendingIntent = PendingIntent.getActivity(

@@ -83,6 +83,7 @@ import com.example.auth.hasPasswordProviderLinked
 import com.example.auth.sendForgotPasswordResetEmail
 import com.example.auth.setOrChangeAccountPassword
 import com.example.data.SavedAccount
+import com.example.data.SavedAccountsStore
 import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.data.languageDisplayName
@@ -389,6 +390,11 @@ fun SettingsScreen(
                                     )
                                     isSavingPassword = false
                                     res.onSuccess { savedHandle ->
+                                        SavedAccountsStore(context).saveReauthCredential(
+                                            uid = currentUid,
+                                            email = Firebase.auth.currentUser?.email.orEmpty(),
+                                            password = newPasswordInput
+                                        )
                                         passwordLinkedVersion++
                                         showPasswordDialog = false
                                         snackbarHostState.showSnackbar(

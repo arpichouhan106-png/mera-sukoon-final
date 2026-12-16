@@ -69,11 +69,28 @@ fun maskEmailForDisplay(email: String): String {
     return "$prefix$stars@$domain"
 }
 
-suspend fun checkGoogleAccountAlreadyExists(
+data class ExistingGoogleAccountMatch(
+    val exists: Boolean,
+    val existingUsername: String = ""
+)
+
+private fun extractUsernameHandleFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot?): String {
+    if (doc == null || !doc.exists()) return ""
+    val rawUnique = doc.getString("uniqueId").orEmpty().trim()
+    if (rawUnique.isNotBlank()) {
+        return if (rawUnique.startsWith("@") || rawUnique.startsWith("#")) rawUnique else "@$rawUnique"
+    }
+    val rawUsername = doc.getString("username").orEmpty().ifBlank {
+        doc.getString("usernameLower").orEmpty()
+    }.trim()
+    return if (rawUsername.isNotBlank()) "@${rawUsername.removePrefix("@")}" else ""
+}
+
+suspend fun findExistingGoogleAccount(
     db: FirebaseFirestore?,
     uid: String,
     email: String
-): Result<Boolean> {
+): Result<ExistingGoogleAccountMatch> {
     if (db == null) {
         return Result.failure(IllegalStateException("Database unavailable. Please try again."))
     }
@@ -84,45 +101,60 @@ suspend fun checkGoogleAccountAlreadyExists(
             db.collection("users").document(uid).get().await()
         }
         if (userDoc.exists()) {
-            return Result.success(true)
+            return Result.success(
+                ExistingGoogleAccountMatch(
+                    exists = true,
+                    existingUsername = extractUsernameHandleFromDoc(userDoc)
+                )
+            )
         }
 
         val cleanEmail = email.trim()
-        if (cleanEmail.isNotBlank()) {
-            val emailExact = runCatching {
+        val lowerEmail = cleanEmail.lowercase()
+        if (lowerEmail.isNotBlank()) {
+            val emailLowerSnap = runCatching {
                 db.collection("users")
-                    .whereEqualTo("email", cleanEmail)
+                    .whereEqualTo("email", lowerEmail)
                     .limit(1)
                     .get(Source.SERVER)
                     .await()
             }.getOrElse {
                 db.collection("users")
-                    .whereEqualTo("email", cleanEmail)
+                    .whereEqualTo("email", lowerEmail)
                     .limit(1)
                     .get()
                     .await()
             }
-            if (!emailExact.isEmpty) {
-                return Result.success(true)
+            if (!emailLowerSnap.isEmpty) {
+                return Result.success(
+                    ExistingGoogleAccountMatch(
+                        exists = true,
+                        existingUsername = extractUsernameHandleFromDoc(emailLowerSnap.documents.firstOrNull())
+                    )
+                )
             }
 
-            val lowerEmail = cleanEmail.lowercase()
-            if (lowerEmail != cleanEmail) {
-                val emailLowerSnap = runCatching {
+            if (cleanEmail != lowerEmail) {
+                val emailExact = runCatching {
                     db.collection("users")
-                        .whereEqualTo("email", lowerEmail)
+                        .whereEqualTo("email", cleanEmail)
                         .limit(1)
                         .get(Source.SERVER)
                         .await()
                 }.getOrElse {
                     db.collection("users")
-                        .whereEqualTo("email", lowerEmail)
+                        .whereEqualTo("email", cleanEmail)
                         .limit(1)
                         .get()
                         .await()
                 }
-                if (!emailLowerSnap.isEmpty) {
-                    return Result.success(true)
+                if (!emailExact.isEmpty) {
+                    return Result.success(
+                        ExistingGoogleAccountMatch(
+                            exists = true,
+                            existingUsername = extractUsernameHandleFromDoc(emailExact.documents.firstOrNull())
+                        )
+                    )
                 }
             }
         }
@@ -140,12 +172,28 @@ suspend fun checkGoogleAccountAlreadyExists(
                 .get()
                 .await()
         }
-        Result.success(!ownerMatch.isEmpty)
+        if (!ownerMatch.isEmpty) {
+            return Result.success(
+                ExistingGoogleAccountMatch(
+                    exists = true,
+                    existingUsername = extractUsernameHandleFromDoc(ownerMatch.documents.firstOrNull())
+                )
+            )
+        }
+        Result.success(ExistingGoogleAccountMatch(exists = false))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Result.failure(IllegalStateException(e.localizedMessage ?: "Failed to verify account status."))
     }
+}
+
+suspend fun checkGoogleAccountAlreadyExists(
+    db: FirebaseFirestore?,
+    uid: String,
+    email: String
+): Result<Boolean> {
+    return findExistingGoogleAccount(db, uid, email).map { it.exists }
 }
 
 suspend fun checkUsernameAvailability(
@@ -202,7 +250,8 @@ suspend fun completeNewAccountRegistration(
     fullName: String,
     rawUsername: String,
     password: String,
-    confirmPassword: String
+    confirmPassword: String,
+    targetAuth: FirebaseAuth = FirebaseAuth.getInstance()
 ): Result<PasswordLoginResult> {
     val trimmedName = fullName.trim()
     if (trimmedName.length < 2 || trimmedName.length > 30) {
@@ -227,7 +276,7 @@ suspend fun completeNewAccountRegistration(
         return Result.failure(IllegalStateException("Database unavailable. Please try again."))
     }
 
-    val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+    val user = runCatching { targetAuth.currentUser }.getOrNull()
         ?: return Result.failure(IllegalStateException("Google verification expired. Please try again."))
     val rawGoogleEmail = user.email?.trim().orEmpty()
     val googleEmail = rawGoogleEmail.lowercase()

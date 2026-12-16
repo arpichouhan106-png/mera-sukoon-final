@@ -985,3 +985,97 @@ test("Strict 2-button registration saves uid/name/username and unauthenticated l
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
 });
 
+test("Dil Ki Baat styled studio card + music creation, POST_LIKE alert, and strict author/admin-only delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "arpichouhan106@gmail.com", email_verified: true }).firestore();
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("confessions").doc("styled_post_1").set({
+      authorId: ALICE_UID,
+      displayAlias: "Ek Anjaan Saathi",
+      text: "Shaam ki chai aur kuch purani yaadein...",
+      category: "Sukoon",
+      moodTag: "✨ Sukoon",
+      bgThemeId: "SHAAM_CHAI_MOON",
+      particleEffect: "FIREFLIES",
+      fontStyle: "POETIC_ITALIC",
+      musicTitle: "Kesariya",
+      musicArtist: "Arijit Singh",
+      musicCoverUrl: "https://is1-ssl.mzstatic.com/image/thumb/sample.jpg",
+      musicUrl: "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+      musicStartMs: 5000,
+      musicDurationMs: 15000,
+      heartUserIds: [],
+      hugUserIds: [],
+      sparkleUserIds: [],
+      goldHighlightUntilMs: 0,
+      createdAtMs: Date.now() - 1000,
+      createdAt: ts,
+    })
+  );
+
+  // Invalid particleEffect is rejected
+  await assertFails(
+    aliceDb.collection("confessions").doc("styled_post_bad").set({
+      authorId: ALICE_UID,
+      displayAlias: "Ek Anjaan Saathi",
+      text: "Invalid effect test",
+      category: "Sukoon",
+      particleEffect: "LASER_BEAM",
+      heartUserIds: [],
+      hugUserIds: [],
+      sparkleUserIds: [],
+      goldHighlightUntilMs: 0,
+      createdAtMs: Date.now() - 1000,
+      createdAt: ts,
+    })
+  );
+
+  // Bob can react HEART and notify Alice
+  await assertSucceeds(
+    bobDb.collection("confessions").doc("styled_post_1").update({
+      heartUserIds: [BOB_UID],
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("notifications").doc(ALICE_UID).collection("items").doc("like_post_1").set({
+      type: "POST_LIKE",
+      senderUid: BOB_UID,
+      senderName: "BobDost",
+      title: "New Like ❤️",
+      body: "@bob_dost liked your Dil Ki Baat post ❤️",
+      timestamp: ts,
+      isRead: false,
+    })
+  );
+
+  // Public viewer Bob CANNOT delete Alice's Dil Ki Baat post
+  await assertFails(bobDb.collection("confessions").doc("styled_post_1").delete());
+
+  // Author Alice CAN delete her own post
+  await assertSucceeds(aliceDb.collection("confessions").doc("styled_post_1").delete());
+
+  // Admin can delete any post
+  await assertSucceeds(
+    bobDb.collection("confessions").doc("styled_post_2").set({
+      authorId: BOB_UID,
+      displayAlias: "Ek Anjaan Saathi",
+      text: "Admin moderation test",
+      category: "Dil Ki Baat",
+      moodTag: "🌙 Tanhaai",
+      bgThemeId: "STARRY_MIDNIGHT",
+      particleEffect: "HEARTS",
+      fontStyle: "CURSIVE",
+      heartUserIds: [],
+      hugUserIds: [],
+      sparkleUserIds: [],
+      goldHighlightUntilMs: 0,
+      createdAtMs: Date.now() - 1000,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(ownerDb.collection("confessions").doc("styled_post_2").delete());
+});
+

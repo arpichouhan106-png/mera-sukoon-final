@@ -648,6 +648,18 @@ service cloud.firestore {
              data.displayAlias is string && data.displayAlias == 'Ek Anjaan Saathi' &&
              data.text is string && data.text.size() >= 2 && data.text.size() <= 600 &&
              data.category is string && data.category.size() >= 2 && data.category.size() <= 30 &&
+             (!('moodTag' in data) || (data.moodTag is string && data.moodTag.size() <= 40)) &&
+             (!('bgThemeId' in data) || (data.bgThemeId is string && data.bgThemeId.size() <= 40)) &&
+             (!('customImageBase64' in data) || (data.customImageBase64 is string && data.customImageBase64.size() <= 320000)) &&
+             (!('particleEffect' in data) || (data.particleEffect in ['NONE', 'HEARTS', 'BUBBLES', 'FLOWERS', 'FIREFLIES', 'RAINDROPS'])) &&
+             (!('fontStyle' in data) || (data.fontStyle in ['POETIC_ITALIC', 'MODERN_BOLD', 'CLASSIC_SERIF', 'CURSIVE'])) &&
+             (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 120)) &&
+             (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 100)) &&
+             (!('musicCoverUrl' in data) || (data.musicCoverUrl is string && data.musicCoverUrl.size() <= 500)) &&
+             (!('musicUrl' in data) || (data.musicUrl is string && data.musicUrl.size() <= 500)) &&
+             (!('musicAudioBase64' in data) || (data.musicAudioBase64 is string && data.musicAudioBase64.size() <= 450000)) &&
+             (!('musicStartMs' in data) || (data.musicStartMs is int && data.musicStartMs >= 0 && data.musicStartMs <= 3600000)) &&
+             (!('musicDurationMs' in data) || (data.musicDurationMs is int && data.musicDurationMs >= 0 && data.musicDurationMs <= 30000)) &&
              data.heartUserIds is list && data.heartUserIds.size() <= 500 &&
              data.hugUserIds is list && data.hugUserIds.size() <= 500 &&
              data.sparkleUserIds is list && data.sparkleUserIds.size() <= 500 &&
@@ -663,7 +675,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(confessionId) &&
                        incoming().keys().hasAll(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
                        incoming().heartUserIds.size() == 0 &&
                        incoming().hugUserIds.size() == 0 &&
                        incoming().sparkleUserIds.size() == 0 &&
@@ -705,7 +717,7 @@ service cloud.firestore {
                        isOwnerOfProfile(incoming().senderUid) &&
                        incoming().senderUid != userId &&
                        incoming().senderName is string && incoming().senderName.size() <= 60 &&
-                       incoming().type in ['STORY_LIKE', 'STORY_REPLY', 'FOLLOW_REQUEST', 'POST_LIKE'] &&
+                       incoming().type in ['STORY_LIKE', 'STORY_REPLY', 'FOLLOW_REQUEST', 'POST_LIKE', 'NEW_FOLLOWER', 'CHAT_MESSAGE'] &&
                        incoming().title is string && incoming().title.size() <= 100 &&
                        incoming().body is string && incoming().body.size() <= 300 &&
                        incoming().isRead == false &&

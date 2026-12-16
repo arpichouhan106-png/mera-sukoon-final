@@ -24,6 +24,8 @@ import com.example.data.UiState
 import com.example.data.UserPrivateInfo
 import com.example.data.UserPublicProfile
 import com.example.data.ProfanityFilter
+import com.example.data.ThemePreferences
+import com.example.data.UserNotificationItem
 import com.example.data.formatAudioDuration
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -252,7 +254,8 @@ class MeraSukoonViewModel(
 
         // 2. Central Firestore Real-Time Notification Listener (notifications/{currentUserUid}/items where isRead == false)
         viewModelScope.launch {
-            val handledNotifIds = mutableSetOf<String>()
+            val prefs = ThemePreferences(context)
+            val handledNotifIds = prefs.getAlertedNotificationIds(currentUserId).toMutableSet()
             repository.observeUnreadNotifications()
                 .catch { error ->
                     if (error is CancellationException) throw error
@@ -261,16 +264,15 @@ class MeraSukoonViewModel(
                 .collect { items ->
                     items.forEach { item ->
                         if (item.id.isNotBlank() && handledNotifIds.add(item.id)) {
-                            if (item.title.isNotBlank() && item.body.isNotBlank()) {
+                            prefs.markNotificationAlerted(currentUserId, item.id)
+                            // Chat messages already trigger showPrivateMessageNotification with PrivateChat deep link
+                            if (item.type != "CHAT_MESSAGE" && item.title.isNotBlank() && item.body.isNotBlank()) {
                                 SukoonNotificationHelper.showGeneralAlertNotification(
                                     context = context,
                                     notifId = item.id,
                                     title = item.title,
                                     body = item.body
                                 )
-                            }
-                            viewModelScope.launch {
-                                repository.markNotificationRead(item.id)
                             }
                         }
                     }
@@ -359,6 +361,29 @@ class MeraSukoonViewModel(
 
     val confessions: StateFlow<UiState<List<DilKiBaatPost>>> =
         repository.observeConfessions().toUiStateFlow()
+
+    val notificationsList: StateFlow<UiState<List<UserNotificationItem>>> =
+        repository.observeAllNotifications().toUiStateFlow(UiState.Success(emptyList()))
+
+    val unreadNotificationCount: StateFlow<Int> = notificationsList
+        .map { state -> (state as? UiState.Success)?.data?.count { !it.isRead } ?: 0 }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0
+        )
+
+    fun markNotificationAsRead(notificationId: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(notificationId)
+        }
+    }
+
+    fun markAllNotificationsAsRead() {
+        viewModelScope.launch {
+            repository.markAllNotificationsRead()
+        }
+    }
 
     private val _optimisticRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
     private val _optimisticPrivateMessages = MutableStateFlow<Map<String, List<PrivateMessage>>>(emptyMap())
@@ -1520,6 +1545,18 @@ class MeraSukoonViewModel(
     fun postConfession(
         text: String,
         category: String,
+        moodTag: String = "✨ Sukoon",
+        bgThemeId: String = "SHAAM_CHAI_MOON",
+        customImageBase64: String? = null,
+        particleEffect: String = "NONE",
+        fontStyle: String = "POETIC_ITALIC",
+        musicTitle: String? = null,
+        musicArtist: String? = null,
+        musicCoverUrl: String? = null,
+        musicUrl: String? = null,
+        musicAudioBase64: String? = null,
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 15_000L,
         bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
@@ -1530,7 +1567,22 @@ class MeraSukoonViewModel(
         }
         val priv = (myPrivateInfo.value as? UiState.Success)?.data
         viewModelScope.launch {
-            repository.createConfession(text, category)
+            repository.createConfession(
+                rawText = text,
+                category = category,
+                moodTag = moodTag,
+                bgThemeId = bgThemeId,
+                customImageBase64 = customImageBase64,
+                particleEffect = particleEffect,
+                fontStyle = fontStyle,
+                musicTitle = musicTitle,
+                musicArtist = musicArtist,
+                musicCoverUrl = musicCoverUrl,
+                musicUrl = musicUrl,
+                musicAudioBase64 = musicAudioBase64,
+                musicStartMs = musicStartMs,
+                musicDurationMs = musicDurationMs
+            )
                 .onSuccess {
                     repository.incrementDailyStoryOrPostCount(priv)
                     _statusBannerMessage.value = "Aapki Dil Ki Baat anonymously share ho gayi! ✨"

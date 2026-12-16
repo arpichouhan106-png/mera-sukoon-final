@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
@@ -43,9 +44,11 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.ForgotPasswordLookupResult
-import com.example.auth.checkGoogleAccountAlreadyExists
 import com.example.auth.checkUsernameAvailability
 import com.example.auth.completeNewAccountRegistration
+import com.example.auth.findExistingGoogleAccount
+import com.example.auth.getSecondaryFirebaseAuth
+import com.example.auth.getSecondaryFirestore
 import com.example.auth.isValidNewAccountUsername
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.rememberClassicGoogleSignInLauncher
@@ -61,6 +64,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 private enum class LoginScreenState {
     WELCOME,
@@ -71,16 +75,31 @@ private enum class LoginScreenState {
 @Composable
 fun LoginScreen(
     infoBanner: String? = null,
+    isAddingAnotherAccount: Boolean = false,
+    onBackFromAddAccount: () -> Unit = {},
     onAuthSuccess: (user: FirebaseUser, preferredProfileId: String?, preferredUsername: String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val savedAccountsStore = remember(context) { SavedAccountsStore(context) }
+    val activeAuth = if (isAddingAnotherAccount) {
+        remember(context) { getSecondaryFirebaseAuth(context) }
+    } else {
+        remember { FirebaseAuth.getInstance() }
+    }
+    val activeDbProvider: () -> FirebaseFirestore? = {
+        if (isAddingAnotherAccount) {
+            runCatching { getSecondaryFirestore(context) }.getOrNull()
+        } else {
+            runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+        }
+    }
 
     var screenState by remember { mutableStateOf(LoginScreenState.WELCOME) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var existingAccountUsername by remember { mutableStateOf<String?>(null) }
     var successBanner by remember { mutableStateOf<String?>(infoBanner) }
 
     // Login Form State & Saved Usernames
@@ -139,7 +158,7 @@ fun LoginScreen(
         isCheckingUsername = true
         usernameCheckJob = scope.launch {
             delay(400L) // debounce
-            val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+            val db = activeDbProvider()
             val res = checkUsernameAvailability(db, raw)
             isCheckingUsername = false
             res.onSuccess { available ->
@@ -151,14 +170,24 @@ fun LoginScreen(
     }
 
     // Handle back press depending on current screen state
-    BackHandler(enabled = screenState != LoginScreenState.WELCOME) {
+    BackHandler(enabled = screenState != LoginScreenState.WELCOME || isAddingAnotherAccount) {
+        if (screenState == LoginScreenState.WELCOME && isAddingAnotherAccount) {
+            errorMessage = null
+            existingAccountUsername = null
+            loginError = null
+            profileCreationError = null
+            savedAccountsStore.setRegistrationPending(false)
+            onBackFromAddAccount()
+            return@BackHandler
+        }
         if (screenState == LoginScreenState.COMPLETE_PROFILE) {
-            signOutUser(credentialManager, scope, context = context)
+            signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
             savedAccountsStore.setRegistrationPending(false)
             verifiedGoogleUser = null
         }
         screenState = LoginScreenState.WELCOME
         errorMessage = null
+        existingAccountUsername = null
         loginError = null
         profileCreationError = null
     }
@@ -166,7 +195,7 @@ fun LoginScreen(
     // Direct Home for logged-in users (never auto-popup Google sign-in)
     LaunchedEffect(Unit) {
         val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-        if (currentUser != null && !savedAccountsStore.isLoggedOutExplicitly() && !savedAccountsStore.isRegistrationPending()) {
+        if (!isAddingAnotherAccount && currentUser != null && !savedAccountsStore.isLoggedOutExplicitly() && !savedAccountsStore.isRegistrationPending()) {
             val storedId = savedAccountsStore.getActiveUserId().ifBlank { currentUser.uid }
             val storedUsername = savedAccountsStore.getActiveUsername().ifBlank { null }
             onAuthSuccess(currentUser, storedId, storedUsername)
@@ -177,12 +206,26 @@ fun LoginScreen(
         onAuthSuccess = { user ->
             handleGoogleVerificationAfterAuth(
                 user = user,
+                db = activeDbProvider(),
                 credentialManager = credentialManager,
                 savedAccountsStore = savedAccountsStore,
                 scope = scope,
-                onExistingAccountFound = {
+                onExistingAccountFound = { foundUsername ->
                     isLoading = false
-                    signOutUser(credentialManager, scope, context = context)
+                    val normalizedHandle = foundUsername.trim().let { raw ->
+                        if (raw.isBlank()) ""
+                        else if (raw.startsWith("@") || raw.startsWith("#")) raw
+                        else "@$raw"
+                    }
+                    if (normalizedHandle.isNotBlank()) {
+                        savedAccountsStore.recordActiveUsername(normalizedHandle)
+                        existingAccountUsername = normalizedHandle
+                        loginUsername = normalizedHandle
+                        savedUsernamesList = savedAccountsStore.getSavedUsernames()
+                    } else {
+                        existingAccountUsername = null
+                    }
+                    signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                     savedAccountsStore.setRegistrationPending(false)
                     Toast.makeText(context, "Account already exists, please Login", Toast.LENGTH_LONG).show()
                     errorMessage = "Account already exists, please Login"
@@ -190,6 +233,7 @@ fun LoginScreen(
                 },
                 onNewAccountNeedsProfile = { newUser ->
                     isLoading = false
+                    existingAccountUsername = null
                     verifiedGoogleUser = newUser
                     fullNameInput = newUser.displayName.orEmpty().take(30)
                     usernameInput = ""
@@ -202,7 +246,8 @@ fun LoginScreen(
                 },
                 onError = { err ->
                     isLoading = false
-                    signOutUser(credentialManager, scope, context = context)
+                    existingAccountUsername = null
+                    signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                     savedAccountsStore.setRegistrationPending(false)
                     errorMessage = err
                     screenState = LoginScreenState.WELCOME
@@ -217,7 +262,8 @@ fun LoginScreen(
         onAuthCancelled = {
             isLoading = false
             savedAccountsStore.setRegistrationPending(false)
-        }
+        },
+        targetAuth = activeAuth
     )
 
     Surface(
@@ -229,19 +275,32 @@ fun LoginScreen(
                 WelcomeScreenContent(
                     successBanner = successBanner,
                     errorMessage = errorMessage,
+                    existingUsernameBadge = existingAccountUsername,
                     isLoading = isLoading,
+                    showBackButton = isAddingAnotherAccount,
+                    onBackClick = {
+                        errorMessage = null
+                        existingAccountUsername = null
+                        loginError = null
+                        profileCreationError = null
+                        savedAccountsStore.setRegistrationPending(false)
+                        onBackFromAddAccount()
+                    },
                     onOpenLogin = {
                         errorMessage = null
                         successBanner = null
-                        val last = savedAccountsStore.getLastActiveUsername()
-                        if (loginUsername.isBlank() && last.isNotBlank()) {
-                            loginUsername = last
+                        val targetHandle = existingAccountUsername?.takeIf { it.isNotBlank() }
+                            ?: savedAccountsStore.getLastActiveUsername()
+                        if (targetHandle.isNotBlank()) {
+                            loginUsername = targetHandle
                         }
+                        existingAccountUsername = null
                         savedUsernamesList = savedAccountsStore.getSavedUsernames()
                         screenState = LoginScreenState.LOGIN
                     },
                     onCreateNewAccountClick = {
                         errorMessage = null
+                        existingAccountUsername = null
                         successBanner = null
                         isLoading = true
                         savedAccountsStore.setRegistrationPending(true)
@@ -251,12 +310,26 @@ fun LoginScreen(
                             onAuthSuccess = { user ->
                                 handleGoogleVerificationAfterAuth(
                                     user = user,
+                                    db = activeDbProvider(),
                                     credentialManager = credentialManager,
                                     savedAccountsStore = savedAccountsStore,
                                     scope = scope,
-                                    onExistingAccountFound = {
+                                    onExistingAccountFound = { foundUsername ->
                                         isLoading = false
-                                        signOutUser(credentialManager, scope, context = context)
+                                        val normalizedHandle = foundUsername.trim().let { raw ->
+                                            if (raw.isBlank()) ""
+                                            else if (raw.startsWith("@") || raw.startsWith("#")) raw
+                                            else "@$raw"
+                                        }
+                                        if (normalizedHandle.isNotBlank()) {
+                                            savedAccountsStore.recordActiveUsername(normalizedHandle)
+                                            existingAccountUsername = normalizedHandle
+                                            loginUsername = normalizedHandle
+                                            savedUsernamesList = savedAccountsStore.getSavedUsernames()
+                                        } else {
+                                            existingAccountUsername = null
+                                        }
+                                        signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                                         savedAccountsStore.setRegistrationPending(false)
                                         Toast.makeText(context, "Account already exists, please Login", Toast.LENGTH_LONG).show()
                                         errorMessage = "Account already exists, please Login"
@@ -264,6 +337,7 @@ fun LoginScreen(
                                     },
                                     onNewAccountNeedsProfile = { newUser ->
                                         isLoading = false
+                                        existingAccountUsername = null
                                         verifiedGoogleUser = newUser
                                         fullNameInput = newUser.displayName.orEmpty().take(30)
                                         usernameInput = ""
@@ -276,7 +350,8 @@ fun LoginScreen(
                                     },
                                     onError = { err ->
                                         isLoading = false
-                                        signOutUser(credentialManager, scope, context = context)
+                                        existingAccountUsername = null
+                                        signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                                         savedAccountsStore.setRegistrationPending(false)
                                         errorMessage = err
                                         screenState = LoginScreenState.WELCOME
@@ -294,7 +369,8 @@ fun LoginScreen(
                                 savedAccountsStore.setRegistrationPending(false)
                             },
                             classicSignInLauncher = classicSignInLauncher,
-                            forceAccountPicker = true
+                            forceAccountPicker = true,
+                            targetAuth = activeAuth
                         )
                     }
                 )
@@ -344,6 +420,11 @@ fun LoginScreen(
                                 savedAccountsStore.recordActiveUsername(cleanHandle)
                                 savedAccountsStore.clearExplicitLogoutFlag()
                                 savedAccountsStore.setRegistrationPending(false)
+                                savedAccountsStore.saveReauthCredential(
+                                    uid = loginResult.resolvedProfileId,
+                                    email = loginResult.user.email.orEmpty(),
+                                    password = loginPassword
+                                )
                                 savedAccountsStore.saveActiveSession(
                                     userId = loginResult.resolvedProfileId,
                                     username = loginResult.resolvedUsername,
@@ -392,7 +473,7 @@ fun LoginScreen(
                     isRegistering = isRegistering,
                     profileCreationError = profileCreationError,
                     onBack = {
-                        signOutUser(credentialManager, scope, context = context)
+                        signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                         savedAccountsStore.setRegistrationPending(false)
                         verifiedGoogleUser = null
                         screenState = LoginScreenState.WELCOME
@@ -401,32 +482,59 @@ fun LoginScreen(
                         isRegistering = true
                         profileCreationError = null
                         scope.launch {
-                            val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+                            val db = activeDbProvider()
                             val res = completeNewAccountRegistration(
                                 db = db,
                                 fullName = fullNameInput,
                                 rawUsername = usernameInput,
                                 password = registerPassword,
-                                confirmPassword = confirmPassword
+                                confirmPassword = confirmPassword,
+                                targetAuth = activeAuth
                             )
-                            isRegistering = false
-                            res.onSuccess { loginResult ->
+                            if (res.isSuccess) {
+                                val loginResult = res.getOrThrow()
+                                val finalUser = if (isAddingAnotherAccount) {
+                                    val email = loginResult.user.email.orEmpty().trim().lowercase()
+                                    val handoff = runCatching {
+                                        FirebaseAuth.getInstance()
+                                            .signInWithEmailAndPassword(email, registerPassword)
+                                            .await()
+                                    }
+                                    runCatching { activeAuth.signOut() }
+                                    val primaryUser = handoff.getOrNull()?.user
+                                    if (primaryUser == null) {
+                                        isRegistering = false
+                                        profileCreationError = handoff.exceptionOrNull()?.localizedMessage
+                                            ?: "Account created, please login with @$usernameInput."
+                                        return@launch
+                                    }
+                                    primaryUser
+                                } else {
+                                    loginResult.user
+                                }
+                                isRegistering = false
                                 val cleanHandle = if (usernameInput.startsWith("@")) usernameInput else "@$usernameInput"
                                 savedAccountsStore.recordActiveUsername(cleanHandle)
                                 savedAccountsStore.clearExplicitLogoutFlag()
                                 savedAccountsStore.setRegistrationPending(false)
+                                savedAccountsStore.saveReauthCredential(
+                                    uid = finalUser.uid,
+                                    email = finalUser.email.orEmpty(),
+                                    password = registerPassword
+                                )
                                 savedAccountsStore.saveActiveSession(
-                                    userId = loginResult.resolvedProfileId,
+                                    userId = finalUser.uid,
                                     username = loginResult.resolvedUsername,
-                                    email = loginResult.user.email.orEmpty()
+                                    email = finalUser.email.orEmpty()
                                 )
                                 onAuthSuccess(
-                                    loginResult.user,
-                                    loginResult.resolvedProfileId,
+                                    finalUser,
+                                    finalUser.uid,
                                     loginResult.resolvedUsername
                                 )
-                            }.onFailure { err ->
-                                profileCreationError = err.localizedMessage ?: "Account creation failed."
+                            } else {
+                                isRegistering = false
+                                profileCreationError = res.exceptionOrNull()?.localizedMessage ?: "Account creation failed."
                             }
                         }
                     }
@@ -604,25 +712,25 @@ fun LoginScreen(
 
 private fun handleGoogleVerificationAfterAuth(
     user: FirebaseUser,
+    db: FirebaseFirestore? = runCatching { FirebaseFirestore.getInstance() }.getOrNull(),
     credentialManager: CredentialManager,
     savedAccountsStore: SavedAccountsStore,
     scope: kotlinx.coroutines.CoroutineScope,
-    onExistingAccountFound: () -> Unit,
+    onExistingAccountFound: (existingUsername: String) -> Unit,
     onNewAccountNeedsProfile: (FirebaseUser) -> Unit,
     onError: (String) -> Unit
 ) {
     scope.launch {
-        val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
         val uid = user.uid
         val email = user.email.orEmpty().trim()
         if (email.isBlank()) {
             onError("Verified Gmail address is missing on this Google account.")
             return@launch
         }
-        val checkRes = checkGoogleAccountAlreadyExists(db, uid, email)
-        checkRes.onSuccess { exists ->
-            if (exists) {
-                onExistingAccountFound()
+        val checkRes = findExistingGoogleAccount(db, uid, email)
+        checkRes.onSuccess { match ->
+            if (match.exists) {
+                onExistingAccountFound(match.existingUsername)
             } else {
                 onNewAccountNeedsProfile(user)
             }
@@ -637,7 +745,10 @@ private fun handleGoogleVerificationAfterAuth(
 private fun WelcomeScreenContent(
     successBanner: String?,
     errorMessage: String?,
+    existingUsernameBadge: String? = null,
     isLoading: Boolean,
+    showBackButton: Boolean = false,
+    onBackClick: () -> Unit = {},
     onOpenLogin: () -> Unit,
     onCreateNewAccountClick: () -> Unit
 ) {
@@ -671,6 +782,30 @@ private fun WelcomeScreenContent(
                         )
                     )
             )
+            if (showBackButton) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(8.dp)
+                        .testTag("add_account_back_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Profile",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -788,6 +923,24 @@ private fun WelcomeScreenContent(
                         modifier = Modifier.padding(14.dp),
                         textAlign = TextAlign.Center
                     )
+                }
+                if (!existingUsernameBadge.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("welcome_existing_username_box")
+                    ) {
+                        Text(
+                            text = existingUsernameBadge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 

@@ -250,6 +250,18 @@ data class DilKiBaatPost(
     val displayAlias: String = "Ek Anjaan Saathi",
     val text: String = "",
     val category: String = "Dil Ki Baat",
+    val moodTag: String = "",
+    val bgThemeId: String = "",
+    val customImageBase64: String? = null,
+    val particleEffect: String = "NONE",
+    val fontStyle: String = "POETIC_ITALIC",
+    val musicTitle: String? = null,
+    val musicArtist: String? = null,
+    val musicCoverUrl: String? = null,
+    val musicUrl: String? = null,
+    val musicAudioBase64: String? = null,
+    val musicStartMs: Long = 0L,
+    val musicDurationMs: Long = 15_000L,
     val heartUserIds: List<String> = emptyList(),
     val hugUserIds: List<String> = emptyList(),
     val sparkleUserIds: List<String> = emptyList(),
@@ -258,6 +270,7 @@ data class DilKiBaatPost(
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun isGoldHighlighted(nowMs: Long = System.currentTimeMillis()): Boolean = goldHighlightUntilMs > nowMs
+    fun hasMusic(): Boolean = !musicTitle.isNullOrBlank() && (!musicUrl.isNullOrBlank() || !musicAudioBase64.isNullOrBlank())
 }
 
 @Keep

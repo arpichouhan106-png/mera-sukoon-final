@@ -76,6 +76,7 @@ import com.example.ui.chat.PrivateChatScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
+import com.example.ui.notifications.NotificationsScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
 import com.example.ui.settings.AccountsSettingsScreen
@@ -272,6 +273,7 @@ fun AppContent(
     var activeProfileId by remember { mutableStateOf(savedAccountsStore.getActiveUserId()) }
     var loginInfoBanner by remember { mutableStateOf<String?>(null) }
     var lastObservedUserUid by remember { mutableStateOf(user?.uid) }
+    var isAddingAnotherAccount by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         guestStore.setGuestActive(false)
@@ -286,7 +288,8 @@ fun AppContent(
             currentUid != lastObservedUserUid &&
             isAuthenticatedSession &&
             !isExplicitlyLoggedOut &&
-            !savedAccountsStore.isRegistrationPending()
+            !savedAccountsStore.isRegistrationPending() &&
+            !isAddingAnotherAccount
         ) {
             activeProfileId = currentUid
             savedAccountsStore.saveActiveSession(currentUid, "", user.email.orEmpty())
@@ -314,49 +317,82 @@ fun AppContent(
         )
     } else {
         val sessionKey = activeProfileId.ifBlank { user.uid }
-        key(sessionKey) {
-            AuthenticatedApp(
-                user = user,
-                activeProfileId = sessionKey,
-                guestStore = guestStore,
-                savedAccountsStore = savedAccountsStore,
-                savedAccounts = savedAccounts,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
-                notificationsEnabled = notificationsEnabled,
-                onToggleNotifications = onToggleNotifications,
-                themePrefs = themePrefs,
-                appLanguage = appLanguage,
-                onSelectLanguage = onSelectLanguage,
-                pendingDeepLink = pendingDeepLink,
-                onConsumeDeepLink = onConsumeDeepLink,
-                onSwitchActiveProfile = { targetAccount ->
-                    val targetUid = targetAccount.uid.ifBlank { user.uid }
-                    savedAccountsStore.clearExplicitLogoutFlag()
-                    savedAccountsStore.saveActiveSession(
-                        userId = targetUid,
-                        username = targetAccount.uniqueId,
-                        email = targetAccount.email.ifBlank { user.email.orEmpty() }
-                    )
-                    activeProfileId = targetUid
-                },
-                onGoogleAccountSelected = { newAuthUid ->
-                    savedAccountsStore.clearExplicitLogoutFlag()
-                    savedAccountsStore.saveActiveSession(
-                        userId = newAuthUid,
-                        username = "",
-                        email = Firebase.auth.currentUser?.email.orEmpty()
-                    )
-                    activeProfileId = newAuthUid
-                },
-                onExitToLogin = { banner ->
-                    savedAccountsStore.markExplicitLogout()
-                    isExplicitlyLoggedOut = true
-                    isAuthenticatedSession = false
-                    activeProfileId = ""
-                    loginInfoBanner = banner
-                }
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            key(sessionKey) {
+                AuthenticatedApp(
+                    user = user,
+                    activeProfileId = sessionKey,
+                    guestStore = guestStore,
+                    savedAccountsStore = savedAccountsStore,
+                    savedAccounts = savedAccounts,
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = onToggleTheme,
+                    notificationsEnabled = notificationsEnabled,
+                    onToggleNotifications = onToggleNotifications,
+                    themePrefs = themePrefs,
+                    appLanguage = appLanguage,
+                    onSelectLanguage = onSelectLanguage,
+                    pendingDeepLink = pendingDeepLink,
+                    onConsumeDeepLink = onConsumeDeepLink,
+                    onSwitchActiveProfile = { targetAccount ->
+                        val targetUid = targetAccount.uid.ifBlank { user.uid }
+                        savedAccountsStore.clearExplicitLogoutFlag()
+                        savedAccountsStore.saveActiveSession(
+                            userId = targetUid,
+                            username = targetAccount.uniqueId,
+                            email = targetAccount.email.ifBlank { user.email.orEmpty() }
+                        )
+                        lastObservedUserUid = Firebase.auth.currentUser?.uid
+                        activeProfileId = targetUid
+                    },
+                    onGoogleAccountSelected = { newAuthUid ->
+                        savedAccountsStore.clearExplicitLogoutFlag()
+                        savedAccountsStore.saveActiveSession(
+                            userId = newAuthUid,
+                            username = "",
+                            email = Firebase.auth.currentUser?.email.orEmpty()
+                        )
+                        lastObservedUserUid = Firebase.auth.currentUser?.uid
+                        activeProfileId = newAuthUid
+                    },
+                    onStartAddAnotherAccount = {
+                        isAddingAnotherAccount = true
+                    },
+                    onExitToLogin = { banner ->
+                        savedAccountsStore.markExplicitLogout()
+                        isAddingAnotherAccount = false
+                        isExplicitlyLoggedOut = true
+                        isAuthenticatedSession = false
+                        activeProfileId = ""
+                        loginInfoBanner = banner
+                    }
+                )
+            }
+
+            if (isAddingAnotherAccount) {
+                LoginScreen(
+                    infoBanner = null,
+                    isAddingAnotherAccount = true,
+                    onBackFromAddAccount = {
+                        isAddingAnotherAccount = false
+                    },
+                    onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
+                        loginInfoBanner = null
+                        val resolvedProfileId = preferredProfileId?.takeIf { it.isNotBlank() } ?: loggedInUser.uid
+                        savedAccountsStore.clearExplicitLogoutFlag()
+                        savedAccountsStore.saveActiveSession(
+                            userId = resolvedProfileId,
+                            username = preferredUsername.orEmpty(),
+                            email = loggedInUser.email.orEmpty()
+                        )
+                        lastObservedUserUid = loggedInUser.uid
+                        activeProfileId = resolvedProfileId
+                        isAddingAnotherAccount = false
+                        isExplicitlyLoggedOut = false
+                        isAuthenticatedSession = true
+                    }
+                )
+            }
         }
     }
 }
@@ -379,6 +415,7 @@ private fun AuthenticatedApp(
     onConsumeDeepLink: () -> Unit,
     onSwitchActiveProfile: (SavedAccount) -> Unit,
     onGoogleAccountSelected: (String) -> Unit,
+    onStartAddAnotherAccount: () -> Unit,
     onExitToLogin: (String?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -597,6 +634,11 @@ private fun AuthenticatedApp(
                 requestedHomeTab = 0
                 navController.popBackStack("home", inclusive = false)
             }
+            is NotificationDeepLink.NotificationsCenter -> {
+                navController.navigate("notifications") {
+                    launchSingleTop = true
+                }
+            }
             is NotificationDeepLink.PrivateChat -> {
                 requestedHomeTab = 0
                 navController.popBackStack("home", inclusive = false)
@@ -643,7 +685,22 @@ private fun AuthenticatedApp(
                 },
                 onOpenSettings = {
                     navController.navigate("settings")
+                },
+                onOpenNotifications = {
+                    navController.navigate("notifications")
                 }
+            )
+        }
+
+        composable("notifications") {
+            val notificationsState by viewModel.notificationsList.collectAsStateWithLifecycle()
+            val unreadCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+            NotificationsScreen(
+                notificationsState = notificationsState,
+                unreadCount = unreadCount,
+                onMarkRead = { notifId -> viewModel.markNotificationAsRead(notifId) },
+                onMarkAllRead = { viewModel.markAllNotificationsAsRead() },
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -687,9 +744,7 @@ private fun AuthenticatedApp(
                     onSwitchActiveProfile(targetAccount)
                 },
                 onAddAnotherGmailAccount = {
-                    viewModel.setOnline(false)
-                    onExitToLogin(null)
-                    signOutUser(credentialManager, scope, context = context)
+                    onStartAddAnotherAccount()
                 },
                 onPostPhotoStory = { b64, caption, visibility, bypassQuota, onNeedAd, onDone ->
                     viewModel.postPhotoStory(b64, caption, visibility, bypassQuota, onNeedAd, onDone)
