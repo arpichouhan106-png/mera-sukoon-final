@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -82,8 +83,9 @@ fun LoginScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successBanner by remember { mutableStateOf<String?>(infoBanner) }
 
-    // Login Form State
-    var loginUsername by remember { mutableStateOf("") }
+    // Login Form State & Saved Usernames
+    var savedUsernamesList by remember { mutableStateOf(savedAccountsStore.getSavedUsernames()) }
+    var loginUsername by remember { mutableStateOf(savedAccountsStore.getLastActiveUsername()) }
     var loginPassword by remember { mutableStateOf("") }
     var showLoginPassword by remember { mutableStateOf(false) }
     var isSigningIn by remember { mutableStateOf(false) }
@@ -106,6 +108,18 @@ fun LoginScreen(
     var forgotInput by remember { mutableStateOf("") }
     var isSendingReset by remember { mutableStateOf(false) }
     var forgotError by remember { mutableStateOf<String?>(null) }
+    var forgotSuccessResult by remember { mutableStateOf<ForgotPasswordLookupResult?>(null) }
+
+    // Refresh saved usernames and auto-fill last active username when entering Login screen
+    LaunchedEffect(screenState) {
+        if (screenState == LoginScreenState.LOGIN) {
+            val last = savedAccountsStore.getLastActiveUsername()
+            if (loginUsername.isBlank() && last.isNotBlank()) {
+                loginUsername = last
+            }
+            savedUsernamesList = savedAccountsStore.getSavedUsernames()
+        }
+    }
 
     // Debounced Username Availability Checker
     var usernameCheckJob by remember { mutableStateOf<Job?>(null) }
@@ -219,6 +233,11 @@ fun LoginScreen(
                     onOpenLogin = {
                         errorMessage = null
                         successBanner = null
+                        val last = savedAccountsStore.getLastActiveUsername()
+                        if (loginUsername.isBlank() && last.isNotBlank()) {
+                            loginUsername = last
+                        }
+                        savedUsernamesList = savedAccountsStore.getSavedUsernames()
                         screenState = LoginScreenState.LOGIN
                     },
                     onCreateNewAccountClick = {
@@ -288,6 +307,7 @@ fun LoginScreen(
                         loginUsername = it
                         loginError = null
                     },
+                    savedUsernames = savedUsernamesList,
                     passwordInput = loginPassword,
                     onPasswordChange = {
                         loginPassword = it
@@ -305,6 +325,7 @@ fun LoginScreen(
                     onForgotPasswordClick = {
                         forgotInput = loginUsername
                         forgotError = null
+                        forgotSuccessResult = null
                         showForgotPasswordDialog = true
                     },
                     onLoginSubmit = {
@@ -319,6 +340,8 @@ fun LoginScreen(
                             )
                             isSigningIn = false
                             res.onSuccess { loginResult ->
+                                val cleanHandle = if (loginUsername.startsWith("@")) loginUsername else "@$loginUsername"
+                                savedAccountsStore.recordActiveUsername(cleanHandle)
                                 savedAccountsStore.clearExplicitLogoutFlag()
                                 savedAccountsStore.setRegistrationPending(false)
                                 savedAccountsStore.saveActiveSession(
@@ -388,6 +411,8 @@ fun LoginScreen(
                             )
                             isRegistering = false
                             res.onSuccess { loginResult ->
+                                val cleanHandle = if (usernameInput.startsWith("@")) usernameInput else "@$usernameInput"
+                                savedAccountsStore.recordActiveUsername(cleanHandle)
                                 savedAccountsStore.clearExplicitLogoutFlag()
                                 savedAccountsStore.setRegistrationPending(false)
                                 savedAccountsStore.saveActiveSession(
@@ -412,17 +437,25 @@ fun LoginScreen(
 
     if (showForgotPasswordDialog) {
         AlertDialog(
-            onDismissRequest = { if (!isSendingReset) showForgotPasswordDialog = false },
+            onDismissRequest = {
+                if (!isSendingReset) {
+                    showForgotPasswordDialog = false
+                    forgotSuccessResult = null
+                }
+            },
             modifier = Modifier.testTag("forgot_password_dialog"),
             icon = {
                 Icon(
-                    imageVector = Icons.Default.Email,
+                    imageVector = if (forgotSuccessResult != null) Icons.Default.CheckCircle else Icons.Default.Email,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
             title = {
-                Text("Forgot Password?", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (forgotSuccessResult != null) "Reset Link Sent! ✉️" else "Forgot Password?",
+                    fontWeight = FontWeight.Bold
+                )
             },
             text = {
                 Column(
@@ -431,81 +464,143 @@ fun LoginScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Apna @Username ya registered Gmail daalein — aapka registered Gmail verify karke password reset link bhej diya jayega.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedTextField(
-                        value = forgotInput,
-                        onValueChange = {
-                            forgotInput = it
-                            forgotError = null
-                        },
-                        label = { Text("@Username ya Gmail") },
-                        placeholder = { Text("@arpi_01 ya name@gmail.com") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("forgot_password_input")
-                    )
-
-                    if (!forgotError.isNullOrBlank()) {
+                    val successInfo = forgotSuccessResult
+                    if (successInfo != null) {
                         Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = forgotError.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = successInfo.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                if (!successInfo.savedUsername.isNullOrBlank()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Username: ${successInfo.savedUsername}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Gmail inbox check karein aur link par click karke naya password set karein. Uske baad isi username se login karein.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Apna @Username ya registered Gmail daalein — aapka registered Gmail verify karke password reset link bhej diya jayega.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedTextField(
+                            value = forgotInput,
+                            onValueChange = {
+                                forgotInput = it
+                                forgotError = null
+                            },
+                            label = { Text("@Username ya Gmail") },
+                            placeholder = { Text("@arpi_01 ya name@gmail.com") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("forgot_password_input")
+                        )
+
+                        if (!forgotError.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = forgotError.orEmpty(),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
                         }
                     }
                 }
             },
             confirmButton = {
-                Button(
-                    enabled = !isSendingReset && forgotInput.isNotBlank(),
-                    onClick = {
-                        isSendingReset = true
-                        forgotError = null
-                        scope.launch {
-                            val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-                            val res = sendPasswordResetForUsernameOrEmail(db, forgotInput)
-                            isSendingReset = false
-                            res.onSuccess { info ->
-                                showForgotPasswordDialog = false
-                                val msg = "Password reset link has been sent to your registered Gmail (${info.displayEmail})."
-                                successBanner = msg
-                                Toast.makeText(context, "Password reset link has been sent to your registered Gmail.", Toast.LENGTH_LONG).show()
-                            }.onFailure { err ->
-                                forgotError = err.localizedMessage ?: "Could not send password reset link."
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("forgot_password_submit_button")
-                ) {
-                    if (isSendingReset) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                if (forgotSuccessResult != null) {
+                    Button(
+                        onClick = {
+                            showForgotPasswordDialog = false
+                            forgotSuccessResult = null
+                        },
+                        modifier = Modifier.testTag("forgot_password_done_button")
+                    ) {
+                        Text("Back to Login", fontWeight = FontWeight.Bold)
                     }
-                    Text("Send Reset Link", fontWeight = FontWeight.Bold)
+                } else {
+                    Button(
+                        enabled = !isSendingReset && forgotInput.isNotBlank(),
+                        onClick = {
+                            isSendingReset = true
+                            forgotError = null
+                            scope.launch {
+                                val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+                                val res = sendPasswordResetForUsernameOrEmail(db, forgotInput)
+                                isSendingReset = false
+                                res.onSuccess { info ->
+                                    forgotSuccessResult = info
+                                    successBanner = info.message
+                                    val foundHandle = info.savedUsername.orEmpty()
+                                    if (foundHandle.isNotBlank()) {
+                                        loginUsername = foundHandle
+                                        savedAccountsStore.recordActiveUsername(foundHandle)
+                                        savedUsernamesList = savedAccountsStore.getSavedUsernames()
+                                    }
+                                    Toast.makeText(context, info.message, Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    forgotError = err.localizedMessage ?: "Could not send password reset link."
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("forgot_password_submit_button")
+                    ) {
+                        if (isSendingReset) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text("Send Reset Link", fontWeight = FontWeight.Bold)
+                    }
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !isSendingReset,
-                    onClick = { showForgotPasswordDialog = false }
-                ) {
-                    Text("Cancel")
+                if (forgotSuccessResult == null) {
+                    TextButton(
+                        enabled = !isSendingReset,
+                        onClick = {
+                            showForgotPasswordDialog = false
+                            forgotSuccessResult = null
+                        }
+                    ) {
+                        Text("Cancel")
+                    }
                 }
             }
         )
@@ -773,6 +868,7 @@ private fun WelcomeScreenContent(
 private fun LoginScreenContent(
     usernameInput: String,
     onUsernameChange: (String) -> Unit,
+    savedUsernames: List<String> = emptyList(),
     passwordInput: String,
     onPasswordChange: (String) -> Unit,
     showPassword: Boolean,
@@ -854,6 +950,48 @@ private fun LoginScreenContent(
                 .fillMaxWidth()
                 .testTag("login_username_input")
         )
+
+        if (savedUsernames.size > 1) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                savedUsernames.forEach { handle ->
+                    val isSelected = usernameInput.equals(handle, ignoreCase = true)
+                    SuggestionChip(
+                        onClick = { onUsernameChange(handle) },
+                        label = {
+                            Text(
+                                text = handle,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.AlternateEmail,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        colors = SuggestionChipDefaults.suggestionChipColors(
+                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            labelColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            iconContentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.testTag("saved_username_chip_${handle.removePrefix("@")}")
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 

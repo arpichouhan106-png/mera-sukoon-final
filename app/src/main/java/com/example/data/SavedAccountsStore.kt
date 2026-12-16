@@ -14,6 +14,8 @@ private const val KEY_ACTIVE_USERNAME = "active_username"
 private const val KEY_ACTIVE_EMAIL = "active_email"
 private const val KEY_LOGGED_OUT_EXPLICITLY = "logged_out_explicitly"
 private const val KEY_REGISTRATION_PENDING = "registration_pending"
+private const val KEY_SAVED_USERNAMES_SET = "saved_usernames_set"
+private const val KEY_LAST_ACTIVE_USERNAME = "last_active_username"
 
 class SavedAccountsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(ACCOUNTS_PREFS_NAME, Context.MODE_PRIVATE)
@@ -43,6 +45,48 @@ class SavedAccountsStore(context: Context) {
         prefs.edit().putBoolean(KEY_REGISTRATION_PENDING, pending).apply()
     }
 
+    fun recordActiveUsername(rawUsername: String) {
+        val clean = rawUsername.trim()
+        if (clean.isBlank()) return
+        val formatted = if (clean.startsWith("@")) clean else "@$clean"
+        val existing = prefs.getStringSet(KEY_SAVED_USERNAMES_SET, emptySet())?.toMutableSet() ?: mutableSetOf()
+        existing.add(formatted)
+        prefs.edit()
+            .putStringSet(KEY_SAVED_USERNAMES_SET, existing)
+            .putString(KEY_LAST_ACTIVE_USERNAME, formatted)
+            .apply()
+    }
+
+    fun getLastActiveUsername(): String {
+        val last = prefs.getString(KEY_LAST_ACTIVE_USERNAME, "").orEmpty()
+        if (last.isNotBlank()) return last
+        val activeU = prefs.getString(KEY_ACTIVE_USERNAME, "").orEmpty()
+        if (activeU.isNotBlank()) {
+            return if (activeU.startsWith("@")) activeU else "@$activeU"
+        }
+        val set = prefs.getStringSet(KEY_SAVED_USERNAMES_SET, emptySet()) ?: emptySet()
+        return set.firstOrNull().orEmpty()
+    }
+
+    fun getSavedUsernames(): List<String> {
+        val set = prefs.getStringSet(KEY_SAVED_USERNAMES_SET, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val last = getLastActiveUsername()
+        if (last.isNotBlank()) {
+            set.add(last)
+        }
+        readAccounts().forEach { acc ->
+            val u = acc.uniqueId.trim()
+            if (u.isNotBlank() && (u.startsWith("@") || !u.startsWith("#"))) {
+                val formatted = if (u.startsWith("@")) u else "@$u"
+                set.add(formatted)
+            }
+        }
+        return set.toList().sortedWith(
+            compareByDescending<String> { it.equals(last, ignoreCase = true) }
+                .thenBy { it.lowercase() }
+        )
+    }
+
     fun saveActiveSession(
         userId: String,
         username: String = "",
@@ -54,7 +98,12 @@ class SavedAccountsStore(context: Context) {
             .putBoolean(KEY_LOGGED_OUT_EXPLICITLY, false)
             .putBoolean(KEY_REGISTRATION_PENDING, false)
         if (username.isNotBlank()) {
-            editor.putString(KEY_ACTIVE_USERNAME, username)
+            val formatted = if (username.startsWith("@")) username else "@$username"
+            editor.putString(KEY_ACTIVE_USERNAME, formatted)
+            editor.putString(KEY_LAST_ACTIVE_USERNAME, formatted)
+            val currentSet = prefs.getStringSet(KEY_SAVED_USERNAMES_SET, emptySet())?.toMutableSet() ?: mutableSetOf()
+            currentSet.add(formatted)
+            editor.putStringSet(KEY_SAVED_USERNAMES_SET, currentSet)
         }
         if (email.isNotBlank()) {
             editor.putString(KEY_ACTIVE_EMAIL, email.trim())

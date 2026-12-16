@@ -24,7 +24,8 @@ import java.util.Locale
 data class ForgotPasswordLookupResult(
     val email: String,
     val displayEmail: String,
-    val savedUsername: String?
+    val savedUsername: String = "",
+    val message: String = ""
 )
 
 data class UsernameLookupMatch(
@@ -642,39 +643,78 @@ suspend fun sendPasswordResetForUsernameOrEmail(
     if (trimmed.isEmpty()) {
         return Result.failure(IllegalArgumentException("Please enter your @Username or registered Gmail."))
     }
+    if (db == null) {
+        return Result.failure(IllegalStateException("Database unavailable. Please try again."))
+    }
 
     val lookupResult: ForgotPasswordLookupResult = if (Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) {
         val cleanEmail = trimmed.lowercase()
         var foundUsername: String? = null
-        if (db != null) {
-            runCatching {
-                val snap = db.collection("users")
+        var resolvedEmail: String = trimmed
+
+        // 1. Fetch account from Firestore users where email == enteredEmail
+        var snap = runCatching {
+            db.collection("users")
+                .whereEqualTo("email", trimmed)
+                .limit(1)
+                .get()
+                .await()
+        }.getOrNull()
+
+        // 2. Fallback to lowercase email if enteredEmail was mixed-case
+        if ((snap == null || snap.isEmpty) && cleanEmail != trimmed) {
+            snap = runCatching {
+                db.collection("users")
                     .whereEqualTo("email", cleanEmail)
                     .limit(1)
                     .get()
                     .await()
-                val doc = snap.documents.firstOrNull()
-                val u = doc?.getString("username").orEmpty().ifBlank {
-                    doc?.getString("uniqueId").orEmpty()
-                }
-                if (u.isNotBlank()) {
-                    foundUsername = if (u.startsWith("@")) u else "@$u"
-                }
+            }.getOrNull()
+        }
+
+        val doc = snap?.documents?.firstOrNull()
+        if (doc != null) {
+            val u = doc.getString("username").orEmpty().ifBlank {
+                doc.getString("uniqueId").orEmpty().removePrefix("@").removePrefix("#")
+            }
+            if (u.isNotBlank()) {
+                foundUsername = "@$u"
+            }
+            resolvedEmail = doc.getString("email").orEmpty().ifBlank { trimmed }
+        } else {
+            // Check legacy usernames mapping for email
+            val mapDoc = runCatching {
+                db.collection("usernames")
+                    .whereEqualTo("email", cleanEmail)
+                    .limit(1)
+                    .get()
+                    .await()
+            }.getOrNull()?.documents?.firstOrNull()
+            if (mapDoc != null) {
+                foundUsername = "@${mapDoc.id}"
+                resolvedEmail = mapDoc.getString("email").orEmpty().ifBlank { trimmed }
+            } else {
+                return Result.failure(IllegalArgumentException("No registered account found with this Gmail."))
             }
         }
+
+        val usernameTag = foundUsername ?: "@user"
         ForgotPasswordLookupResult(
-            email = trimmed,
-            displayEmail = maskEmailForDisplay(trimmed),
-            savedUsername = foundUsername
+            email = resolvedEmail,
+            displayEmail = maskEmailForDisplay(resolvedEmail),
+            savedUsername = usernameTag,
+            message = "Reset link sent to your Gmail. Your Username is: $usernameTag"
         )
     } else {
         val match = lookupUserEmailByUsername(db, trimmed).getOrElse {
             return Result.failure(it)
         }
+        val usernameTag = "@${match.username}"
         ForgotPasswordLookupResult(
             email = match.email,
             displayEmail = maskEmailForDisplay(match.email),
-            savedUsername = "@${match.username}"
+            savedUsername = usernameTag,
+            message = "Reset link sent to your Gmail. Your Username is: $usernameTag"
         )
     }
 
