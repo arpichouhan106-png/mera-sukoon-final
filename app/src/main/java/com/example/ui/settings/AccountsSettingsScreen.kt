@@ -333,6 +333,7 @@ fun AccountSwitcherBottomSheet(
                             if (belongsToSameGoogle) {
                                 onSelectSameAccountProfile(acc)
                             } else {
+                                savedStore.recordActiveUsername(acc.uniqueId)
                                 onDismiss()
                                 onSwitchGoogleAccount()
                             }
@@ -414,7 +415,7 @@ fun AccountSwitcherBottomSheet(
                 ) {
                     Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Add / Switch Google Account", fontWeight = FontWeight.Bold)
+                    Text("Add Account with Another Gmail", fontWeight = FontWeight.Bold)
                 }
             }
         }

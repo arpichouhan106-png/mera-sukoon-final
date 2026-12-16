@@ -661,6 +661,10 @@ private fun AuthenticatedApp(
 
             ProfileSettingsScreen(
                 profile = myProfile,
+                currentUid = sessionKey,
+                currentAuthUid = user.uid,
+                currentEmail = user.email.orEmpty(),
+                savedAccounts = savedAccounts,
                 isGuestMode = false,
                 followers = followers,
                 following = following,
@@ -677,6 +681,15 @@ private fun AuthenticatedApp(
                 },
                 onEditProfile = {
                     navController.navigate("edit_profile")
+                },
+                onSwitchSavedAccount = { targetAccount ->
+                    viewModel.setOnline(false)
+                    onSwitchActiveProfile(targetAccount)
+                },
+                onAddAnotherGmailAccount = {
+                    viewModel.setOnline(false)
+                    onExitToLogin(null)
+                    signOutUser(credentialManager, scope, context = context)
                 },
                 onPostPhotoStory = { b64, caption, visibility, bypassQuota, onNeedAd, onDone ->
                     viewModel.postPhotoStory(b64, caption, visibility, bypassQuota, onNeedAd, onDone)

@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -55,12 +56,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.SavedAccount
 import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleGateDialog
+import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.stories.GlowingAddStoryBadge
 import com.example.ui.stories.StoryCreatorDialog
 import com.example.ui.stories.StoryPublishRequest
@@ -70,6 +74,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileSettingsScreen(
     profile: UserPublicProfile?,
+    currentUid: String = profile?.userId.orEmpty(),
+    currentAuthUid: String = "",
+    currentEmail: String = profile?.email.orEmpty(),
+    savedAccounts: List<SavedAccount> = emptyList(),
     isGuestMode: Boolean,
     followers: List<FollowConnectionItem>,
     following: List<FollowConnectionItem>,
@@ -77,6 +85,8 @@ fun ProfileSettingsScreen(
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
     onRemoveConnection: (FollowConnectionItem) -> Unit,
     onEditProfile: () -> Unit,
+    onSwitchSavedAccount: (SavedAccount) -> Unit = {},
+    onAddAnotherGmailAccount: () -> Unit = {},
     onPostPhotoStory: (
         imageBase64: String,
         caption: String,
@@ -113,7 +123,27 @@ fun ProfileSettingsScreen(
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var showStoryCreator by remember { mutableStateOf(false) }
     var showFullHdDpViewer by remember { mutableStateOf(false) }
+    var showAccountSwitcherSheet by remember { mutableStateOf(false) }
     var activeConnectionModalTitle by remember { mutableStateOf<String?>(null) }
+
+    if (showAccountSwitcherSheet) {
+        AccountSwitcherBottomSheet(
+            currentUid = currentUid,
+            currentAuthUid = currentAuthUid,
+            currentEmail = currentEmail,
+            currentProfile = profile,
+            savedAccounts = savedAccounts,
+            onSelectSameAccountProfile = { targetAccount ->
+                showAccountSwitcherSheet = false
+                onSwitchSavedAccount(targetAccount)
+            },
+            onSwitchGoogleAccount = {
+                showAccountSwitcherSheet = false
+                onAddAnotherGmailAccount()
+            },
+            onDismiss = { showAccountSwitcherSheet = false }
+        )
+    }
 
     if (showGuestGoogleDialog) {
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
@@ -220,10 +250,39 @@ fun ProfileSettingsScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "Profile",
-                        fontWeight = FontWeight.Bold
-                    )
+                    val topHandle = profile?.uniqueId?.ifBlank { "@username" } ?: "@username"
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Switch Account"
+                            ) {
+                                if (isGuestMode) {
+                                    showGuestGoogleDialog = true
+                                } else {
+                                    showAccountSwitcherSheet = true
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .testTag("profile_top_username_switcher"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = topHandle,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Switch Account",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(
