@@ -77,7 +77,13 @@ import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.ui.components.AvatarBadge
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,14 +95,16 @@ fun AccountSwitcherBottomSheet(
     savedAccounts: List<SavedAccount>,
     onSelectSameAccountProfile: (SavedAccount) -> Unit,
     onSwitchGoogleAccount: () -> Unit,
+    @Suppress("UNUSED_PARAMETER")
     onCreateLinkedProfile: (
         nickname: String,
         requestedUsername: String,
         avatarIndex: Long,
         onResult: (Result<UserPublicProfile>) -> Unit
-    ) -> Unit,
+    ) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit,
-    allowCreateNewId: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    allowCreateNewId: Boolean = false,
     allowAddGoogleAccount: Boolean = true,
     headerTitle: String = "Switch Account",
     headerSubtitle: String? = null
@@ -106,10 +114,11 @@ fun AccountSwitcherBottomSheet(
     val savedStore = remember(context) { SavedAccountsStore(context) }
 
     var remoteAccounts by remember { mutableStateOf<List<SavedAccount>>(emptyList()) }
+    var verifiedLocalAccounts by remember { mutableStateOf<List<SavedAccount>>(emptyList()) }
+    var deletedLocalUids by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoadingRemote by remember(currentEmail, currentAuthUid) { mutableStateOf(true) }
-    var showCreateDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentEmail, currentAuthUid) {
+    LaunchedEffect(currentEmail, currentAuthUid, savedAccounts) {
         isLoadingRemote = true
         val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
         val fetched = MeraSukoonRepository.fetchLinkedProfilesForGoogleAccount(
@@ -117,15 +126,13 @@ fun AccountSwitcherBottomSheet(
             email = currentEmail,
             ownerUid = currentAuthUid
         ).getOrNull().orEmpty()
-        if (fetched.isNotEmpty()) {
-            savedStore.mergeRemoteAccounts(
-                remoteProfiles = fetched,
-                fallbackEmail = currentEmail,
-                fallbackOwnerUid = currentAuthUid
-            )
-            remoteAccounts = fetched.map { profile ->
-                val profileId = profile.userId.ifBlank { profile.id }
-                SavedAccount(
+
+        val idPattern = Regex("^[a-zA-Z0-9_\\-]+$")
+        val candidateMap = LinkedHashMap<String, SavedAccount>()
+        fetched.forEach { profile ->
+            val profileId = profile.userId.ifBlank { profile.id }
+            if (profileId.isNotBlank() && idPattern.matches(profileId)) {
+                candidateMap[profileId] = SavedAccount(
                     uid = profileId,
                     isGuest = false,
                     nickname = profile.nickname.ifBlank { "Dost" },
@@ -137,12 +144,82 @@ fun AccountSwitcherBottomSheet(
                 )
             }
         }
+        savedAccounts.forEach { acc ->
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank() &&
+                idPattern.matches(acc.uid) && !candidateMap.containsKey(acc.uid)
+            ) {
+                candidateMap[acc.uid] = acc
+            }
+        }
+
+        val removedIds = mutableSetOf<String>()
+        val verifiedCandidates = if (db != null && candidateMap.isNotEmpty()) {
+            coroutineScope {
+                candidateMap.values.map { acc ->
+                    async {
+                        val snapResult = runCatching {
+                            db.collection("users").document(acc.uid).get(Source.SERVER).await()
+                        }
+                        val snap = snapResult.getOrNull()
+                        val err = snapResult.exceptionOrNull()
+                        when {
+                            snap != null && snap.exists() -> {
+                                acc.copy(
+                                    nickname = snap.getString("nickname").orEmpty().ifBlank { acc.nickname },
+                                    uniqueId = snap.getString("uniqueId").orEmpty().ifBlank { acc.uniqueId },
+                                    email = snap.getString("email").orEmpty().ifBlank { acc.email },
+                                    ownerUid = snap.getString("ownerUid").orEmpty().ifBlank { acc.ownerUid },
+                                    avatarIndex = snap.getLong("avatarIndex") ?: acc.avatarIndex,
+                                    avatarBase64 = snap.getString("avatarBase64") ?: acc.avatarBase64
+                                )
+                            }
+                            snap != null && !snap.exists() -> {
+                                removedIds.add(acc.uid)
+                                null
+                            }
+                            err is FirebaseFirestoreException &&
+                                (err.code == FirebaseFirestoreException.Code.NOT_FOUND ||
+                                    err.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) -> {
+                                removedIds.add(acc.uid)
+                                null
+                            }
+                            else -> {
+                                if (acc.uid in deletedLocalUids) null else acc
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        } else {
+            candidateMap.values.filter { it.uid !in deletedLocalUids }
+        }
+
+        removedIds.forEach { deletedId ->
+            savedStore.removeAccount(deletedId)
+        }
+        if (removedIds.isNotEmpty()) {
+            deletedLocalUids = deletedLocalUids + removedIds
+        }
+
+        val verifiedIds = verifiedCandidates.mapTo(HashSet()) { it.uid }
+        remoteAccounts = verifiedCandidates.filter { acc ->
+            fetched.any { (it.userId.ifBlank { it.id }) == acc.uid }
+        }
+        verifiedLocalAccounts = verifiedCandidates.filter { it.uid in verifiedIds }
         isLoadingRemote = false
     }
 
-    val displayAccounts = remember(savedAccounts, remoteAccounts, currentUid, currentAuthUid, currentEmail, currentProfile) {
+    val displayAccounts = remember(
+        verifiedLocalAccounts,
+        remoteAccounts,
+        deletedLocalUids,
+        currentUid,
+        currentAuthUid,
+        currentEmail,
+        currentProfile
+    ) {
         val merged = LinkedHashMap<String, SavedAccount>()
-        if (currentProfile != null && currentUid.isNotBlank()) {
+        if (currentProfile != null && currentUid.isNotBlank() && currentUid !in deletedLocalUids) {
             val activeId = currentProfile.userId.ifBlank { currentUid }
             merged[activeId] = SavedAccount(
                 uid = activeId,
@@ -156,12 +233,14 @@ fun AccountSwitcherBottomSheet(
             )
         }
         remoteAccounts.forEach { acc ->
-            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank()) {
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank() && acc.uid !in deletedLocalUids) {
                 merged[acc.uid] = acc
             }
         }
-        savedAccounts.forEach { acc ->
-            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank() && !merged.containsKey(acc.uid)) {
+        verifiedLocalAccounts.forEach { acc ->
+            if (!acc.isGuest && !acc.uid.startsWith("guest_") && acc.uid.isNotBlank() &&
+                acc.uid !in deletedLocalUids && !merged.containsKey(acc.uid)
+            ) {
                 merged[acc.uid] = acc
             }
         }
@@ -171,32 +250,6 @@ fun AccountSwitcherBottomSheet(
                     (currentAuthUid.isNotBlank() && acc.ownerUid == currentAuthUid) ||
                         (currentEmail.isNotBlank() && acc.email.equals(currentEmail, ignoreCase = true))
                 }
-        )
-    }
-
-    if (showCreateDialog) {
-        CreateLinkedUsernameDialog(
-            onCreate = { nickname, username, avatarIdx, onDone ->
-                onCreateLinkedProfile(nickname, username, avatarIdx) { res ->
-                    res.onSuccess { createdProfile ->
-                        val createdAccount = SavedAccount(
-                            uid = createdProfile.userId,
-                            isGuest = false,
-                            nickname = createdProfile.nickname,
-                            uniqueId = createdProfile.uniqueId,
-                            avatarIndex = createdProfile.avatarIndex,
-                            avatarBase64 = createdProfile.avatarBase64,
-                            email = createdProfile.email.ifBlank { currentEmail },
-                            ownerUid = createdProfile.ownerUid.ifBlank { currentAuthUid }
-                        )
-                        savedStore.upsertAccount(createdAccount)
-                        showCreateDialog = false
-                        onSelectSameAccountProfile(createdAccount)
-                    }
-                    onDone(res)
-                }
-            },
-            onDismiss = { showCreateDialog = false }
         )
     }
 
@@ -344,21 +397,6 @@ fun AccountSwitcherBottomSheet(
                             }
                         }
                     }
-                }
-            }
-
-            if (allowCreateNewId) {
-                OutlinedButton(
-                    onClick = { showCreateDialog = true },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("switcher_create_linked_id_button")
-                ) {
-                    Icon(Icons.Default.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Create New @Username ID", fontWeight = FontWeight.Bold)
                 }
             }
 

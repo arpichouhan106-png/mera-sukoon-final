@@ -80,10 +80,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.auth.hasPasswordProviderLinked
-import com.example.auth.onGoogleSignInClicked
-import com.example.auth.rememberClassicGoogleSignInLauncher
 import com.example.auth.sendForgotPasswordResetEmail
 import com.example.auth.setOrChangeAccountPassword
 import com.example.data.SavedAccount
@@ -137,7 +134,6 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val strings = remember(appLanguage) { appStringsFor(appLanguage) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -154,33 +150,6 @@ fun SettingsScreen(
     var isSavingPassword by remember { mutableStateOf(false) }
     var isSendingResetFromSettings by remember { mutableStateOf(false) }
     var passwordLinkedVersion by remember { mutableStateOf(0) }
-
-    val classicGoogleLauncher = rememberClassicGoogleSignInLauncher(
-        onAuthSuccess = { user ->
-            onGoogleAccountAuthenticated(user.uid)
-        },
-        onAuthError = { err ->
-            scope.launch { snackbarHostState.showSnackbar(err) }
-        },
-        onAuthCancelled = {}
-    )
-
-    fun launchGoogleAccountPicker() {
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = { user ->
-                onGoogleAccountAuthenticated(user.uid)
-            },
-            onAuthError = { err ->
-                scope.launch { snackbarHostState.showSnackbar(err) }
-            },
-            scope = scope,
-            onAuthCancelled = {},
-            classicSignInLauncher = classicGoogleLauncher,
-            forceAccountPicker = true
-        )
-    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -226,10 +195,12 @@ fun SettingsScreen(
                 onSwitchLinkedProfile(targetAccount)
             },
             onSwitchGoogleAccount = {
-                launchGoogleAccountPicker()
+                showAccountSwitcherSheet = false
+                onSignOut()
             },
             onCreateLinkedProfile = onCreateLinkedProfile,
-            onDismiss = { showAccountSwitcherSheet = false }
+            onDismiss = { showAccountSwitcherSheet = false },
+            allowCreateNewId = false
         )
     }
 
