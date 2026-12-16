@@ -1,5 +1,6 @@
 package com.example.ui.login
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -169,8 +170,9 @@ fun LoginScreen(
                     isLoading = false
                     signOutUser(credentialManager, scope, context = context)
                     savedAccountsStore.setRegistrationPending(false)
+                    Toast.makeText(context, "Account already exists, please Login", Toast.LENGTH_LONG).show()
                     errorMessage = "Account already exists, please Login"
-                    screenState = LoginScreenState.LOGIN
+                    screenState = LoginScreenState.WELCOME
                 },
                 onNewAccountNeedsProfile = { newUser ->
                     isLoading = false
@@ -186,8 +188,10 @@ fun LoginScreen(
                 },
                 onError = { err ->
                     isLoading = false
+                    signOutUser(credentialManager, scope, context = context)
                     savedAccountsStore.setRegistrationPending(false)
                     errorMessage = err
+                    screenState = LoginScreenState.WELCOME
                 }
             )
         },
@@ -235,8 +239,9 @@ fun LoginScreen(
                                         isLoading = false
                                         signOutUser(credentialManager, scope, context = context)
                                         savedAccountsStore.setRegistrationPending(false)
+                                        Toast.makeText(context, "Account already exists, please Login", Toast.LENGTH_LONG).show()
                                         errorMessage = "Account already exists, please Login"
-                                        screenState = LoginScreenState.LOGIN
+                                        screenState = LoginScreenState.WELCOME
                                     },
                                     onNewAccountNeedsProfile = { newUser ->
                                         isLoading = false
@@ -252,8 +257,10 @@ fun LoginScreen(
                                     },
                                     onError = { err ->
                                         isLoading = false
+                                        signOutUser(credentialManager, scope, context = context)
                                         savedAccountsStore.setRegistrationPending(false)
                                         errorMessage = err
+                                        screenState = LoginScreenState.WELCOME
                                     }
                                 )
                             },
@@ -290,6 +297,7 @@ fun LoginScreen(
                     onToggleShowPassword = { showLoginPassword = !showLoginPassword },
                     isSigningIn = isSigningIn,
                     loginError = loginError,
+                    successBanner = successBanner,
                     onBackToWelcome = {
                         screenState = LoginScreenState.WELCOME
                         loginError = null
@@ -471,9 +479,11 @@ fun LoginScreen(
                             isSendingReset = false
                             res.onSuccess { info ->
                                 showForgotPasswordDialog = false
-                                successBanner = "Password reset link ${info.displayEmail} par bhej diya gaya hai! Apna Gmail Inbox check karein."
+                                val msg = "Password reset link has been sent to your registered Gmail (${info.displayEmail})."
+                                successBanner = msg
+                                Toast.makeText(context, "Password reset link has been sent to your registered Gmail.", Toast.LENGTH_LONG).show()
                             }.onFailure { err ->
-                                forgotError = err.localizedMessage ?: "Reset email nahi bheji ja saki."
+                                forgotError = err.localizedMessage ?: "Could not send password reset link."
                             }
                         }
                     },
@@ -515,6 +525,10 @@ private fun handleGoogleVerificationAfterAuth(
         val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
         val uid = user.uid
         val email = user.email.orEmpty().trim()
+        if (email.isBlank()) {
+            onError("Verified Gmail address is missing on this Google account.")
+            return@launch
+        }
         val checkRes = checkGoogleAccountAlreadyExists(db, uid, email)
         checkRes.onSuccess { exists ->
             if (exists) {
@@ -765,6 +779,7 @@ private fun LoginScreenContent(
     onToggleShowPassword: () -> Unit,
     isSigningIn: Boolean,
     loginError: String?,
+    successBanner: String?,
     onBackToWelcome: () -> Unit,
     onForgotPasswordClick: () -> Unit,
     onLoginSubmit: () -> Unit
@@ -807,7 +822,24 @@ private fun LoginScreenContent(
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        if (!successBanner.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = successBanner,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
 
         OutlinedTextField(
             value = usernameInput,

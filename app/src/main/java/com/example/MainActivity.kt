@@ -262,6 +262,13 @@ fun AppContent(
     val savedAccounts by savedAccountsStore.savedAccounts.collectAsStateWithLifecycle()
 
     var isExplicitlyLoggedOut by remember { mutableStateOf(savedAccountsStore.isLoggedOutExplicitly()) }
+    var isAuthenticatedSession by remember {
+        mutableStateOf(
+            auth?.currentUser != null &&
+                !savedAccountsStore.isLoggedOutExplicitly() &&
+                !savedAccountsStore.isRegistrationPending()
+        )
+    }
     var activeProfileId by remember { mutableStateOf(savedAccountsStore.getActiveUserId()) }
     var loginInfoBanner by remember { mutableStateOf<String?>(null) }
     var lastObservedUserUid by remember { mutableStateOf(user?.uid) }
@@ -270,19 +277,24 @@ fun AppContent(
         guestStore.setGuestActive(false)
     }
 
-    // If an already signed-in session switches Google accounts inside the app, sync activeProfileId
+    // Sync activeProfileId only when already inside an authenticated session (never during Create New Account verification)
     LaunchedEffect(user?.uid) {
         val currentUid = user?.uid
-        if (currentUid != null && currentUid != lastObservedUserUid) {
-            if (!isExplicitlyLoggedOut) {
-                activeProfileId = currentUid
-                savedAccountsStore.saveActiveSession(currentUid, "", user?.email.orEmpty())
-            }
+        if (currentUid == null) {
+            isAuthenticatedSession = false
+        } else if (
+            currentUid != lastObservedUserUid &&
+            isAuthenticatedSession &&
+            !isExplicitlyLoggedOut &&
+            !savedAccountsStore.isRegistrationPending()
+        ) {
+            activeProfileId = currentUid
+            savedAccountsStore.saveActiveSession(currentUid, "", user?.email.orEmpty())
         }
         lastObservedUserUid = currentUid
     }
 
-    if (user == null || isExplicitlyLoggedOut) {
+    if (user == null || isExplicitlyLoggedOut || !isAuthenticatedSession) {
         LoginScreen(
             infoBanner = loginInfoBanner,
             onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
@@ -297,6 +309,7 @@ fun AppContent(
                 activeProfileId = resolvedProfileId
                 lastObservedUserUid = loggedInUser.uid
                 isExplicitlyLoggedOut = false
+                isAuthenticatedSession = true
             }
         )
     } else {
@@ -339,6 +352,7 @@ fun AppContent(
                 onExitToLogin = { banner ->
                     savedAccountsStore.markExplicitLogout()
                     isExplicitlyLoggedOut = true
+                    isAuthenticatedSession = false
                     activeProfileId = ""
                     loginInfoBanner = banner
                 }
@@ -502,22 +516,13 @@ private fun AuthenticatedApp(
     val profileSaveError by viewModel.profileSaveError.collectAsStateWithLifecycle()
 
     if (showInitialProfileSetup) {
-        val initialProfile = myProfile ?: viewModel.draftProfileForInitialSetup()
-        ProfileSetupScreen(
-            profile = initialProfile,
-            isEditingExisting = false,
-            isGuestMode = false,
-            isSaving = isSavingProfile,
-            saveErrorMessage = profileSaveError,
-            onClearSaveError = { viewModel.clearProfileSaveError() },
-            appLanguage = appLanguage,
-            onSelectLanguage = onSelectLanguage,
-            onSave = { nickname, customUsername, avatarIndex, avatarBase64, removePhoto ->
-                viewModel.saveProfile(nickname, customUsername, avatarIndex, avatarBase64, removePhoto) {}
-            },
-            onResetToDefault = { viewModel.dismissInitialProfileSetup() },
-            onSkipOrBack = { viewModel.dismissInitialProfileSetup() }
-        )
+        LaunchedEffect(Unit) {
+            onExitToLogin("Please tap 'Create New Account' to complete your profile.")
+            signOutUser(credentialManager, scope, context = context)
+        }
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
         return
     }
 
