@@ -78,7 +78,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.auth.hasPasswordProviderLinked
 import com.example.auth.sendForgotPasswordResetEmail
@@ -88,7 +87,6 @@ import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.data.languageDisplayName
 import com.example.ui.ads.RewardedVideoAdDialog
-import com.example.ui.components.AvatarBadge
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -99,11 +97,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     currentUid: String,
+    @Suppress("UNUSED_PARAMETER")
     currentAuthUid: String = "",
+    @Suppress("UNUSED_PARAMETER")
     currentEmail: String = "",
     currentProfile: UserPublicProfile?,
     @Suppress("UNUSED_PARAMETER")
     isGuestMode: Boolean = false,
+    @Suppress("UNUSED_PARAMETER")
     savedAccounts: List<SavedAccount>,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
@@ -111,18 +112,23 @@ fun SettingsScreen(
     onToggleNotifications: (Boolean) -> Unit = {},
     appLanguage: String,
     isDeletingAccount: Boolean,
+    @Suppress("UNUSED_PARAMETER")
     onOpenAccountsCenter: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER")
     onSwitchLinkedProfile: (SavedAccount) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER")
     onCreateLinkedProfile: (
         nickname: String,
         requestedUsername: String,
         avatarIndex: Long,
         onResult: (Result<UserPublicProfile>) -> Unit
     ) -> Unit = { _, _, _, _ -> },
+    @Suppress("UNUSED_PARAMETER")
     onGoogleAccountAuthenticated: (String) -> Unit = {},
     onOpenLanguageSettings: () -> Unit,
     onOpenCommunityRules: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
+    @Suppress("UNUSED_PARAMETER")
     onOpenProfile: (() -> Unit)? = null,
     hasActiveVipFrame: Boolean = false,
     onUnlockVipFrame: () -> Unit = {},
@@ -138,7 +144,6 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var showAccountSwitcherSheet by remember { mutableStateOf(false) }
     var showVipRewardAdDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var currentPasswordInput by remember { mutableStateOf("") }
@@ -180,27 +185,6 @@ fun SettingsScreen(
             isGuestMode = false,
             onConfirmDelete = onDeleteAccount,
             onDismiss = { showDeleteDialog = false }
-        )
-    }
-
-    if (showAccountSwitcherSheet) {
-        AccountSwitcherBottomSheet(
-            currentUid = currentUid,
-            currentAuthUid = currentAuthUid,
-            currentEmail = currentEmail,
-            currentProfile = currentProfile,
-            savedAccounts = savedAccounts,
-            onSelectSameAccountProfile = { targetAccount ->
-                showAccountSwitcherSheet = false
-                onSwitchLinkedProfile(targetAccount)
-            },
-            onSwitchGoogleAccount = {
-                showAccountSwitcherSheet = false
-                onSignOut()
-            },
-            onCreateLinkedProfile = onCreateLinkedProfile,
-            onDismiss = { showAccountSwitcherSheet = false },
-            allowCreateNewId = false
         )
     }
 
@@ -666,86 +650,6 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 18.dp, top = 16.dp, bottom = 6.dp)
                         )
-                        if (onOpenProfile != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_my_profile_row")
-                                    .clickable { onOpenProfile() }
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AvatarBadge(
-                                    avatarIndex = currentProfile?.avatarIndex ?: 0L,
-                                    avatarBase64 = currentProfile?.avatarBase64,
-                                    size = 44.dp,
-                                    showOnlineDot = true,
-                                    isOnline = true,
-                                    isVip = hasActiveVipFrame
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "My Profile",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${currentProfile?.nickname ?: "Dost"} • ${currentProfile?.uniqueId ?: "..."}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = "Open My Profile",
-                                    tint = MaterialTheme.colorScheme.outline
-                                )
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_accounts_center_row")
-                                .clickable { showAccountSwitcherSheet = true }
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AvatarBadge(
-                                avatarIndex = currentProfile?.avatarIndex ?: 0L,
-                                avatarBase64 = currentProfile?.avatarBase64,
-                                size = 44.dp,
-                                showOnlineDot = true,
-                                isOnline = true
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Switch Account",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${currentProfile?.nickname ?: "Dost"} (${currentProfile?.uniqueId ?: "..."}) • ${savedAccounts.size.coerceAtLeast(1)} saved",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.outline
-                            )
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
 
                         SettingsItemRow(
                             icon = Icons.Default.Password,
