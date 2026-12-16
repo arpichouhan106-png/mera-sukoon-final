@@ -218,7 +218,7 @@ class MeraSukoonRepository(
             // Returning Google user: preserve existing Nickname, Custom Username, DP, and chats!
             val existingNick = userSnap.getString("nickname").orEmpty()
             val existingUnique = userSnap.getString("uniqueId").orEmpty()
-            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }
+            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }.lowercase()
             val loginUpdates = mutableMapOf<String, Any>(
                 "online" to true,
                 "lastSeenAt" to FieldValue.serverTimestamp(),
@@ -309,7 +309,7 @@ class MeraSukoonRepository(
                 }
 
                 val defaultNickname = "Dost_${Random.nextInt(100, 999)}"
-                val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }
+                val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }.lowercase()
                 val publicPayload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "ownerUid" to authUid,
@@ -718,7 +718,7 @@ class MeraSukoonRepository(
                 null
             }
             val currentAuthUid = auth.currentUser?.uid ?: uid
-            val currentAuthEmail = auth.currentUser?.email.orEmpty().trim()
+            val currentAuthEmail = auth.currentUser?.email.orEmpty().trim().lowercase()
             val currentAuthName = auth.currentUser?.displayName.orEmpty()
 
             firestore.runTransaction { tx ->
@@ -3093,7 +3093,7 @@ class MeraSukoonRepository(
         val currentUser = auth.currentUser
             ?: return Result.failure(IllegalStateException("User not authenticated."))
         val authUid = currentUser.uid
-        val authEmail = currentUser.email.orEmpty().trim()
+        val authEmail = currentUser.email.orEmpty().trim().lowercase()
         val authName = currentUser.displayName.orEmpty()
 
         val trimmedNick = nickname.trim().take(30)

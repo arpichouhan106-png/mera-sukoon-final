@@ -229,14 +229,15 @@ suspend fun completeNewAccountRegistration(
 
     val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
         ?: return Result.failure(IllegalStateException("Google verification expired. Please try again."))
-    val googleEmail = user.email?.trim().orEmpty()
+    val rawGoogleEmail = user.email?.trim().orEmpty()
+    val googleEmail = rawGoogleEmail.lowercase()
     if (googleEmail.isBlank()) {
         return Result.failure(IllegalStateException("Verified Gmail address is missing on this Google account."))
     }
 
     return try {
         // 1. Re-verify Google UID / Gmail doesn't already exist
-        val alreadyExists = checkGoogleAccountAlreadyExists(db, user.uid, googleEmail).getOrThrow()
+        val alreadyExists = checkGoogleAccountAlreadyExists(db, user.uid, rawGoogleEmail).getOrThrow()
         if (alreadyExists) {
             return Result.failure(IllegalStateException("Account already exists, please Login"))
         }
@@ -374,7 +375,7 @@ suspend fun saveUsernameEmailMapping(
     if (key.length < 3) {
         return Result.failure(IllegalArgumentException("Username must be at least 3 characters."))
     }
-    val cleanEmail = email.trim()
+    val cleanEmail = email.trim().lowercase()
     if (cleanEmail.isBlank()) {
         return Result.failure(IllegalArgumentException("No linked Gmail found on this account."))
     }
@@ -643,88 +644,60 @@ suspend fun sendPasswordResetForUsernameOrEmail(
     if (trimmed.isEmpty()) {
         return Result.failure(IllegalArgumentException("Please enter your @Username or registered Gmail."))
     }
+
+    val successMessage =
+        "We’ve sent a secure password reset link to your Gmail. Open your inbox, tap the link to set a new password, and you’re right back in! ✨"
+    val isEmailInput = trimmed.contains("@") && trimmed.contains(".") && !trimmed.startsWith("@")
+
+    if (isEmailInput) {
+        val cleanEmail = trimmed.lowercase()
+        return try {
+            FirebaseAuth.getInstance().sendPasswordResetEmail(cleanEmail).await()
+            Result.success(
+                ForgotPasswordLookupResult(
+                    email = cleanEmail,
+                    displayEmail = maskEmailForDisplay(cleanEmail),
+                    savedUsername = "",
+                    message = successMessage
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthInvalidUserException) {
+            Result.failure(IllegalArgumentException("No registered account found with this Gmail."))
+        } catch (e: FirebaseAuthInvalidCredentialsException) {
+            Result.failure(IllegalArgumentException("Please enter a valid Gmail address."))
+        } catch (e: FirebaseAuthException) {
+            Result.failure(IllegalStateException(friendlyAuthErrorMessage(e)))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Could not send password reset link."))
+        }
+    }
+
     if (db == null) {
         return Result.failure(IllegalStateException("Database unavailable. Please try again."))
     }
 
-    val lookupResult: ForgotPasswordLookupResult = if (Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) {
-        val cleanEmail = trimmed.lowercase()
-        var foundUsername: String? = null
-        var resolvedEmail: String = trimmed
-
-        // 1. Fetch account from Firestore users where email == enteredEmail
-        var snap = runCatching {
-            db.collection("users")
-                .whereEqualTo("email", trimmed)
-                .limit(1)
-                .get()
-                .await()
-        }.getOrNull()
-
-        // 2. Fallback to lowercase email if enteredEmail was mixed-case
-        if ((snap == null || snap.isEmpty) && cleanEmail != trimmed) {
-            snap = runCatching {
-                db.collection("users")
-                    .whereEqualTo("email", cleanEmail)
-                    .limit(1)
-                    .get()
-                    .await()
-            }.getOrNull()
-        }
-
-        val doc = snap?.documents?.firstOrNull()
-        if (doc != null) {
-            val u = doc.getString("username").orEmpty().ifBlank {
-                doc.getString("uniqueId").orEmpty().removePrefix("@").removePrefix("#")
-            }
-            if (u.isNotBlank()) {
-                foundUsername = "@$u"
-            }
-            resolvedEmail = doc.getString("email").orEmpty().ifBlank { trimmed }
-        } else {
-            // Check legacy usernames mapping for email
-            val mapDoc = runCatching {
-                db.collection("usernames")
-                    .whereEqualTo("email", cleanEmail)
-                    .limit(1)
-                    .get()
-                    .await()
-            }.getOrNull()?.documents?.firstOrNull()
-            if (mapDoc != null) {
-                foundUsername = "@${mapDoc.id}"
-                resolvedEmail = mapDoc.getString("email").orEmpty().ifBlank { trimmed }
-            } else {
-                return Result.failure(IllegalArgumentException("No registered account found with this Gmail."))
-            }
-        }
-
-        val usernameTag = foundUsername ?: "@user"
-        ForgotPasswordLookupResult(
-            email = resolvedEmail,
-            displayEmail = maskEmailForDisplay(resolvedEmail),
-            savedUsername = usernameTag,
-            message = "Reset link sent to your Gmail. Your Username is: $usernameTag"
-        )
-    } else {
-        val match = lookupUserEmailByUsername(db, trimmed).getOrElse {
-            return Result.failure(it)
-        }
-        val usernameTag = "@${match.username}"
-        ForgotPasswordLookupResult(
-            email = match.email,
-            displayEmail = maskEmailForDisplay(match.email),
-            savedUsername = usernameTag,
-            message = "Reset link sent to your Gmail. Your Username is: $usernameTag"
-        )
+    val match = lookupUserEmailByUsername(db, trimmed).getOrElse {
+        return Result.failure(it)
     }
+    val cleanEmail = match.email.trim().lowercase()
+    val usernameTag = "@${match.username}"
 
     return try {
-        FirebaseAuth.getInstance().sendPasswordResetEmail(lookupResult.email).await()
-        Result.success(lookupResult)
+        FirebaseAuth.getInstance().sendPasswordResetEmail(cleanEmail).await()
+        Result.success(
+            ForgotPasswordLookupResult(
+                email = cleanEmail,
+                displayEmail = maskEmailForDisplay(cleanEmail),
+                savedUsername = usernameTag,
+                message = successMessage
+            )
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthInvalidUserException) {
-        Result.failure(IllegalArgumentException("No registered account found for this Gmail."))
+        Result.failure(IllegalArgumentException("No registered account found with this Gmail."))
     } catch (e: FirebaseAuthException) {
         Result.failure(IllegalStateException(friendlyAuthErrorMessage(e)))
     } catch (e: Exception) {

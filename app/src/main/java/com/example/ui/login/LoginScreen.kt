@@ -481,7 +481,7 @@ fun LoginScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
-                                if (!successInfo.savedUsername.isNullOrBlank()) {
+                                if (successInfo.savedUsername.isNotBlank()) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primaryContainer,
                                         shape = RoundedCornerShape(8.dp)
@@ -495,11 +495,6 @@ fun LoginScreen(
                                         )
                                     }
                                 }
-                                Text(
-                                    text = "Gmail inbox check karein aur link par click karke naya password set karein. Uske baad isi username se login karein.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                )
                             }
                         }
                     } else {
