@@ -1,5 +1,7 @@
 package com.example.ui.login
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,9 +12,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -37,22 +41,30 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.ForgotPasswordLookupResult
-import com.example.auth.findLocalSavedAccount
-import com.example.auth.lookupAccountForForgotPassword
+import com.example.auth.checkGoogleAccountAlreadyExists
+import com.example.auth.checkUsernameAvailability
+import com.example.auth.completeNewAccountRegistration
+import com.example.auth.isValidNewAccountUsername
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.rememberClassicGoogleSignInLauncher
-import com.example.auth.sendForgotPasswordResetEmailWithDetails
+import com.example.auth.sendPasswordResetForUsernameOrEmail
 import com.example.auth.signInWithUsernameAndPasswordWithProfile
 import com.example.auth.signOutUser
-import com.example.data.MeraSukoonRepository
 import com.example.data.SavedAccount
 import com.example.data.SavedAccountsStore
-import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.theme.SoftCoral
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private enum class LoginScreenState {
+    WELCOME,
+    LOGIN,
+    COMPLETE_PROFILE
+}
 
 @Composable
 fun LoginScreen(
@@ -63,292 +75,244 @@ fun LoginScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val savedAccountsStore = remember(context) { SavedAccountsStore(context) }
-    val savedAccounts by savedAccountsStore.savedAccounts.collectAsState()
 
+    var screenState by remember { mutableStateOf(LoginScreenState.WELCOME) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var localSuccessBanner by remember { mutableStateOf<String?>(null) }
-    var pendingGoogleChooser by remember { mutableStateOf<Pair<FirebaseUser, List<SavedAccount>>?>(null) }
+    var successBanner by remember { mutableStateOf<String?>(infoBanner) }
 
-    var showPasswordLoginDialog by remember { mutableStateOf(false) }
+    // Login Form State
+    var loginUsername by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
+    var showLoginPassword by remember { mutableStateOf(false) }
+    var isSigningIn by remember { mutableStateOf(false) }
+    var loginError by remember { mutableStateOf<String?>(null) }
+
+    // Complete Profile Form State (After Google Sign-In)
+    var verifiedGoogleUser by remember { mutableStateOf<FirebaseUser?>(null) }
+    var fullNameInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
-    var passwordInput by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var isSigningInWithPassword by remember { mutableStateOf(false) }
-    var passwordLoginError by remember { mutableStateOf<String?>(null) }
+    var registerPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showRegisterPassword by remember { mutableStateOf(false) }
+    var isCheckingUsername by remember { mutableStateOf(false) }
+    var usernameAvailableStatus by remember { mutableStateOf<Boolean?>(null) } // true=available, false=taken
+    var profileCreationError by remember { mutableStateOf<String?>(null) }
+    var isRegistering by remember { mutableStateOf(false) }
 
+    // Forgot Password Dialog State
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
     var forgotInput by remember { mutableStateOf("") }
-    var isLookingUpAccount by remember { mutableStateOf(false) }
-    var isSendingResetEmail by remember { mutableStateOf(false) }
-    var forgotPasswordError by remember { mutableStateOf<String?>(null) }
-    var resolvedForgotAccount by remember { mutableStateOf<ForgotPasswordLookupResult?>(null) }
+    var isSendingReset by remember { mutableStateOf(false) }
+    var forgotError by remember { mutableStateOf<String?>(null) }
 
-    fun handleGoogleAuthenticated(user: FirebaseUser) {
-        isLoading = true
-        errorMessage = null
-        scope.launch {
+    // Debounced Username Availability Checker
+    var usernameCheckJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(usernameInput) {
+        usernameCheckJob?.cancel()
+        val raw = usernameInput.trim()
+        if (raw.length < 3) {
+            usernameAvailableStatus = null
+            isCheckingUsername = false
+            return@LaunchedEffect
+        }
+        if (!isValidNewAccountUsername(raw)) {
+            usernameAvailableStatus = false
+            isCheckingUsername = false
+            return@LaunchedEffect
+        }
+        isCheckingUsername = true
+        usernameCheckJob = scope.launch {
+            delay(400L) // debounce
             val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-            val email = user.email.orEmpty().trim()
-            val remoteProfiles = MeraSukoonRepository.fetchLinkedProfilesForGoogleAccount(
-                db = db,
-                email = email,
-                ownerUid = user.uid
-            ).getOrNull().orEmpty()
-            if (remoteProfiles.isNotEmpty()) {
-                savedAccountsStore.mergeRemoteAccounts(
-                    remoteProfiles = remoteProfiles,
-                    fallbackEmail = email,
-                    fallbackOwnerUid = user.uid
-                )
-            }
-            val linkedCandidates = savedAccountsStore.getAccounts().filter { acc ->
-                !acc.isGuest && !acc.uid.startsWith("guest_") && (
-                    acc.ownerUid == user.uid ||
-                        acc.uid == user.uid ||
-                        (email.isNotBlank() && acc.email.equals(email, ignoreCase = true))
-                    )
-            }.distinctBy { it.uid }
-
-            isLoading = false
-            if (linkedCandidates.size >= 2) {
-                pendingGoogleChooser = user to linkedCandidates
-            } else {
-                val sole = linkedCandidates.firstOrNull()
-                val targetId = sole?.uid?.ifBlank { user.uid } ?: user.uid
-                val targetHandle = sole?.uniqueId?.ifBlank { null }
-                savedAccountsStore.clearExplicitLogoutFlag()
-                savedAccountsStore.saveActiveSession(targetId, targetHandle.orEmpty(), email)
-                onAuthSuccess(user, targetId, targetHandle)
+            val res = checkUsernameAvailability(db, raw)
+            isCheckingUsername = false
+            res.onSuccess { available ->
+                usernameAvailableStatus = available
+            }.onFailure {
+                usernameAvailableStatus = null
             }
         }
     }
 
-    val classicSignInLauncher = rememberClassicGoogleSignInLauncher(
-        onAuthSuccess = { user ->
-            handleGoogleAuthenticated(user)
-        },
-        onAuthError = { msg ->
-            isLoading = false
-            errorMessage = msg
-        },
-        onAuthCancelled = {
-            isLoading = false
+    // Handle back press depending on current screen state
+    BackHandler(enabled = screenState != LoginScreenState.WELCOME) {
+        if (screenState == LoginScreenState.COMPLETE_PROFILE) {
+            signOutUser(credentialManager, scope, context = context)
+            savedAccountsStore.setRegistrationPending(false)
+            verifiedGoogleUser = null
         }
-    )
+        screenState = LoginScreenState.WELCOME
+        errorMessage = null
+        loginError = null
+        profileCreationError = null
+    }
 
-    // Open Home directly if already signed in and not explicitly logged out; never auto-open Google popup
+    // Direct Home for logged-in users (never auto-popup Google sign-in)
     LaunchedEffect(Unit) {
         val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-        if (currentUser != null && !savedAccountsStore.isLoggedOutExplicitly()) {
+        if (currentUser != null && !savedAccountsStore.isLoggedOutExplicitly() && !savedAccountsStore.isRegistrationPending()) {
             val storedId = savedAccountsStore.getActiveUserId().ifBlank { currentUser.uid }
             val storedUsername = savedAccountsStore.getActiveUsername().ifBlank { null }
             onAuthSuccess(currentUser, storedId, storedUsername)
         }
     }
 
-    pendingGoogleChooser?.let { (googleUser, candidates) ->
-        val email = googleUser.email.orEmpty()
-        AccountSwitcherBottomSheet(
-            currentUid = "",
-            currentAuthUid = googleUser.uid,
-            currentEmail = email,
-            currentProfile = null,
-            savedAccounts = candidates,
-            onSelectSameAccountProfile = { chosen ->
-                pendingGoogleChooser = null
-                savedAccountsStore.clearExplicitLogoutFlag()
-                savedAccountsStore.saveActiveSession(chosen.uid, chosen.uniqueId, email)
-                onAuthSuccess(googleUser, chosen.uid, chosen.uniqueId)
-            },
-            onSwitchGoogleAccount = {
-                pendingGoogleChooser = null
-                isLoading = true
-                onGoogleSignInClicked(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onAuthSuccess = { user -> handleGoogleAuthenticated(user) },
-                    onAuthError = { msg ->
-                        isLoading = false
-                        errorMessage = msg
-                    },
-                    scope = scope,
-                    onAuthCancelled = { isLoading = false },
-                    classicSignInLauncher = classicSignInLauncher,
-                    forceAccountPicker = true
-                )
-            },
-            onCreateLinkedProfile = { nickname, requestedUsername, avatarIndex, onResult ->
-                scope.launch {
-                    val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-                    val repo = MeraSukoonRepository(db = db, isGuestMode = false)
-                    val res = repo.createLinkedProfileForCurrentAccount(
-                        nickname = nickname,
-                        requestedUsername = requestedUsername,
-                        avatarIndex = avatarIndex
-                    )
-                    onResult(res)
+    val classicSignInLauncher = rememberClassicGoogleSignInLauncher(
+        onAuthSuccess = { user ->
+            handleGoogleVerificationAfterAuth(
+                user = user,
+                credentialManager = credentialManager,
+                savedAccountsStore = savedAccountsStore,
+                scope = scope,
+                onExistingAccountFound = {
+                    isLoading = false
+                    signOutUser(credentialManager, scope, context = context)
+                    savedAccountsStore.setRegistrationPending(false)
+                    errorMessage = "Account already exists, please Login"
+                    screenState = LoginScreenState.LOGIN
+                },
+                onNewAccountNeedsProfile = { newUser ->
+                    isLoading = false
+                    verifiedGoogleUser = newUser
+                    fullNameInput = newUser.displayName.orEmpty().take(30)
+                    usernameInput = ""
+                    registerPassword = ""
+                    confirmPassword = ""
+                    usernameAvailableStatus = null
+                    profileCreationError = null
+                    savedAccountsStore.setRegistrationPending(true)
+                    screenState = LoginScreenState.COMPLETE_PROFILE
+                },
+                onError = { err ->
+                    isLoading = false
+                    savedAccountsStore.setRegistrationPending(false)
+                    errorMessage = err
                 }
-            },
-            onDismiss = {
-                pendingGoogleChooser = null
-                signOutUser(credentialManager, scope, context = context)
-            },
-            allowCreateNewId = true,
-            allowAddGoogleAccount = false,
-            headerTitle = "Apni ID Chunein",
-            headerSubtitle = if (email.isNotBlank()) {
-                "$email par multiple @username IDs mile hain. Jis ID se login karna hai uspe tap karein."
-            } else {
-                "Apni ID par tap karke chat shuru karein."
-            }
-        )
-    }
+            )
+        },
+        onAuthError = { msg ->
+            isLoading = false
+            savedAccountsStore.setRegistrationPending(false)
+            errorMessage = msg
+        },
+        onAuthCancelled = {
+            isLoading = false
+            savedAccountsStore.setRegistrationPending(false)
+        }
+    )
 
-    if (showPasswordLoginDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!isSigningInWithPassword) showPasswordLoginDialog = false
-            },
-            modifier = Modifier.testTag("username_password_login_dialog"),
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Key,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            },
-            title = {
-                Text("Login Your Account", fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Apna @Username aur password daalkar apne existing account me seedha login karein.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedTextField(
-                        value = usernameInput,
-                        onValueChange = {
-                            usernameInput = it
-                            passwordLoginError = null
-                        },
-                        label = { Text("@Username") },
-                        placeholder = { Text("@arpi_01") },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(Icons.Default.AlternateEmail, contentDescription = null)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_username_input")
-                    )
-
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = {
-                            passwordInput = it
-                            passwordLoginError = null
-                        },
-                        label = { Text("Password") },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(Icons.Default.Lock, contentDescription = null)
-                        },
-                        visualTransformation = if (showPassword) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showPassword) "Hide password" else "Show password"
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_password_input")
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            enabled = !isSigningInWithPassword,
-                            onClick = {
-                                val initialLookup = usernameInput.trim()
-                                forgotInput = initialLookup
-                                forgotPasswordError = null
-                                val localMatch = findLocalSavedAccount(savedAccounts, initialLookup)
-                                resolvedForgotAccount = if (localMatch != null && localMatch.email.isNotBlank()) {
-                                    ForgotPasswordLookupResult(
-                                        email = localMatch.email,
-                                        displayEmail = localMatch.email,
-                                        savedUsername = localMatch.uniqueId.takeIf { it.isNotBlank() }
-                                    )
-                                } else {
-                                    null
-                                }
-                                showPasswordLoginDialog = false
-                                showForgotPasswordDialog = true
-                            },
-                            modifier = Modifier.testTag("forgot_password_button")
-                        ) {
-                            Text(
-                                text = "Forgot Password?",
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-
-                    if (!passwordLoginError.isNullOrBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = passwordLoginError.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isSigningInWithPassword,
-                    onClick = {
-                        isSigningInWithPassword = true
-                        passwordLoginError = null
-                        localSuccessBanner = null
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        when (screenState) {
+            LoginScreenState.WELCOME -> {
+                WelcomeScreenContent(
+                    successBanner = successBanner,
+                    errorMessage = errorMessage,
+                    isLoading = isLoading,
+                    onOpenLogin = {
                         errorMessage = null
+                        successBanner = null
+                        screenState = LoginScreenState.LOGIN
+                    },
+                    onCreateNewAccountClick = {
+                        errorMessage = null
+                        successBanner = null
+                        isLoading = true
+                        savedAccountsStore.setRegistrationPending(true)
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = { user ->
+                                handleGoogleVerificationAfterAuth(
+                                    user = user,
+                                    credentialManager = credentialManager,
+                                    savedAccountsStore = savedAccountsStore,
+                                    scope = scope,
+                                    onExistingAccountFound = {
+                                        isLoading = false
+                                        signOutUser(credentialManager, scope, context = context)
+                                        savedAccountsStore.setRegistrationPending(false)
+                                        errorMessage = "Account already exists, please Login"
+                                        screenState = LoginScreenState.LOGIN
+                                    },
+                                    onNewAccountNeedsProfile = { newUser ->
+                                        isLoading = false
+                                        verifiedGoogleUser = newUser
+                                        fullNameInput = newUser.displayName.orEmpty().take(30)
+                                        usernameInput = ""
+                                        registerPassword = ""
+                                        confirmPassword = ""
+                                        usernameAvailableStatus = null
+                                        profileCreationError = null
+                                        savedAccountsStore.setRegistrationPending(true)
+                                        screenState = LoginScreenState.COMPLETE_PROFILE
+                                    },
+                                    onError = { err ->
+                                        isLoading = false
+                                        savedAccountsStore.setRegistrationPending(false)
+                                        errorMessage = err
+                                    }
+                                )
+                            },
+                            onAuthError = { msg ->
+                                isLoading = false
+                                savedAccountsStore.setRegistrationPending(false)
+                                errorMessage = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = {
+                                isLoading = false
+                                savedAccountsStore.setRegistrationPending(false)
+                            },
+                            classicSignInLauncher = classicSignInLauncher,
+                            forceAccountPicker = true
+                        )
+                    }
+                )
+            }
+
+            LoginScreenState.LOGIN -> {
+                LoginScreenContent(
+                    usernameInput = loginUsername,
+                    onUsernameChange = {
+                        loginUsername = it
+                        loginError = null
+                    },
+                    passwordInput = loginPassword,
+                    onPasswordChange = {
+                        loginPassword = it
+                        loginError = null
+                    },
+                    showPassword = showLoginPassword,
+                    onToggleShowPassword = { showLoginPassword = !showLoginPassword },
+                    isSigningIn = isSigningIn,
+                    loginError = loginError,
+                    onBackToWelcome = {
+                        screenState = LoginScreenState.WELCOME
+                        loginError = null
+                    },
+                    onForgotPasswordClick = {
+                        forgotInput = loginUsername
+                        forgotError = null
+                        showForgotPasswordDialog = true
+                    },
+                    onLoginSubmit = {
+                        isSigningIn = true
+                        loginError = null
                         scope.launch {
                             val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
                             val res = signInWithUsernameAndPasswordWithProfile(
                                 db = db,
-                                rawUsername = usernameInput,
-                                password = passwordInput
+                                rawUsername = loginUsername,
+                                password = loginPassword
                             )
-                            isSigningInWithPassword = false
+                            isSigningIn = false
                             res.onSuccess { loginResult ->
-                                showPasswordLoginDialog = false
                                 savedAccountsStore.clearExplicitLogoutFlag()
+                                savedAccountsStore.setRegistrationPending(false)
                                 savedAccountsStore.saveActiveSession(
                                     userId = loginResult.resolvedProfileId,
                                     username = loginResult.resolvedUsername,
@@ -360,39 +324,87 @@ fun LoginScreen(
                                     loginResult.resolvedUsername
                                 )
                             }.onFailure { err ->
-                                passwordLoginError = err.localizedMessage ?: "Login nahi ho saka."
+                                loginError = err.localizedMessage ?: "Incorrect password."
                             }
                         }
-                    },
-                    modifier = Modifier.testTag("username_password_submit_button")
-                ) {
-                    if (isSigningInWithPassword) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Text("Login", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isSigningInWithPassword,
-                    onClick = { showPasswordLoginDialog = false }
-                ) {
-                    Text("Cancel")
-                }
+                )
             }
-        )
+
+            LoginScreenState.COMPLETE_PROFILE -> {
+                CompleteProfileScreenContent(
+                    googleEmail = verifiedGoogleUser?.email.orEmpty(),
+                    fullName = fullNameInput,
+                    onFullNameChange = {
+                        fullNameInput = it
+                        profileCreationError = null
+                    },
+                    username = usernameInput,
+                    onUsernameChange = {
+                        usernameInput = it.lowercase().replace(" ", "").removePrefix("@")
+                        profileCreationError = null
+                    },
+                    isCheckingUsername = isCheckingUsername,
+                    usernameAvailableStatus = usernameAvailableStatus,
+                    password = registerPassword,
+                    onPasswordChange = {
+                        registerPassword = it
+                        profileCreationError = null
+                    },
+                    confirmPassword = confirmPassword,
+                    onConfirmPasswordChange = {
+                        confirmPassword = it
+                        profileCreationError = null
+                    },
+                    showPassword = showRegisterPassword,
+                    onToggleShowPassword = { showRegisterPassword = !showRegisterPassword },
+                    isRegistering = isRegistering,
+                    profileCreationError = profileCreationError,
+                    onBack = {
+                        signOutUser(credentialManager, scope, context = context)
+                        savedAccountsStore.setRegistrationPending(false)
+                        verifiedGoogleUser = null
+                        screenState = LoginScreenState.WELCOME
+                    },
+                    onSubmit = {
+                        isRegistering = true
+                        profileCreationError = null
+                        scope.launch {
+                            val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+                            val res = completeNewAccountRegistration(
+                                db = db,
+                                fullName = fullNameInput,
+                                rawUsername = usernameInput,
+                                password = registerPassword,
+                                confirmPassword = confirmPassword
+                            )
+                            isRegistering = false
+                            res.onSuccess { loginResult ->
+                                savedAccountsStore.clearExplicitLogoutFlag()
+                                savedAccountsStore.setRegistrationPending(false)
+                                savedAccountsStore.saveActiveSession(
+                                    userId = loginResult.resolvedProfileId,
+                                    username = loginResult.resolvedUsername,
+                                    email = loginResult.user.email.orEmpty()
+                                )
+                                onAuthSuccess(
+                                    loginResult.user,
+                                    loginResult.resolvedProfileId,
+                                    loginResult.resolvedUsername
+                                )
+                            }.onFailure { err ->
+                                profileCreationError = err.localizedMessage ?: "Account creation failed."
+                            }
+                        }
+                    }
+                )
+            }
+        }
     }
 
     if (showForgotPasswordDialog) {
         AlertDialog(
-            onDismissRequest = {
-                if (!isSendingResetEmail && !isLookingUpAccount) showForgotPasswordDialog = false
-            },
+            onDismissRequest = { if (!isSendingReset) showForgotPasswordDialog = false },
             modifier = Modifier.testTag("forgot_password_dialog"),
             icon = {
                 Icon(
@@ -412,109 +424,33 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Apna Gmail ya @Username daalein — aapka saved @Username dikhega aur Gmail par password reset link bhej diya jayega.",
+                        text = "Apna @Username ya registered Gmail daalein — aapka registered Gmail verify karke password reset link bhej diya jayega.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     OutlinedTextField(
                         value = forgotInput,
-                        onValueChange = { updated ->
-                            forgotInput = updated
-                            forgotPasswordError = null
-                            val localMatch = findLocalSavedAccount(savedAccounts, updated)
-                            resolvedForgotAccount = if (localMatch != null && localMatch.email.isNotBlank()) {
-                                ForgotPasswordLookupResult(
-                                    email = localMatch.email,
-                                    displayEmail = localMatch.email,
-                                    savedUsername = localMatch.uniqueId.takeIf { it.isNotBlank() }
-                                )
-                            } else {
-                                null
-                            }
+                        onValueChange = {
+                            forgotInput = it
+                            forgotError = null
                         },
-                        label = { Text("Gmail ya @Username") },
-                        placeholder = { Text("name@gmail.com ya @arpi_01") },
+                        label = { Text("@Username ya Gmail") },
+                        placeholder = { Text("@arpi_01 ya name@gmail.com") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("forgot_password_input")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            enabled = !isLookingUpAccount && !isSendingResetEmail && forgotInput.isNotBlank(),
-                            onClick = {
-                                isLookingUpAccount = true
-                                forgotPasswordError = null
-                                scope.launch {
-                                    val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-                                    val lookupRes = lookupAccountForForgotPassword(
-                                        db = db,
-                                        savedAccounts = savedAccounts,
-                                        rawInput = forgotInput
-                                    )
-                                    isLookingUpAccount = false
-                                    lookupRes.onSuccess { info ->
-                                        resolvedForgotAccount = info
-                                    }.onFailure { err ->
-                                        resolvedForgotAccount = null
-                                        forgotPasswordError = err.localizedMessage ?: "Account lookup failed."
-                                    }
-                                }
-                            },
-                            modifier = Modifier.testTag("forgot_password_lookup_button")
-                        ) {
-                            if (isLookingUpAccount) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            Text("Show Saved @Username")
-                        }
-                    }
-
-                    val foundInfo = resolvedForgotAccount
-                    if (foundInfo != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("forgot_password_resolved_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Saved @Username: ${foundInfo.savedUsername ?: "Device par saved nahi mila (Gmail reset link bheja jayega)"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                Text(
-                                    text = "Linked Gmail: ${foundInfo.displayEmail}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                        }
-                    }
-
-                    if (!forgotPasswordError.isNullOrBlank()) {
+                    if (!forgotError.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = forgotPasswordError.orEmpty(),
+                                text = forgotError.orEmpty(),
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(10.dp)
@@ -525,37 +461,25 @@ fun LoginScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = !isSendingResetEmail && !isLookingUpAccount,
+                    enabled = !isSendingReset && forgotInput.isNotBlank(),
                     onClick = {
-                        isSendingResetEmail = true
-                        forgotPasswordError = null
-                        errorMessage = null
+                        isSendingReset = true
+                        forgotError = null
                         scope.launch {
                             val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-                            val res = sendForgotPasswordResetEmailWithDetails(
-                                db = db,
-                                savedAccounts = savedAccounts,
-                                rawUsernameOrEmail = forgotInput
-                            )
-                            isSendingResetEmail = false
+                            val res = sendPasswordResetForUsernameOrEmail(db, forgotInput)
+                            isSendingReset = false
                             res.onSuccess { info ->
-                                resolvedForgotAccount = info
                                 showForgotPasswordDialog = false
-                                val handleNote = if (!info.savedUsername.isNullOrBlank()) {
-                                    "Saved @Username: ${info.savedUsername} — "
-                                } else {
-                                    ""
-                                }
-                                localSuccessBanner =
-                                    "${handleNote}Password reset link ${info.displayEmail} par bhej diya gaya hai! Apna Gmail Inbox / Spam folder check karein."
+                                successBanner = "Password reset link ${info.displayEmail} par bhej diya gaya hai! Apna Gmail Inbox check karein."
                             }.onFailure { err ->
-                                forgotPasswordError = err.localizedMessage ?: "Reset email nahi bheji ja saki."
+                                forgotError = err.localizedMessage ?: "Reset email nahi bheji ja saki."
                             }
                         }
                     },
                     modifier = Modifier.testTag("forgot_password_submit_button")
                 ) {
-                    if (isSendingResetEmail) {
+                    if (isSendingReset) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
@@ -568,7 +492,7 @@ fun LoginScreen(
             },
             dismissButton = {
                 TextButton(
-                    enabled = !isSendingResetEmail && !isLookingUpAccount,
+                    enabled = !isSendingReset,
                     onClick = { showForgotPasswordDialog = false }
                 ) {
                     Text("Cancel")
@@ -576,268 +500,255 @@ fun LoginScreen(
             }
         )
     }
+}
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+private fun handleGoogleVerificationAfterAuth(
+    user: FirebaseUser,
+    credentialManager: CredentialManager,
+    savedAccountsStore: SavedAccountsStore,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onExistingAccountFound: () -> Unit,
+    onNewAccountNeedsProfile: (FirebaseUser) -> Unit,
+    onError: (String) -> Unit
+) {
+    scope.launch {
+        val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+        val uid = user.uid
+        val email = user.email.orEmpty().trim()
+        val checkRes = checkGoogleAccountAlreadyExists(db, uid, email)
+        checkRes.onSuccess { exists ->
+            if (exists) {
+                onExistingAccountFound()
+            } else {
+                onNewAccountNeedsProfile(user)
+            }
+        }.onFailure { err ->
+            // If offline or check fails, protect security by denying unverified creation
+            onError(err.localizedMessage ?: "Failed to verify account. Please try again.")
+        }
+    }
+}
+
+@Composable
+private fun WelcomeScreenContent(
+    successBanner: String?,
+    errorMessage: String?,
+    isLoading: Boolean,
+    onOpenLogin: () -> Unit,
+    onCreateNewAccountClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxWidth()
+                .height(280.dp)
         ) {
-            // Full-bleed edge-to-edge top hero artwork (extends cleanly behind status bar)
+            Image(
+                painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
+                contentDescription = "Mera Sukoon evening chai atmosphere",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(265.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
-                    contentDescription = "Mera Sukoon evening chai atmosphere",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.25f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.72f)
-                                )
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.75f)
                             )
                         )
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 22.dp)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Text(
-                            text = "Sukoon Bhara Adda ✨",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Mera Sukoon - Chat & Dost",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 24.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.opacityCompat(0.9f),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
                     Text(
-                        text = "Chai, GupShup aur Dil Ki Baat",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.92f)
+                        text = "Sukoon Bhara Adda ✨",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Mera Sukoon - Chat & Dost",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Chai, GupShup aur Dil Ki Baat",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.92f)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .weight(1f, fill = true)
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (!successBanner.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp)
+                ) {
+                    Text(
+                        text = successBanner,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(14.dp),
+                        textAlign = TextAlign.Center
                     )
                 }
             }
 
-            // Full-screen edge-to-edge body content
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .weight(1f, fill = true)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.opacityCompat(0.45f),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val effectiveBanner = localSuccessBanner ?: infoBanner
-                if (!effectiveBanner.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(14.dp),
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 14.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
                         Text(
-                            text = effectiveBanner,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            text = "100% Privacy-First Chat",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Aapki real email kisi ko nahi dikhegi. Safe @Username aur password se chat karein.",
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(14.dp),
-                            textAlign = TextAlign.Center
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+            }
 
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(16.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shield,
-                                contentDescription = "Privacy protected",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column {
-                            Text(
-                                text = "100% Privacy-First Chat",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Aapki real email aur Google naam kisi ko nahi dikhega. Login par apna Custom @Username chunein.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(14.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f, fill = true))
+            Spacer(modifier = Modifier.height(24.dp))
+
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Verifying with Google...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                // Strict 2-button system: Login and Create New Account
+                Button(
+                    onClick = onOpenLogin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("welcome_login_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Key,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Login",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                OutlinedButton(
+                    onClick = onCreateNewAccountClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("welcome_create_account_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 ) {
-                    FeaturePill(
-                        icon = Icons.Default.Lock,
-                        label = "Hidden Email",
-                        modifier = Modifier.weight(1f)
-                    )
-                    FeaturePill(
-                        icon = Icons.Default.AlternateEmail,
-                        label = "Custom @Username",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(14.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f, fill = true))
-                Spacer(modifier = Modifier.height(24.dp))
-
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Signing in safely...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
+                        text = "G",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = SoftCoral
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                } else {
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = { user ->
-                                    handleGoogleAuthenticated(user)
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = {
-                                    isLoading = false
-                                },
-                                classicSignInLauncher = classicSignInLauncher
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("google_signin_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) {
-                        Text(
-                            text = "G",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = SoftCoral
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Continue with Google",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedButton(
-                        onClick = {
-                            passwordLoginError = null
-                            passwordInput = ""
-                            showPassword = false
-                            showPasswordLoginDialog = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("username_password_login_open_button"),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Key,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Login Your Account",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Create New Account",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -845,34 +756,378 @@ fun LoginScreen(
 }
 
 @Composable
-private fun FeaturePill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    modifier: Modifier = Modifier
+private fun LoginScreenContent(
+    usernameInput: String,
+    onUsernameChange: (String) -> Unit,
+    passwordInput: String,
+    onPasswordChange: (String) -> Unit,
+    showPassword: Boolean,
+    onToggleShowPassword: () -> Unit,
+    isSigningIn: Boolean,
+    loginError: String?,
+    onBackToWelcome: () -> Unit,
+    onForgotPasswordClick: () -> Unit,
+    onLoginSubmit: () -> Unit
 ) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+        Spacer(modifier = Modifier.height(30.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = CircleShape,
+            modifier = Modifier.size(72.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Key,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = "Welcome Back",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Apna @Username aur password daalkar login karein",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(32.dp))
+
+        OutlinedTextField(
+            value = usernameInput,
+            onValueChange = onUsernameChange,
+            label = { Text("@Username") },
+            placeholder = { Text("@arpi_01") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Default.AlternateEmail, contentDescription = null)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("login_username_input")
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedTextField(
+            value = passwordInput,
+            onValueChange = onPasswordChange,
+            label = { Text("Password") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Default.Lock, contentDescription = null)
+            },
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = onToggleShowPassword) {
+                    Icon(
+                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = null
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("login_password_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(
+                onClick = onForgotPasswordClick,
+                modifier = Modifier.testTag("login_forgot_password_button")
+            ) {
+                Text(
+                    text = "Forgot Password?",
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        if (!loginError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = loginError,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(32.dp))
+
+        Button(
+            enabled = !isSigningIn && usernameInput.isNotBlank() && passwordInput.isNotBlank(),
+            onClick = onLoginSubmit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("login_submit_button"),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            if (isSigningIn) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+            }
+            Text("Login", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        TextButton(
+            enabled = !isSigningIn,
+            onClick = onBackToWelcome,
+            modifier = Modifier.testTag("login_back_to_welcome_button")
+        ) {
+            Text("Back to Welcome")
         }
     }
 }
+
+@Composable
+private fun CompleteProfileScreenContent(
+    googleEmail: String,
+    fullName: String,
+    onFullNameChange: (String) -> Unit,
+    username: String,
+    onUsernameChange: (String) -> Unit,
+    isCheckingUsername: Boolean,
+    usernameAvailableStatus: Boolean?,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    confirmPassword: String,
+    onConfirmPasswordChange: (String) -> Unit,
+    showPassword: Boolean,
+    onToggleShowPassword: () -> Unit,
+    isRegistering: Boolean,
+    profileCreationError: String?,
+    onBack: () -> Unit,
+    onSubmit: () -> Unit
+) {
+    val isValidForm = fullName.trim().length >= 2 &&
+        isValidNewAccountUsername(username) &&
+        usernameAvailableStatus == true &&
+        password.length >= 6 &&
+        password == confirmPassword
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Complete Your Profile ✨",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Verified Gmail: $googleEmail\nApna Full Name, unique @Username aur password set karein.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        OutlinedTextField(
+            value = fullName,
+            onValueChange = onFullNameChange,
+            label = { Text("Full Name (Display Name)") },
+            placeholder = { Text("Alice Verma") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Default.Person, contentDescription = null)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("register_fullname_input")
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedTextField(
+            value = username,
+            onValueChange = onUsernameChange,
+            label = { Text("Unique @Username") },
+            placeholder = { Text("arpi_01") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Default.AlternateEmail, contentDescription = null)
+            },
+            trailingIcon = {
+                if (isCheckingUsername) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else if (usernameAvailableStatus == true) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Available",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("register_username_input")
+        )
+
+        if (username.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            val helperText = when {
+                !isValidNewAccountUsername(username) -> "Username must be 3–24 lowercase letters, numbers, or underscores without spaces."
+                isCheckingUsername -> "Checking availability..."
+                usernameAvailableStatus == true -> "Username @$username is available! 🎉"
+                usernameAvailableStatus == false -> "Username @$username is already taken or invalid."
+                else -> ""
+            }
+            val helperColor = if (usernameAvailableStatus == true) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.error
+            }
+            Text(
+                text = helperText,
+                style = MaterialTheme.typography.bodySmall,
+                color = helperColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = onPasswordChange,
+            label = { Text("Password (min 6 characters)") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Default.Lock, contentDescription = null)
+            },
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = onToggleShowPassword) {
+                    Icon(
+                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = null
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("register_password_input")
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = onConfirmPasswordChange,
+            label = { Text("Confirm Password") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Default.Lock, contentDescription = null)
+            },
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("register_confirm_password_input")
+        )
+
+        if (!profileCreationError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = profileCreationError,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        Button(
+            enabled = !isRegistering && isValidForm,
+            onClick = onSubmit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("register_submit_button"),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            if (isRegistering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+            }
+            Text("Create Account & Start Chatting", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        TextButton(
+            enabled = !isRegistering,
+            onClick = onBack,
+            modifier = Modifier.testTag("register_back_button")
+        ) {
+            Text("Cancel / Back to Welcome")
+        }
+    }
+}
+
+@Composable
+private fun Color.opacityCompat(alpha: Float): Color = this.copy(alpha = alpha)

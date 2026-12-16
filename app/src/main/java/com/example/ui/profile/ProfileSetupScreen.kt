@@ -590,7 +590,7 @@ fun ProfileSetupScreen(
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Remove Nickname & DP (Guest Mode)", color = MaterialTheme.colorScheme.outline)
+                            Text("Reset Profile to Default", color = MaterialTheme.colorScheme.outline)
                         }
                     } else {
                         TextButton(

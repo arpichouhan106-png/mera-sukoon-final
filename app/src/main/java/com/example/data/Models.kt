@@ -31,11 +31,14 @@ enum class ConnectionStatus {
 @IgnoreExtraProperties
 data class UserPublicProfile(
     @DocumentId val id: String = "",
+    val uid: String = "",
     val userId: String = "",
     val ownerUid: String = "",
     val email: String = "",
+    val name: String = "",
     val nickname: String = "",
     val nicknameLower: String = "",
+    val username: String = "",
     val uniqueId: String = "",
     val usernameLower: String = "",
     val avatarIndex: Long = 0L,

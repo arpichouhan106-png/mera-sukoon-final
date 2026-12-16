@@ -949,3 +949,39 @@ test("Multi-ID linked profiles under same Google account work seamlessly while b
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_SUB_UID).delete());
 });
 
+test("Strict 2-button registration saves uid/name/username and unauthenticated login query enforces limit(1)", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      userId: ALICE_UID,
+      ownerUid: ALICE_UID,
+      email: "alice@gmail.com",
+      name: "Alice Verma",
+      nickname: "Alice Verma",
+      nicknameLower: "alice verma",
+      username: "alice_v",
+      uniqueId: "@alice_v",
+      usernameLower: "alice_v",
+      avatarIndex: 0,
+      online: true,
+      lastSeenAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Unauthenticated login/reset lookup with exact limit(1) succeeds
+  await assertSucceeds(
+    unauthDb.collection("users").where("username", "==", "alice_v").limit(1).get()
+  );
+
+  // Unauthenticated bulk listing or unfiltered collection scan still fails
+  await assertFails(unauthDb.collection("users").limit(25).get());
+  await assertFails(unauthDb.collection("users").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+});
+

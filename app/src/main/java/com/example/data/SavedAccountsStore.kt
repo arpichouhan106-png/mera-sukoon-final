@@ -13,6 +13,7 @@ private const val KEY_ACTIVE_USER_ID = "active_user_id"
 private const val KEY_ACTIVE_USERNAME = "active_username"
 private const val KEY_ACTIVE_EMAIL = "active_email"
 private const val KEY_LOGGED_OUT_EXPLICITLY = "logged_out_explicitly"
+private const val KEY_REGISTRATION_PENDING = "registration_pending"
 
 class SavedAccountsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(ACCOUNTS_PREFS_NAME, Context.MODE_PRIVATE)
@@ -36,6 +37,12 @@ class SavedAccountsStore(context: Context) {
 
     fun isLoggedOutExplicitly(): Boolean = prefs.getBoolean(KEY_LOGGED_OUT_EXPLICITLY, false)
 
+    fun isRegistrationPending(): Boolean = prefs.getBoolean(KEY_REGISTRATION_PENDING, false)
+
+    fun setRegistrationPending(pending: Boolean) {
+        prefs.edit().putBoolean(KEY_REGISTRATION_PENDING, pending).apply()
+    }
+
     fun saveActiveSession(
         userId: String,
         username: String = "",
@@ -45,6 +52,7 @@ class SavedAccountsStore(context: Context) {
         val editor = prefs.edit()
             .putString(KEY_ACTIVE_USER_ID, userId)
             .putBoolean(KEY_LOGGED_OUT_EXPLICITLY, false)
+            .putBoolean(KEY_REGISTRATION_PENDING, false)
         if (username.isNotBlank()) {
             editor.putString(KEY_ACTIVE_USERNAME, username)
         }
@@ -67,6 +75,7 @@ class SavedAccountsStore(context: Context) {
             .remove(KEY_ACTIVE_USERNAME)
             .remove(KEY_ACTIVE_EMAIL)
             .putBoolean(KEY_LOGGED_OUT_EXPLICITLY, true)
+            .putBoolean(KEY_REGISTRATION_PENDING, false)
             .apply()
         _activeUserId.value = ""
         _loggedOutExplicitly.value = true

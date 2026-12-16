@@ -224,17 +224,29 @@ class MeraSukoonRepository(
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (userSnap.getString("uid").isNullOrBlank()) {
+                loginUpdates["uid"] = uid
+            }
             if (userSnap.getString("ownerUid").isNullOrBlank()) {
                 loginUpdates["ownerUid"] = authUid
             }
             if (userSnap.getString("email").isNullOrBlank() && cleanEmail.isNotBlank()) {
                 loginUpdates["email"] = cleanEmail.take(200)
             }
+            if (userSnap.getString("name").isNullOrBlank() && existingNick.length >= 2) {
+                loginUpdates["name"] = existingNick.trim().take(30)
+            }
             if (userSnap.getString("nicknameLower").isNullOrBlank() && existingNick.length >= 2) {
                 loginUpdates["nicknameLower"] = existingNick.trim().lowercase()
             }
-            if (userSnap.getString("usernameLower").isNullOrBlank() && existingUnique.isNotBlank()) {
-                loginUpdates["usernameLower"] = existingUnique.removePrefix("@").removePrefix("#").lowercase()
+            if (existingUnique.isNotBlank()) {
+                val cleanLower = existingUnique.removePrefix("@").removePrefix("#").lowercase()
+                if (userSnap.getString("usernameLower").isNullOrBlank()) {
+                    loginUpdates["usernameLower"] = cleanLower
+                }
+                if (existingUnique.startsWith("@") && userSnap.getString("username").isNullOrBlank()) {
+                    loginUpdates["username"] = cleanLower
+                }
             }
             userRef.update(loginUpdates).await()
 
@@ -723,11 +735,14 @@ class MeraSukoonRepository(
 
                 if (!existingUserSnap.exists()) {
                     val createPayload = mutableMapOf<String, Any>(
+                        "uid" to uid,
                         "userId" to uid,
                         "ownerUid" to currentAuthUid,
+                        "name" to trimmed,
                         "nickname" to trimmed,
                         "nicknameLower" to trimmed.lowercase(),
                         "uniqueId" to targetDisplayId,
+                        "username" to targetLowerKey,
                         "usernameLower" to targetLowerKey,
                         "avatarIndex" to avatarIndex,
                         "online" to true,
@@ -744,13 +759,18 @@ class MeraSukoonRepository(
                     tx.set(userRef, createPayload)
                 } else {
                     val userUpdates = mutableMapOf<String, Any>(
+                        "name" to trimmed,
                         "nickname" to trimmed,
                         "nicknameLower" to trimmed.lowercase(),
                         "uniqueId" to targetDisplayId,
+                        "username" to targetLowerKey,
                         "usernameLower" to targetLowerKey,
                         "avatarIndex" to avatarIndex,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (existingUserSnap.getString("uid").isNullOrBlank()) {
+                        userUpdates["uid"] = uid
+                    }
                     if (existingUserSnap.getString("ownerUid").isNullOrBlank()) {
                         userUpdates["ownerUid"] = currentAuthUid
                     }
@@ -3125,11 +3145,14 @@ class MeraSukoonRepository(
                     )
                 }
                 val createPayload = mutableMapOf<String, Any>(
+                    "uid" to newProfileId,
                     "userId" to newProfileId,
                     "ownerUid" to authUid,
+                    "name" to trimmedNick,
                     "nickname" to trimmedNick,
                     "nicknameLower" to trimmedNick.lowercase(),
                     "uniqueId" to targetDisplayId,
+                    "username" to targetLowerKey,
                     "usernameLower" to targetLowerKey,
                     "avatarIndex" to avatarIndex,
                     "online" to true,

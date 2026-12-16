@@ -103,11 +103,14 @@ service cloud.firestore {
     // --- VALIDATION BLUEPRINTS ---
     function isValidUserPublicProfile(data, uid) {
       return data.userId is string && data.userId == uid &&
+             (!('uid' in data) || (data.uid is string && data.uid == uid)) &&
              (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128)) &&
              (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('name' in data) || (data.name is string && data.name.size() >= 2 && data.name.size() <= 30)) &&
              data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 30 &&
              isValidUniqueId(data.uniqueId) &&
              (!('nicknameLower' in data) || (data.nicknameLower is string && data.nicknameLower.size() >= 2 && data.nicknameLower.size() <= 30)) &&
+             (!('username' in data) || (data.username is string && data.username.matches('^[a-z0-9_]{3,24}$'))) &&
              (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24)) &&
              data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 6 &&
              data.online is bool &&
@@ -235,10 +238,10 @@ service cloud.firestore {
 
     // --- COLLECTION RULES ---
 
-    // 1. Public user profiles (linked IDs may store ownerUid & verified email for multi-ID switching)
+    // 1. Public user profiles (linked IDs may store ownerUid & verified email for multi-ID switching; limit(1) supports unauthenticated @username lookup at Login)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && request.query.limit <= 100;
+      allow list: if (isSignedIn() && request.query.limit <= 100) || request.query.limit == 1;
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -255,13 +258,14 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'ownerUid', 'email', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
                        isOwnerOfProfile(userId) &&
                        incoming().userId == existing().userId &&
+                       (!('uid' in existing()) || !('uid' in incoming()) || incoming().uid == existing().uid) &&
                        incoming().createdAt == existing().createdAt &&
                        (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
                        (!('ownerUid' in incoming()) || ('ownerUid' in existing()) || incoming().ownerUid == request.auth.uid) &&
@@ -274,7 +278,7 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        isValidUserPublicProfile(incoming(), userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'email', 'nickname', 'nicknameLower', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'lastSeenAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && isOwnerOfProfile(userId);
 
