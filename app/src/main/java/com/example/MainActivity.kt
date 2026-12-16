@@ -289,7 +289,7 @@ fun AppContent(
             !savedAccountsStore.isRegistrationPending()
         ) {
             activeProfileId = currentUid
-            savedAccountsStore.saveActiveSession(currentUid, "", user?.email.orEmpty())
+            savedAccountsStore.saveActiveSession(currentUid, "", user.email.orEmpty())
         }
         lastObservedUserUid = currentUid
     }
