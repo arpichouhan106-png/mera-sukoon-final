@@ -2418,6 +2418,9 @@ class MeraSukoonRepository(
         musicAudioBase64: String? = null,
         musicStartMs: Long = 0L,
         musicDurationMs: Long = 0L,
+        musicShowLyrics: Boolean = false,
+        musicLyricsText: String? = null,
+        musicFontStyle: String = "POETIC_ITALIC",
         overlayText: String? = null,
         overlayTextColor: Long = 0xFFFFFFFFL,
         overlayTextFont: String = "CLASSIC_SANS",
@@ -2504,6 +2507,9 @@ class MeraSukoonRepository(
                 musicAudioBase64 = safeMusicAudio,
                 musicStartMs = musicStartMs.coerceIn(0L, 3_600_000L),
                 musicDurationMs = musicDurationMs.coerceIn(0L, 30_000L),
+                musicShowLyrics = musicShowLyrics,
+                musicLyricsText = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() },
+                musicFontStyle = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" },
                 overlayText = cleanOverlay,
                 overlayTextColor = overlayTextColor,
                 overlayTextFont = cleanFont,
@@ -2577,6 +2583,11 @@ class MeraSukoonRepository(
                 if (!safeMusicAudio.isNullOrBlank()) payload["musicAudioBase64"] = safeMusicAudio
                 if (musicStartMs > 0L) payload["musicStartMs"] = musicStartMs.coerceIn(0L, 3_600_000L)
                 if (musicDurationMs > 0L) payload["musicDurationMs"] = musicDurationMs.coerceIn(0L, 30_000L)
+                val cleanLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
+                payload["musicShowLyrics"] = musicShowLyrics && cleanLyrics != null
+                if (cleanLyrics != null) payload["musicLyricsText"] = cleanLyrics
+                val cleanMusicFont = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" }
+                payload["musicFontStyle"] = cleanMusicFont
             }
             if (!cleanOverlay.isNullOrBlank()) {
                 payload["overlayText"] = cleanOverlay
@@ -2749,7 +2760,10 @@ class MeraSukoonRepository(
         musicUrl: String? = null,
         musicAudioBase64: String? = null,
         musicStartMs: Long = 0L,
-        musicDurationMs: Long = 15_000L
+        musicDurationMs: Long = 15_000L,
+        musicShowLyrics: Boolean = false,
+        musicLyricsText: String? = null,
+        musicFontStyle: String = "POETIC_ITALIC"
     ): Result<String> {
         val trimmed = rawText.trim()
         if (trimmed.length < 2 || trimmed.length > 600) {
@@ -2775,6 +2789,9 @@ class MeraSukoonRepository(
         val cleanMusicAudioBase64 = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 450_000 }
         val cleanMusicStart = musicStartMs.coerceIn(0L, 3_600_000L)
         val cleanMusicDur = musicDurationMs.coerceIn(3_000L, 30_000L)
+        val cleanMusicLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
+        val cleanMusicShowLyrics = musicShowLyrics && cleanMusicLyrics != null
+        val cleanMusicFont = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" }
 
         val nowMs = System.currentTimeMillis()
         val confessionId = UUID.randomUUID().toString()
@@ -2799,6 +2816,9 @@ class MeraSukoonRepository(
                 musicAudioBase64 = cleanMusicAudioBase64,
                 musicStartMs = cleanMusicStart,
                 musicDurationMs = cleanMusicDur,
+                musicShowLyrics = cleanMusicShowLyrics,
+                musicLyricsText = cleanMusicLyrics,
+                musicFontStyle = cleanMusicFont,
                 goldHighlightUntilMs = 0L,
                 createdAtMs = nowMs,
                 createdAt = Timestamp.now()
@@ -2834,6 +2854,9 @@ class MeraSukoonRepository(
                 if (cleanMusicAudioBase64 != null) payload["musicAudioBase64"] = cleanMusicAudioBase64
                 payload["musicStartMs"] = cleanMusicStart
                 payload["musicDurationMs"] = cleanMusicDur
+                payload["musicShowLyrics"] = cleanMusicShowLyrics
+                if (cleanMusicLyrics != null) payload["musicLyricsText"] = cleanMusicLyrics
+                payload["musicFontStyle"] = cleanMusicFont
             }
             requireDb().collection("confessions").document(confessionId).set(payload).await()
             Result.success(confessionId)

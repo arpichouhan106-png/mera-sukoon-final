@@ -42,6 +42,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import com.example.ui.stories.AlbumCoverArt
+import com.example.ui.stories.MusicLyricFontStyle
 import com.example.ui.stories.StoryMusicPickerSheet
 import com.example.ui.stories.StoryMusicSelection
 import com.example.ui.stories.prefetchDefaultItunesSongs
@@ -217,7 +218,23 @@ fun DilKiBaatComposerDialog(
                             modifier = Modifier.padding(vertical = 6.dp)
                         )
 
-                        if (selectedMusic != null) {
+                        selectedMusic?.let { music ->
+                            if (music.showLyrics && !music.lyricsText.isNullOrBlank()) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.36f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = music.lyricsText,
+                                        style = MusicLyricFontStyle.fromId(music.fontStyle).toTextStyle(13f),
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -226,9 +243,9 @@ fun DilKiBaatComposerDialog(
                                     .background(Color.Black.copy(alpha = 0.35f))
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                AlbumCoverArt(coverUrl = selectedMusic?.coverUrl, size = 24.dp)
+                                AlbumCoverArt(coverUrl = music.coverUrl, size = 24.dp)
                                 Text(
-                                    text = "${selectedMusic?.title} • ${selectedMusic?.artist}",
+                                    text = "${music.title} • ${music.artist}",
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     maxLines = 1,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,12 +27,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.DilKiBaatPost
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.RewardedVideoAdDialog
+import com.example.ui.stories.MusicLyricFontStyle
 import com.example.ui.stories.StoryAudioPlayerController
+import kotlin.math.abs
 
 @Composable
 fun DilKiBaatTab(
@@ -39,24 +45,94 @@ fun DilKiBaatTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val confessionsState by viewModel.confessions.collectAsState()
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
     @Suppress("UNUSED_VARIABLE")
     val privData = (privateInfoState as? UiState.Success)?.data
 
-    // Single wall audio controller so at most 1 confession card plays music at a time
+    // Auto-playing background music controller for the currently centered confession card
     val wallAudioPlayer = remember { StoryAudioPlayerController(context) }
-    var playingPostId by remember { mutableStateOf<String?>(null) }
-    var isWallAudioPaused by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    var isLifecycleActive by remember { mutableStateOf(true) }
 
-    DisposableEffect(Unit) {
-        onDispose { wallAudioPlayer.stop() }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isLifecycleActive = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isLifecycleActive = false
+                    wallAudioPlayer.stop()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            wallAudioPlayer.stop()
+        }
     }
 
     var showComposer by remember { mutableStateOf(false) }
     var rewardAdTitle by remember { mutableStateOf("") }
     var rewardAutoComplete by remember { mutableStateOf(false) }
     var pendingRewardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val postsList = (confessionsState as? UiState.Success)?.data.orEmpty()
+    val postsById = remember(postsList) { postsList.associateBy { it.id } }
+
+    // Determine the visible confession card closest to the vertical center of the viewport
+    val activeMusicPost by remember(postsById, showComposer, pendingRewardAction, isLifecycleActive) {
+        derivedStateOf {
+            if (!isLifecycleActive || showComposer || pendingRewardAction != null || postsById.isEmpty()) {
+                return@derivedStateOf null
+            }
+            val layoutInfo = listState.layoutInfo
+            val viewportStart = layoutInfo.viewportStartOffset
+            val viewportEnd = layoutInfo.viewportEndOffset
+            if (viewportEnd <= viewportStart) return@derivedStateOf null
+            val viewportCenter = (viewportStart + viewportEnd) / 2
+
+            val centeredItem = layoutInfo.visibleItemsInfo
+                .asSequence()
+                .filter { item ->
+                    val key = item.key as? String ?: return@filter false
+                    val postExists = key in postsById
+                    val itemEnd = item.offset + item.size
+                    val overlapsViewport = itemEnd > viewportStart && item.offset < viewportEnd
+                    postExists && overlapsViewport
+                }
+                .minByOrNull { item ->
+                    val itemCenter = item.offset + item.size / 2
+                    abs(itemCenter - viewportCenter)
+                }
+
+            val post = (centeredItem?.key as? String)?.let { postsById[it] }
+            if (post != null && post.hasMusic()) post else null
+        }
+    }
+
+    LaunchedEffect(
+        activeMusicPost?.id,
+        activeMusicPost?.musicUrl,
+        activeMusicPost?.musicAudioBase64,
+        activeMusicPost?.musicStartMs,
+        activeMusicPost?.musicDurationMs
+    ) {
+        val post = activeMusicPost
+        if (post != null && post.hasMusic()) {
+            wallAudioPlayer.start(
+                streamUrl = post.musicUrl,
+                audioBase64 = post.musicAudioBase64,
+                startMs = post.musicStartMs,
+                durationMs = post.musicDurationMs.coerceIn(3_000L, 30_000L),
+                muted = false
+            )
+        } else {
+            wallAudioPlayer.stop()
+        }
+    }
 
     if (showComposer) {
         DilKiBaatComposerDialog(
@@ -77,6 +153,9 @@ fun DilKiBaatTab(
                     musicAudioBase64 = music?.audioBase64,
                     musicStartMs = music?.startMs ?: 0L,
                     musicDurationMs = music?.durationMs ?: 15_000L,
+                    musicShowLyrics = music?.showLyrics ?: false,
+                    musicLyricsText = music?.lyricsText,
+                    musicFontStyle = music?.fontStyle ?: "POETIC_ITALIC",
                     bypassDailyQuota = false,
                     onNeedRewardAd = {
                         rewardAdTitle = "Publishing your Dil Ki Baat ✨"
@@ -98,6 +177,9 @@ fun DilKiBaatTab(
                                 musicAudioBase64 = music?.audioBase64,
                                 musicStartMs = music?.startMs ?: 0L,
                                 musicDurationMs = music?.durationMs ?: 15_000L,
+                                musicShowLyrics = music?.showLyrics ?: false,
+                                musicLyricsText = music?.lyricsText,
+                                musicFontStyle = music?.fontStyle ?: "POETIC_ITALIC",
                                 bypassDailyQuota = true,
                                 onNeedRewardAd = {},
                                 onPosted = onSuccess
@@ -128,6 +210,7 @@ fun DilKiBaatTab(
             .background(MaterialTheme.colorScheme.background)
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -135,7 +218,7 @@ fun DilKiBaatTab(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(vertical = 14.dp)
         ) {
-            item {
+            item(key = "dil_ki_baat_header") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
@@ -175,7 +258,6 @@ fun DilKiBaatTab(
                         Button(
                             onClick = {
                                 wallAudioPlayer.stop()
-                                playingPostId = null
                                 showComposer = true
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -236,29 +318,9 @@ fun DilKiBaatTab(
                         }
                     } else {
                         items(state.data, key = { it.id }) { post ->
-                            val isCardPlaying = playingPostId == post.id && !isWallAudioPaused
                             ConfessionCard(
                                 post = post,
-                                currentUserId = viewModel.currentUserId,
-                                isOwner = viewModel.isOwner,
-                                isMusicPlaying = isCardPlaying,
-                                onToggleMusic = {
-                                    if (playingPostId == post.id) {
-                                        val nextPaused = !isWallAudioPaused
-                                        isWallAudioPaused = nextPaused
-                                        wallAudioPlayer.setPaused(nextPaused)
-                                    } else {
-                                        playingPostId = post.id
-                                        isWallAudioPaused = false
-                                        wallAudioPlayer.start(
-                                            streamUrl = post.musicUrl,
-                                            audioBase64 = post.musicAudioBase64,
-                                            startMs = post.musicStartMs,
-                                            durationMs = post.musicDurationMs.coerceIn(3_000L, 30_000L),
-                                            muted = false
-                                        )
-                                    }
-                                },
+                                currentUid = viewModel.currentUserId,
                                 onToggleReaction = { type -> viewModel.toggleConfessionReaction(post, type) },
                                 onGoldHighlightClick = {
                                     rewardAdTitle = "Watch 1 Ad to Highlight Your Post in Gold for 2 Hours"
@@ -266,9 +328,8 @@ fun DilKiBaatTab(
                                     pendingRewardAction = { viewModel.highlightConfessionGold(post.id) }
                                 },
                                 onDeleteClick = {
-                                    if (playingPostId == post.id) {
+                                    if (activeMusicPost?.id == post.id) {
                                         wallAudioPlayer.stop()
-                                        playingPostId = null
                                     }
                                     viewModel.deleteConfession(post.id)
                                 }
@@ -290,17 +351,14 @@ fun DilKiBaatTab(
 @Composable
 private fun ConfessionCard(
     post: DilKiBaatPost,
-    currentUserId: String,
-    isOwner: Boolean,
-    isMusicPlaying: Boolean,
-    onToggleMusic: () -> Unit,
+    currentUid: String,
     onToggleReaction: (String) -> Unit,
     onGoldHighlightClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val isGold = post.isGoldHighlighted()
-    val isAuthor = post.authorId.isNotBlank() && post.authorId == currentUserId
-    val canDelete = isAuthor || isOwner
+    val isAuthor = post.authorId.isNotBlank() && post.authorId == currentUid
+    val canDelete = post.authorId == currentUid
 
     val theme = remember(post.bgThemeId, post.customImageBase64) {
         if (post.bgThemeId.isBlank() && post.customImageBase64.isNullOrBlank()) {
@@ -392,7 +450,7 @@ private fun ConfessionCard(
                         }
                     }
 
-                    // Strict Author-Only or Admin-Only Delete Control
+                    // Show delete icon ONLY to the post author on the public Dil Ki Baat wall
                     if (canDelete) {
                         IconButton(
                             onClick = onDeleteClick,
@@ -415,14 +473,24 @@ private fun ConfessionCard(
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
-                if (post.hasMusic()) {
-                    ConfessionMiniMusicPlayerBar(
-                        title = post.musicTitle.orEmpty(),
-                        artist = post.musicArtist,
-                        coverUrl = post.musicCoverUrl,
-                        isPlaying = isMusicPlaying,
-                        onTogglePlay = onToggleMusic
-                    )
+                // Optional floating music lyrics line (ONLY when author enabled Show Lyrics)
+                if (post.musicShowLyrics && !post.musicLyricsText.isNullOrBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confession_lyrics_overlay_${post.id}")
+                    ) {
+                        Text(
+                            text = post.musicLyricsText,
+                            style = MusicLyricFontStyle.fromId(post.musicFontStyle).toTextStyle(14f),
+                            color = Color.White.copy(alpha = 0.94f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
 
                 Row(
@@ -434,19 +502,19 @@ private fun ConfessionCard(
                         ReactionPill(
                             emoji = "❤️",
                             count = post.heartUserIds.size,
-                            selected = currentUserId in post.heartUserIds,
+                            selected = currentUid in post.heartUserIds,
                             onClick = { onToggleReaction("HEART") }
                         )
                         ReactionPill(
                             emoji = "🫂",
                             count = post.hugUserIds.size,
-                            selected = currentUserId in post.hugUserIds,
+                            selected = currentUid in post.hugUserIds,
                             onClick = { onToggleReaction("HUG") }
                         )
                         ReactionPill(
                             emoji = "✨",
                             count = post.sparkleUserIds.size,
-                            selected = currentUserId in post.sparkleUserIds,
+                            selected = currentUid in post.sparkleUserIds,
                             onClick = { onToggleReaction("SPARKLE") }
                         )
                     }

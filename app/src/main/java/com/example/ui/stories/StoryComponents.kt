@@ -1370,6 +1370,30 @@ fun StoryViewerDialog(
                     }
                 }
 
+                // Optional Floating Music Lyrics (rendered ONLY when user opted into Show Lyrics: On)
+                if (currentStory.musicShowLyrics && !currentStory.musicLyricsText.isNullOrBlank()) {
+                    val lyricStyle = MusicLyricFontStyle.fromId(currentStory.musicFontStyle)
+                    val bottomOffsetDp = if (currentStory.storyType != "TEXT" && currentStory.caption.isNotBlank()) 176.dp else 120.dp
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.54f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(start = 24.dp, end = 24.dp, bottom = bottomOffsetDp)
+                            .testTag("story_viewer_lyrics_overlay")
+                    ) {
+                        Text(
+                            text = currentStory.musicLyricsText,
+                            style = lyricStyle.toTextStyle(17f),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
                 // Bottom Caption for Photo / Video Stories
                 if (currentStory.storyType != "TEXT" && currentStory.caption.isNotBlank()) {
                     Box(
@@ -1715,8 +1739,9 @@ fun StoryViewerDialog(
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .imePadding()
+                            .padding(bottom = 28.dp)
                             .padding(bottom = extraImeFallbackDp)
-                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 18.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {

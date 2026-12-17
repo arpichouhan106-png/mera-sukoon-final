@@ -1360,6 +1360,9 @@ class MeraSukoonViewModel(
         musicAudioBase64: String? = null,
         musicStartMs: Long = 0L,
         musicDurationMs: Long = 0L,
+        musicShowLyrics: Boolean = false,
+        musicLyricsText: String? = null,
+        musicFontStyle: String = "POETIC_ITALIC",
         overlayText: String? = null,
         overlayTextColor: Long = 0xFFFFFFFFL,
         overlayTextFont: String = "CLASSIC_SANS",
@@ -1398,6 +1401,9 @@ class MeraSukoonViewModel(
                 musicAudioBase64 = musicAudioBase64,
                 musicStartMs = musicStartMs,
                 musicDurationMs = musicDurationMs,
+                musicShowLyrics = musicShowLyrics,
+                musicLyricsText = musicLyricsText,
+                musicFontStyle = musicFontStyle,
                 overlayText = overlayText,
                 overlayTextColor = overlayTextColor,
                 overlayTextFont = overlayTextFont,
@@ -1557,6 +1563,9 @@ class MeraSukoonViewModel(
         musicAudioBase64: String? = null,
         musicStartMs: Long = 0L,
         musicDurationMs: Long = 15_000L,
+        musicShowLyrics: Boolean = false,
+        musicLyricsText: String? = null,
+        musicFontStyle: String = "POETIC_ITALIC",
         bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
@@ -1581,7 +1590,10 @@ class MeraSukoonViewModel(
                 musicUrl = musicUrl,
                 musicAudioBase64 = musicAudioBase64,
                 musicStartMs = musicStartMs,
-                musicDurationMs = musicDurationMs
+                musicDurationMs = musicDurationMs,
+                musicShowLyrics = musicShowLyrics,
+                musicLyricsText = musicLyricsText,
+                musicFontStyle = musicFontStyle
             )
                 .onSuccess {
                     repository.incrementDailyStoryOrPostCount(priv)

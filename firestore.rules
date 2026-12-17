@@ -553,6 +553,9 @@ service cloud.firestore {
              (!('musicAudioBase64' in data) || (data.musicAudioBase64 is string && data.musicAudioBase64.size() <= 500000)) &&
              (!('musicStartMs' in data) || (data.musicStartMs is int && data.musicStartMs >= 0 && data.musicStartMs <= 3600000)) &&
              (!('musicDurationMs' in data) || (data.musicDurationMs is int && data.musicDurationMs >= 0 && data.musicDurationMs <= 30000)) &&
+             (!('musicShowLyrics' in data) || (data.musicShowLyrics is bool)) &&
+             (!('musicLyricsText' in data) || (data.musicLyricsText is string && data.musicLyricsText.size() <= 240)) &&
+             (!('musicFontStyle' in data) || (data.musicFontStyle is string && data.musicFontStyle.size() <= 32)) &&
              (!('overlayText' in data) || (data.overlayText is string && data.overlayText.size() <= 200)) &&
              (!('overlayTextColor' in data) || (data.overlayTextColor is int)) &&
              (!('overlayTextFont' in data) || (data.overlayTextFont is string && data.overlayTextFont.size() <= 32)) &&
@@ -588,7 +591,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&
@@ -660,6 +663,9 @@ service cloud.firestore {
              (!('musicAudioBase64' in data) || (data.musicAudioBase64 is string && data.musicAudioBase64.size() <= 450000)) &&
              (!('musicStartMs' in data) || (data.musicStartMs is int && data.musicStartMs >= 0 && data.musicStartMs <= 3600000)) &&
              (!('musicDurationMs' in data) || (data.musicDurationMs is int && data.musicDurationMs >= 0 && data.musicDurationMs <= 30000)) &&
+             (!('musicShowLyrics' in data) || (data.musicShowLyrics is bool)) &&
+             (!('musicLyricsText' in data) || (data.musicLyricsText is string && data.musicLyricsText.size() <= 240)) &&
+             (!('musicFontStyle' in data) || (data.musicFontStyle is string && data.musicFontStyle.size() <= 32)) &&
              data.heartUserIds is list && data.heartUserIds.size() <= 500 &&
              data.hugUserIds is list && data.hugUserIds.size() <= 500 &&
              data.sparkleUserIds is list && data.sparkleUserIds.size() <= 500 &&
@@ -675,7 +681,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(confessionId) &&
                        incoming().keys().hasAll(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
                        incoming().heartUserIds.size() == 0 &&
                        incoming().hugUserIds.size() == 0 &&
                        incoming().sparkleUserIds.size() == 0 &&

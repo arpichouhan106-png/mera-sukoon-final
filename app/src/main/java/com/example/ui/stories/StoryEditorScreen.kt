@@ -92,6 +92,9 @@ data class StoryPublishRequest(
     val musicAudioBase64: String? = null,
     val musicStartMs: Long = 0L,
     val musicDurationMs: Long = 0L,
+    val musicShowLyrics: Boolean = false,
+    val musicLyricsText: String? = null,
+    val musicFontStyle: String = "POETIC_ITALIC",
     val overlayText: String? = null,
     val overlayTextColor: Long = 0xFFFFFFFFL,
     val overlayTextFont: String = "CLASSIC_SANS",
@@ -553,6 +556,9 @@ fun StoryEditorDialog(
                                                         musicAudioBase64 = selectedMusic?.audioBase64,
                                                         musicStartMs = selectedMusic?.startMs ?: 0L,
                                                         musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                                                        musicShowLyrics = selectedMusic?.showLyrics ?: false,
+                                                        musicLyricsText = selectedMusic?.lyricsText,
+                                                        musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
                                                         overlayText = overlayText.takeIf { it.isNotBlank() },
                                                         overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
                                                         overlayTextFont = overlayFont.id,
@@ -590,6 +596,9 @@ fun StoryEditorDialog(
                                                         musicAudioBase64 = selectedMusic?.audioBase64,
                                                         musicStartMs = selectedMusic?.startMs ?: 0L,
                                                         musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                                                        musicShowLyrics = selectedMusic?.showLyrics ?: false,
+                                                        musicLyricsText = selectedMusic?.lyricsText,
+                                                        musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
                                                         overlayText = overlayText.takeIf { it.isNotBlank() },
                                                         overlayTextColor = overlayColor.toArgb().toLong() and 0xFFFFFFFFL,
                                                         overlayTextFont = overlayFont.id,
@@ -730,6 +739,29 @@ fun StoryEditorDialog(
                                 textColor = overlayColor,
                                 fontSize = 24.sp
                             )
+                        )
+                    }
+                }
+
+                // Optional Synced Music Lyrics Preview when Show Lyrics is On
+                val activeMusic = selectedMusic
+                if (activeMusic != null && activeMusic.showLyrics && !activeMusic.lyricsText.isNullOrBlank()) {
+                    val lyricFont = MusicLyricFontStyle.fromId(activeMusic.fontStyle)
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.56f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 24.dp, vertical = 18.dp)
+                            .testTag("story_editor_lyrics_preview")
+                    ) {
+                        Text(
+                            text = activeMusic.lyricsText,
+                            style = lyricFont.toTextStyle(16f),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
                 }
