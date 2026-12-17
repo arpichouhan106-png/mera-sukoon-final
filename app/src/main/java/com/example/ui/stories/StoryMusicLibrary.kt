@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -1036,11 +1037,11 @@ enum class ReelsLyricStyle(
     val label: String,
     val iconSymbol: String
 ) {
-    NONE("NONE", "No Lyrics", "🚫"),
-    BOLD_STACK("BOLD_STACK", "Bold Stack", "Aa"),
-    POETIC_SERIF("POETIC_SERIF", "Poetic Serif", "AI"),
-    TYPEWRITER("TYPEWRITER", "Typewriter", "Aa"),
-    HIGHLIGHT_BOX("HIGHLIGHT_BOX", "Highlight Box", "A");
+    NONE("NONE", "Off", "🚫"),
+    BOLD_STACK("BOLD_STACK", "Classic", "Aa"),
+    POETIC_SERIF("POETIC_SERIF", "Bold", "A⚡"),
+    TYPEWRITER("TYPEWRITER", "Typewriter", "⌨"),
+    HIGHLIGHT_BOX("HIGHLIGHT_BOX", "Neon", "✨");
 
     companion object {
         fun fromId(id: String?): ReelsLyricStyle =
@@ -1372,15 +1373,17 @@ fun InstagramFullTrimmerOverlay(
             // 3. Bottom Controls & Sliding Waveform Bar
             Surface(
                 color = Color(0xFF0F151A),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Instagram-Style Font Style Pills Row (🚫, Aa, AI, Aa, A)
+                    // Instagram-Style Font Style Pills Row (Off, Classic, Bold, Typewriter, Neon)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1389,12 +1392,14 @@ fun InstagramFullTrimmerOverlay(
                         ReelsLyricStyle.entries.forEach { styleOpt ->
                             val isSelected = selectedStyle == styleOpt
                             Surface(
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(12.dp),
                                 color = if (isSelected) Color(0xFF008069) else Color.White.copy(alpha = 0.12f),
-                                border = BorderStroke(width = if (isSelected) 1.5.dp else 1.dp, color = if (isSelected) Color.White else Color.White.copy(alpha = 0.2f)),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.2f)
+                                ),
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         selectedStyle = styleOpt
                                         if (styleOpt == ReelsLyricStyle.NONE) {
@@ -1405,14 +1410,13 @@ fun InstagramFullTrimmerOverlay(
                                     }
                                     .testTag("reels_font_pill_${styleOpt.id}")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = styleOpt.iconSymbol,
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                Text(
+                                    text = styleOpt.label,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
                             }
                         }
                     }
@@ -1488,12 +1492,14 @@ fun InstagramFullTrimmerOverlay(
                     }
 
                     // Bottom Sliding Waveform Bar with Fixed Centered White Selection Window
+                    var waveformWidthPx by remember { mutableStateOf(1f) }
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF1A242B))
+                            .onSizeChanged { waveformWidthPx = it.width.coerceAtLeast(1).toFloat() }
                             .pointerInput(target.id, maxStartMs, resolvedTotalDurationMs) {
                                 detectHorizontalDragGestures(
                                     onHorizontalDrag = { change, dragAmount ->
@@ -1502,6 +1508,20 @@ fun InstagramFullTrimmerOverlay(
                                         val sensitivityMs = (resolvedTotalDurationMs / 300f).coerceAtLeast(50f)
                                         val deltaMs = (-dragAmount * sensitivityMs).toLong()
                                         val newStart = (trimStartMs + deltaMs).coerceIn(0L, maxStartMs)
+                                        if (newStart != trimStartMs) {
+                                            trimStartMs = newStart
+                                            isPlaying = true
+                                            audioController.updateTrimWindow(newStart, effectivePlaybackClipMs)
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(target.id, maxStartMs, resolvedTotalDurationMs, waveformWidthPx) {
+                                detectTapGestures(
+                                    onTap = { offset ->
+                                        if (resolvedTotalDurationMs <= 0f) return@detectTapGestures
+                                        val tapRatio = (offset.x / waveformWidthPx).coerceIn(0f, 1f)
+                                        val newStart = (tapRatio * maxStartMs).toLong().coerceIn(0L, maxStartMs)
                                         if (newStart != trimStartMs) {
                                             trimStartMs = newStart
                                             isPlaying = true
