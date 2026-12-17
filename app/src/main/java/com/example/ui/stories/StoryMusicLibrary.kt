@@ -27,7 +27,9 @@ import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -394,6 +396,7 @@ class StoryAudioPlayerController(private val context: Context) {
         val cleanStart = startMs.coerceAtLeast(0L)
         val cleanDur = durationMs.coerceIn(3_000L, 30_000L)
         activeSeekMs = cleanStart
+        activeLoopEndMs = cleanStart + cleanDur
         val player = exoPlayer ?: return
         runCatching {
             val rawTotal = player.duration
@@ -403,12 +406,15 @@ class StoryAudioPlayerController(private val context: Context) {
             activeLoopEndMs = (safeSeek + cleanDur).coerceAtMost(total)
             lastSeekTriggeredAtMs = System.currentTimeMillis()
             player.seekTo(safeSeek)
-            if (isCurrentlyPaused) {
-                isCurrentlyPaused = false
-                player.playWhenReady = true
-            }
+            isCurrentlyPaused = false
+            player.playWhenReady = true
+            player.play()
         }
     }
+
+    fun getCurrentPositionMs(): Long = runCatching {
+        exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: activeSeekMs
+    }.getOrDefault(activeSeekMs)
 
     fun setMuted(muted: Boolean) {
         isMuted = muted
@@ -444,9 +450,9 @@ class StoryAudioPlayerController(private val context: Context) {
                 if (playbackState == Player.STATE_READY && !didSyncDuration && exoPlayer === player) {
                     didSyncDuration = true
                     val rawDur = player.duration
-                    val totalDur = if (rawDur > 0L && rawDur != C.TIME_UNSET) rawDur else (seekMs + clipDurationMs)
+                    val totalDur = if (rawDur > 0L && rawDur != C.TIME_UNSET) rawDur else (activeSeekMs + clipDurationMs)
                     onDurationKnown?.invoke(totalDur)
-                    val safeSeek = seekMs.coerceIn(0L, (totalDur - 1000L).coerceAtLeast(0L))
+                    val safeSeek = activeSeekMs.coerceIn(0L, (totalDur - 1000L).coerceAtLeast(0L))
                     activeSeekMs = safeSeek
                     activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(totalDur)
                     if (safeSeek > 0L && kotlin.math.abs(player.currentPosition - safeSeek) > 600L) {
@@ -492,6 +498,7 @@ class StoryAudioPlayerController(private val context: Context) {
         val player = exoPlayer ?: return
         runCatching {
             player.playWhenReady = !paused
+            if (!paused) player.play()
         }
     }
 
@@ -1087,6 +1094,7 @@ fun InstagramFullTrimmerOverlay(
         mutableLongStateOf(target.totalDurationMs.coerceAtLeast(15_000L))
     }
     var trimStartMs by remember(target.id) { mutableLongStateOf(initialStartMs.coerceAtLeast(0L)) }
+    var currentPlaybackMs by remember(target.id) { mutableLongStateOf(initialStartMs.coerceAtLeast(0L)) }
     var trimClipSec by remember(target.id) { mutableIntStateOf(initialClipSec.coerceIn(15, 30)) }
     var showLyrics by remember(target.id) { mutableStateOf(initialShowLyrics) }
     var selectedStyle by remember(target.id) {
@@ -1096,6 +1104,8 @@ fun InstagramFullTrimmerOverlay(
     }
     var isPlaying by remember(target.id) { mutableStateOf(true) }
     var isConfirming by remember(target.id) { mutableStateOf(false) }
+    val waveformListState = rememberLazyListState()
+    val lyricListState = rememberLazyListState()
 
     val selectedClipMs = (trimClipSec * 1000L).coerceIn(15_000L, 30_000L)
     val effectivePlaybackClipMs = selectedClipMs.coerceAtMost(resolvedTotalDurationMs.coerceAtLeast(5_000L))
@@ -1103,10 +1113,36 @@ fun InstagramFullTrimmerOverlay(
     val safeStartMs = trimStartMs.coerceIn(0L, maxStartMs)
     val endMs = (safeStartMs + effectivePlaybackClipMs).coerceAtMost(resolvedTotalDurationMs)
 
+    val displayPlaybackMs = if (waveformListState.isScrollInProgress) {
+        safeStartMs
+    } else {
+        currentPlaybackMs.coerceIn(safeStartMs, endMs.coerceAtLeast(safeStartMs))
+    }
+
     val lyricLines = remember(target.title, target.artist, resolvedTotalDurationMs) {
         getReelsLyricLines(target.title, target.artist, 0L, resolvedTotalDurationMs)
     }
-    val activeLyricIdx = ((safeStartMs.toFloat() / resolvedTotalDurationMs.toFloat()) * lyricLines.size).toInt().coerceIn(0, lyricLines.lastIndex)
+    val activeLyricIdx = ((displayPlaybackMs.toFloat() / resolvedTotalDurationMs.coerceAtLeast(1L).toFloat()) * lyricLines.size)
+        .toInt()
+        .coerceIn(0, lyricLines.lastIndex)
+
+    LaunchedEffect(activeLyricIdx, showLyrics) {
+        if (showLyrics && selectedStyle != ReelsLyricStyle.NONE) {
+            lyricListState.animateScrollToItem(activeLyricIdx)
+        }
+    }
+
+    LaunchedEffect(target.id, isPlaying, waveformListState.isScrollInProgress, safeStartMs, endMs) {
+        if (waveformListState.isScrollInProgress) {
+            currentPlaybackMs = safeStartMs
+        } else if (isPlaying) {
+            while (isActive) {
+                val pos = audioController.getCurrentPositionMs()
+                currentPlaybackMs = if (pos in safeStartMs..endMs) pos else safeStartMs
+                delay(120L)
+            }
+        }
+    }
 
     DisposableEffect(target.id, target.streamUrl, target.localUri) {
         audioController.start(
@@ -1135,7 +1171,6 @@ fun InstagramFullTrimmerOverlay(
             .fillMaxSize()
             .background(Color(0xFF0A0E12))
             .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("instagram_full_trimmer_overlay")
     ) {
         Column(
@@ -1175,13 +1210,17 @@ fun InstagramFullTrimmerOverlay(
                                 if (!showLyrics) selectedStyle = ReelsLyricStyle.NONE
                                 else if (selectedStyle == ReelsLyricStyle.NONE) selectedStyle = ReelsLyricStyle.BOLD_STACK
                             },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (showLyrics) Color(0xFF008069) else Color.White.copy(alpha = 0.12f))
-                                .testTag("reels_lyrics_toggle_btn")
+                            modifier = Modifier.testTag("reels_lyrics_toggle_btn")
                         ) {
-                            Text("💬", fontSize = 16.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (showLyrics) Color(0xFF008069) else Color.White.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("💬", fontSize = 16.sp)
+                            }
                         }
                         // Color Wheel / Style cycle button
                         IconButton(
@@ -1195,13 +1234,17 @@ fun InstagramFullTrimmerOverlay(
                                 }
                                 showLyrics = true
                             },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .testTag("reels_color_wheel_btn")
+                            modifier = Modifier.testTag("reels_color_wheel_btn")
                         ) {
-                            Text("🎨", fontSize = 16.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("🎨", fontSize = 16.sp)
+                            }
                         }
                     }
 
@@ -1252,7 +1295,7 @@ fun InstagramFullTrimmerOverlay(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
@@ -1263,7 +1306,7 @@ fun InstagramFullTrimmerOverlay(
                         Brush.linearGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF2D7A), Color(0xFF9C27B0)))
                     ),
                     tonalElevation = 8.dp,
-                    modifier = Modifier.size(310.dp)
+                    modifier = Modifier.size(300.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -1282,9 +1325,9 @@ fun InstagramFullTrimmerOverlay(
                         if (!showLyrics || selectedStyle == ReelsLyricStyle.NONE) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                AlbumCoverArt(coverUrl = target.coverUrl, size = 110.dp)
+                                AlbumCoverArt(coverUrl = target.coverUrl, size = 104.dp)
                                 Text(
                                     text = target.title,
                                     color = Color.White,
@@ -1304,8 +1347,8 @@ fun InstagramFullTrimmerOverlay(
                                     color = Color.White.copy(alpha = 0.08f)
                                 ) {
                                     Text(
-                                        text = "Clean Music (${trimClipSec}s)",
-                                        color = Color.White.copy(alpha = 0.78f),
+                                        text = "Clean Music (${trimClipSec}s) • ${formatMusicTime(safeStartMs)}",
+                                        color = Color.White.copy(alpha = 0.85f),
                                         fontSize = 11.sp,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
@@ -1314,55 +1357,73 @@ fun InstagramFullTrimmerOverlay(
                         } else {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                val prevIdx = (activeLyricIdx - 1).coerceAtLeast(0)
-                                val nextIdx = (activeLyricIdx + 1).coerceAtMost(lyricLines.lastIndex)
-
-                                if (activeLyricIdx > 0) {
-                                    Text(
-                                        text = lyricLines[prevIdx],
-                                        color = Color.White.copy(alpha = 0.38f),
-                                        fontSize = 14.sp,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1
-                                    )
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (selectedStyle == ReelsLyricStyle.HIGHLIGHT_BOX) Color.White.copy(alpha = 0.18f) else Color.Transparent,
-                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                LazyColumn(
+                                    state = lyricListState,
+                                    userScrollEnabled = false,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 46.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = lyricLines[activeLyricIdx],
-                                        style = when (selectedStyle) {
-                                            ReelsLyricStyle.POETIC_SERIF -> TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                            ReelsLyricStyle.TYPEWRITER -> TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                            else -> TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                                        },
-                                        color = Color.White,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-
-                                if (activeLyricIdx < lyricLines.lastIndex) {
-                                    Text(
-                                        text = lyricLines[nextIdx],
-                                        color = Color.White.copy(alpha = 0.38f),
-                                        fontSize = 14.sp,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1
-                                    )
+                                    items(count = lyricLines.size) { idx ->
+                                        val isCurrentLine = idx == activeLyricIdx
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (isCurrentLine && selectedStyle == ReelsLyricStyle.HIGHLIGHT_BOX) {
+                                                Color.White.copy(alpha = 0.20f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = lyricLines[idx],
+                                                style = if (isCurrentLine) {
+                                                    when (selectedStyle) {
+                                                        ReelsLyricStyle.POETIC_SERIF -> TextStyle(
+                                                            fontFamily = FontFamily.Serif,
+                                                            fontStyle = FontStyle.Italic,
+                                                            fontSize = 19.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        ReelsLyricStyle.TYPEWRITER -> TextStyle(
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 17.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        else -> TextStyle(
+                                                            fontFamily = FontFamily.SansSerif,
+                                                            fontSize = 19.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        )
+                                                    }
+                                                } else {
+                                                    TextStyle(
+                                                        fontFamily = FontFamily.SansSerif,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Normal
+                                                    )
+                                                },
+                                                color = if (isCurrentLine) Color.White else Color.White.copy(alpha = 0.36f),
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Text(
-                                    text = "♪ ${target.title}",
+                                    text = "♪ ${target.title} • ${formatMusicTime(displayPlaybackMs)}",
                                     color = Color(0xFFFFD54F),
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1370,12 +1431,13 @@ fun InstagramFullTrimmerOverlay(
                 }
             }
 
-            // 3. Bottom Controls & Sliding Waveform Bar
+            // 3. Bottom Controls & Scrolling Waveform Bar under Fixed Centered White Frame
             Surface(
                 color = Color(0xFF0F151A),
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .padding(bottom = 36.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -1402,11 +1464,7 @@ fun InstagramFullTrimmerOverlay(
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         selectedStyle = styleOpt
-                                        if (styleOpt == ReelsLyricStyle.NONE) {
-                                            showLyrics = false
-                                        } else {
-                                            showLyrics = true
-                                        }
+                                        showLyrics = styleOpt != ReelsLyricStyle.NONE
                                     }
                                     .testTag("reels_font_pill_${styleOpt.id}")
                             ) {
@@ -1421,27 +1479,7 @@ fun InstagramFullTrimmerOverlay(
                         }
                     }
 
-                    // Floating White Timestamp Pill right above the progress line
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        ) {
-                            Text(
-                                text = formatMusicTime(safeStartMs),
-                                color = Color.Black,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    // Bottom Row right above waveform: Duration Pill on left, Play/Pause on right
+                    // Bottom Row right above waveform: Duration Pill on left, Live Timestamp Pill in center, Play/Pause on right
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1458,7 +1496,12 @@ fun InstagramFullTrimmerOverlay(
                                         else -> 15
                                     }
                                     val nextClipMs = (trimClipSec * 1000L).coerceAtMost(resolvedTotalDurationMs)
-                                    audioController.updateTrimWindow(safeStartMs, nextClipMs)
+                                    val nextMaxStart = (resolvedTotalDurationMs - nextClipMs).coerceAtLeast(0L)
+                                    val clampedStart = trimStartMs.coerceIn(0L, nextMaxStart)
+                                    trimStartMs = clampedStart
+                                    currentPlaybackMs = clampedStart
+                                    isPlaying = true
+                                    audioController.updateTrimWindow(clampedStart, nextClipMs)
                                 }
                                 .testTag("reels_duration_pill")
                         ) {
@@ -1471,114 +1514,196 @@ fun InstagramFullTrimmerOverlay(
                             )
                         }
 
+                        // Floating White Timestamp Pill right above the centered white box
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White,
+                            modifier = Modifier.testTag("trimmer_floating_timestamp")
+                        ) {
+                            Text(
+                                text = formatMusicTime(safeStartMs),
+                                color = Color.Black,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+
                         IconButton(
                             onClick = {
                                 val nextPlaying = !isPlaying
                                 isPlaying = nextPlaying
                                 audioController.setPaused(!nextPlaying)
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF008069))
+                            }
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF008069)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
-                    // Bottom Sliding Waveform Bar with Fixed Centered White Selection Window
-                    var waveformWidthPx by remember { mutableStateOf(1f) }
+                    // Scrollable Waveform LazyRow Underneath Fixed Centered White Frame
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(58.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF1A242B))
-                            .onSizeChanged { waveformWidthPx = it.width.coerceAtLeast(1).toFloat() }
-                            .pointerInput(target.id, maxStartMs, resolvedTotalDurationMs) {
-                                detectHorizontalDragGestures(
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        if (resolvedTotalDurationMs <= 0f) return@detectHorizontalDragGestures
-                                        val sensitivityMs = (resolvedTotalDurationMs / 300f).coerceAtLeast(50f)
-                                        val deltaMs = (-dragAmount * sensitivityMs).toLong()
-                                        val newStart = (trimStartMs + deltaMs).coerceIn(0L, maxStartMs)
-                                        if (newStart != trimStartMs) {
-                                            trimStartMs = newStart
-                                            isPlaying = true
-                                            audioController.updateTrimWindow(newStart, effectivePlaybackClipMs)
-                                        }
-                                    }
-                                )
-                            }
-                            .pointerInput(target.id, maxStartMs, resolvedTotalDurationMs, waveformWidthPx) {
-                                detectTapGestures(
-                                    onTap = { offset ->
-                                        if (resolvedTotalDurationMs <= 0f) return@detectTapGestures
-                                        val tapRatio = (offset.x / waveformWidthPx).coerceIn(0f, 1f)
-                                        val newStart = (tapRatio * maxStartMs).toLong().coerceIn(0L, maxStartMs)
-                                        if (newStart != trimStartMs) {
-                                            trimStartMs = newStart
-                                            isPlaying = true
-                                            audioController.updateTrimWindow(newStart, effectivePlaybackClipMs)
-                                        }
-                                    }
-                                )
-                            }
-                            .testTag("instagram_sliding_waveform")
                     ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                        val density = LocalDensity.current
+                        val windowWidthDp = 110.dp
+                        val windowHeightDp = 54.dp
+                        val halfSidePaddingDp = ((maxWidth - windowWidthDp) / 2f).coerceAtLeast(0.dp)
+
+                        val slotWidthPx = with(density) { 6.dp.roundToPx() }.coerceAtLeast(4)
+                        val slotWidthDp = with(density) { slotWidthPx.toDp() }
+                        val windowWidthPx = with(density) { windowWidthDp.toPx() }.coerceAtLeast(1f)
+
+                        val durationRatio = (resolvedTotalDurationMs.toFloat() / effectivePlaybackClipMs.coerceAtLeast(1_000L).toFloat())
+                            .coerceAtLeast(1f)
+                        val barCount = ((windowWidthPx * durationRatio) / slotWidthPx.toFloat())
+                            .toInt()
+                            .coerceAtLeast(18)
+                        val totalWaveformWidthPx = (barCount * slotWidthPx).toFloat()
+                        val maxScrollPx = (totalWaveformWidthPx - windowWidthPx).coerceAtLeast(0f)
+
+                        val latestMaxStartMs by rememberUpdatedState(maxStartMs)
+                        val latestMaxScrollPx by rememberUpdatedState(maxScrollPx)
+                        val latestClipMs by rememberUpdatedState(effectivePlaybackClipMs)
+
+                        // Sync scroll position on initial load or when clip duration / total duration changes
+                        LaunchedEffect(target.id, barCount, maxStartMs) {
+                            if (!waveformListState.isScrollInProgress) {
+                                val targetFraction = if (maxStartMs > 0L) {
+                                    (trimStartMs.coerceIn(0L, maxStartMs).toFloat() / maxStartMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                                val targetScrollPx = (targetFraction * maxScrollPx).toInt().coerceIn(0, maxScrollPx.toInt())
+                                val targetIndex = (targetScrollPx / slotWidthPx).coerceIn(0, (barCount - 1).coerceAtLeast(0))
+                                val targetOffset = targetScrollPx % slotWidthPx
+                                waveformListState.scrollToItem(targetIndex, targetOffset)
+                            }
+                        }
+
+                        // Continuously calculate startMs while the user drags the waveform horizontally
+                        LaunchedEffect(waveformListState, barCount, maxStartMs, maxScrollPx, slotWidthPx) {
+                            snapshotFlow {
+                                val firstVisible = waveformListState.layoutInfo.visibleItemsInfo.firstOrNull()
+                                val scrollPx = if (firstVisible != null) {
+                                    (firstVisible.index * slotWidthPx - firstVisible.offset).toFloat().coerceIn(0f, maxScrollPx)
+                                } else 0f
+                                val fraction = if (maxScrollPx > 0f) (scrollPx / maxScrollPx).coerceIn(0f, 1f) else 0f
+                                val computedStartMs = (fraction * maxStartMs).toLong().coerceIn(0L, maxStartMs)
+                                computedStartMs to waveformListState.isScrollInProgress
+                            }.collect { (computedStartMs, isScrolling) ->
+                                if (isScrolling) {
+                                    trimStartMs = computedStartMs
+                                    currentPlaybackMs = computedStartMs
+                                }
+                            }
+                        }
+
+                        // Seek and play from the chosen second immediately when scrolling settles
+                        var wasScrolling by remember(target.id) { mutableStateOf(false) }
+                        LaunchedEffect(waveformListState.isScrollInProgress) {
+                            if (waveformListState.isScrollInProgress) {
+                                wasScrolling = true
+                            } else if (wasScrolling) {
+                                wasScrolling = false
+                                val curMaxScroll = latestMaxScrollPx
+                                val curMaxStart = latestMaxStartMs
+                                val firstVisible = waveformListState.layoutInfo.visibleItemsInfo.firstOrNull()
+                                val scrollPx = if (firstVisible != null) {
+                                    (firstVisible.index * slotWidthPx - firstVisible.offset).toFloat().coerceIn(0f, curMaxScroll)
+                                } else 0f
+                                val fraction = if (curMaxScroll > 0f) (scrollPx / curMaxScroll).coerceIn(0f, 1f) else 0f
+                                val finalStartMs = (fraction * curMaxStart).toLong().coerceIn(0L, curMaxStart)
+                                trimStartMs = finalStartMs
+                                currentPlaybackMs = finalStartMs
+                                isPlaying = true
+                                audioController.updateTrimWindow(finalStartMs, latestClipMs)
+                            }
+                        }
+
+                        LazyRow(
+                            state = waveformListState,
+                            contentPadding = PaddingValues(horizontal = halfSidePaddingDp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("instagram_sliding_waveform")
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                WAVEFORM_HEIGHTS.forEachIndexed { idx, ratio ->
-                                    val hasDot = idx % 5 == 0
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        if (hasDot) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(4.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (idx % 10 == 0) Color(0xFFFF5252) else Color(0xFFFFD54F))
-                                            )
-                                        } else {
-                                            Spacer(modifier = Modifier.size(4.dp))
-                                        }
+                            items(count = barCount) { idx ->
+                                val ratio = WAVEFORM_HEIGHTS[idx % WAVEFORM_HEIGHTS.size]
+                                val hasDot = idx % 6 == 0
+                                val barTimeMs = if (barCount > 1) {
+                                    ((idx.toFloat() / (barCount - 1).toFloat()) * resolvedTotalDurationMs).toLong()
+                                } else 0L
+                                val isInWindow = barTimeMs in safeStartMs..endMs
+                                val isPlayed = isInWindow && barTimeMs <= displayPlaybackMs
+                                Column(
+                                    modifier = Modifier
+                                        .width(slotWidthDp)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    if (hasDot) {
                                         Box(
                                             modifier = Modifier
-                                                .width(3.5.dp)
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(if (idx % 12 == 0) Color(0xFFFF5252) else Color(0xFFFFD54F))
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.size(4.dp))
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .weight(1f),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
                                                 .fillMaxHeight(ratio)
                                                 .clip(RoundedCornerShape(2.dp))
-                                                .background(Color.White.copy(alpha = 0.55f))
+                                                .background(
+                                                    when {
+                                                        isPlayed -> Color(0xFF80CBC4)
+                                                        isInWindow -> Color.White
+                                                        else -> Color.White.copy(alpha = 0.35f)
+                                                    }
+                                                )
                                         )
                                     }
                                 }
                             }
-
-                            // Fixed Centered White Selection Window (RoundedCornerShape(12.dp) with white border)
-                            Box(
-                                modifier = Modifier
-                                    .width(110.dp)
-                                    .fillMaxHeight(0.92f)
-                                    .border(2.dp, Color.White, RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                            )
                         }
+
+                        // Fixed Centered White Selection Frame (stays fixed in center while waveform scrolls underneath)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .width(windowWidthDp)
+                                .height(windowHeightDp)
+                                .border(2.dp, Color.White, RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .testTag("fixed_waveform_selection_box")
+                        )
                     }
                 }
             }

@@ -120,6 +120,9 @@ fun BannerAdView(modifier: Modifier = Modifier) {
                             }
                         }
                     },
+                    onRelease = { adView ->
+                        runCatching { adView.destroy() }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }

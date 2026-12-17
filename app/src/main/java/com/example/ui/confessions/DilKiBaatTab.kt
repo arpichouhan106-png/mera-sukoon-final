@@ -182,28 +182,6 @@ fun DilKiBaatTab(
             .fillMaxSize()
             .testTag("dil_ki_baat_tab_scaffold"),
         containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    wallAudioPlayer.stop()
-                    showComposer = true
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier
-                    .padding(bottom = 16.dp)
-                    .testTag("open_confession_composer_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text("Dil Ki Baat Likhein ✨", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            }
-        },
         bottomBar = {
             BannerAdView(
                 modifier = Modifier
@@ -218,7 +196,61 @@ fun DilKiBaatTab(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            when (val state = confessionsState) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "✨ Dil Ki Baat",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                Surface(
+                    onClick = {
+                        wallAudioPlayer.stop()
+                        showComposer = true
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF0E7C61),
+                    contentColor = Color.White,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
+                        .testTag("open_confession_composer_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add Dil Ki Baat",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Dil Ki Baat Likhein ✨",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (val state = confessionsState) {
                 is UiState.Loading -> {
                     Box(
                         modifier = Modifier
@@ -305,6 +337,7 @@ fun DilKiBaatTab(
                         }
                     }
                 }
+            }
             }
         }
     }
