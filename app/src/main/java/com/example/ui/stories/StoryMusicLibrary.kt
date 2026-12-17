@@ -159,8 +159,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Baarish Ki Boondein",
         artist = "Sukoon Monsoon",
         mood = "Calm & Rainy",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "6:12",
+        totalDurationMs = 372_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
         synthPresetIndex = 0
     ),
@@ -169,8 +169,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Bansuri Sukoon",
         artist = "Flute Serenade",
         mood = "Peaceful Flute",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "7:05",
+        totalDurationMs = 425_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",
         synthPresetIndex = 1
     ),
@@ -179,8 +179,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Raat Ka Piano",
         artist = "Midnight Keys",
         mood = "Soft Piano",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "5:44",
+        totalDurationMs = 344_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3",
         synthPresetIndex = 2
     ),
@@ -189,8 +189,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Dil Se Lo-Fi",
         artist = "Chai & Chill",
         mood = "Lo-Fi Beats",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "5:02",
+        totalDurationMs = 302_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3",
         synthPresetIndex = 3
     ),
@@ -199,8 +199,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Sufi Shaam",
         artist = "Noor Ensemble",
         mood = "Soulful Acoustic",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "5:53",
+        totalDurationMs = 353_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3",
         synthPresetIndex = 4
     ),
@@ -209,8 +209,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Acoustic Morning",
         artist = "Subah Collective",
         mood = "Fresh & Warm",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "4:39",
+        totalDurationMs = 279_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3",
         synthPresetIndex = 5
     ),
@@ -219,8 +219,8 @@ val SOOTHING_ONLINE_TRACKS = listOf(
         title = "Chaandni Nights",
         artist = "Sitar Lo-Fi",
         mood = "Dreamy",
-        durationLabel = "0:30",
-        totalDurationMs = 30_000L,
+        durationLabel = "5:25",
+        totalDurationMs = 325_000L,
         streamUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3",
         synthPresetIndex = 6
     )
@@ -255,9 +255,212 @@ suspend fun prefetchDefaultItunesSongs() {
     }
 }
 
+private fun cleanMusicText(raw: String): String = raw
+    .replace("&quot;", "\"")
+    .replace("&#039;", "'")
+    .replace("&apos;", "'")
+    .replace("&amp;", "&")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .trim()
+
+private fun parseJioSaavnDurationMs(item: JSONObject): Long {
+    val raw = item.opt("duration") ?: return 240_000L
+    val secs = when (raw) {
+        is Number -> raw.toLong()
+        is String -> {
+            val s = raw.trim()
+            if (":" in s) {
+                val parts = s.split(":")
+                val mins = parts.getOrNull(0)?.toLongOrNull() ?: 0L
+                val rem = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                mins * 60L + rem
+            } else {
+                s.toDoubleOrNull()?.toLong() ?: 240L
+            }
+        }
+        else -> 240L
+    }
+    return (secs * 1000L).coerceAtLeast(30_000L)
+}
+
+private fun extractJioSaavnStreamUrl(item: JSONObject): String? {
+    val arr = item.optJSONArray("downloadUrl")
+    if (arr != null && arr.length() > 0) {
+        var bestUrl: String? = null
+        var bestScore = -1
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rawUrl = obj.optString("url", obj.optString("link", "")).trim()
+            if (rawUrl.isEmpty()) continue
+            val httpsUrl = if (rawUrl.startsWith("http://")) rawUrl.replaceFirst("http://", "https://") else rawUrl
+            val quality = obj.optString("quality", "").lowercase()
+            val score = when {
+                "320" in quality -> 4
+                "160" in quality -> 3
+                "96" in quality -> 2
+                "48" in quality -> 1
+                else -> i
+            }
+            if (score >= bestScore) {
+                bestScore = score
+                bestUrl = httpsUrl
+            }
+        }
+        if (!bestUrl.isNullOrBlank()) return bestUrl
+    }
+    val direct = item.optString("media_url", item.optString("previewUrl", "")).trim()
+    return direct.takeIf { it.isNotEmpty() }?.let {
+        if (it.startsWith("http://")) it.replaceFirst("http://", "https://") else it
+    }
+}
+
+private fun extractJioSaavnCoverUrl(item: JSONObject): String? {
+    val arr = item.optJSONArray("image")
+    if (arr != null && arr.length() > 0) {
+        for (i in arr.length() - 1 downTo 0) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rawUrl = obj.optString("url", obj.optString("link", "")).trim()
+            if (rawUrl.isNotEmpty()) {
+                return if (rawUrl.startsWith("http://")) rawUrl.replaceFirst("http://", "https://") else rawUrl
+            }
+        }
+    }
+    val str = item.optString("image", "").trim()
+    return str.takeIf { it.startsWith("http") }?.let {
+        if (it.startsWith("http://")) it.replaceFirst("http://", "https://") else it
+    }
+}
+
+private fun extractJioSaavnArtist(item: JSONObject): String {
+    val artistsObj = item.optJSONObject("artists")
+    val primaryArr = artistsObj?.optJSONArray("primary")
+    if (primaryArr != null && primaryArr.length() > 0) {
+        val names = (0 until primaryArr.length())
+            .mapNotNull { primaryArr.optJSONObject(it)?.optString("name", "")?.trim()?.takeIf { n -> n.isNotEmpty() } }
+        if (names.isNotEmpty()) return cleanMusicText(names.take(2).joinToString(", "))
+    }
+    val paArr = item.optJSONArray("primaryArtists")
+    if (paArr != null && paArr.length() > 0) {
+        val names = (0 until paArr.length())
+            .mapNotNull { paArr.optJSONObject(it)?.optString("name", "")?.trim()?.takeIf { n -> n.isNotEmpty() } }
+        if (names.isNotEmpty()) return cleanMusicText(names.take(2).joinToString(", "))
+    }
+    val paStr = item.optString("primaryArtists", "").trim()
+    if (paStr.isNotEmpty()) return cleanMusicText(paStr)
+    val subtitle = item.optString("subtitle", "").trim()
+    if (subtitle.isNotEmpty()) return cleanMusicText(subtitle)
+    return "Artist"
+}
+
+private fun queryJioSaavnFullSongs(endpointTemplate: String, encodedQuery: String): List<OnlineMusicTrack> {
+    var connection: HttpURLConnection? = null
+    return try {
+        val url = URL(endpointTemplate.replace("{query}", encodedQuery))
+        connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 3500
+            readTimeout = 4500
+            useCaches = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "MeraSukoon/1.0 (Android)")
+        }
+        if (connection.responseCode !in 200..299) {
+            return emptyList()
+        }
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val dataObj = json.optJSONObject("data")
+        val results = dataObj?.optJSONArray("results") ?: json.optJSONArray("results") ?: return emptyList()
+        val parsed = ArrayList<OnlineMusicTrack>(results.length())
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val streamUrl = extractJioSaavnStreamUrl(item) ?: continue
+            val rawTitle = item.optString("name", item.optString("title", "")).trim()
+            val title = cleanMusicText(rawTitle)
+            if (title.isEmpty()) continue
+            val artist = extractJioSaavnArtist(item)
+            val totalMs = parseJioSaavnDurationMs(item)
+            val lang = item.optString("language", "Music").trim().replaceFirstChar { it.uppercase() }.ifEmpty { "Music" }
+            val coverUrl = extractJioSaavnCoverUrl(item)
+            val songId = item.optString("id", i.toString()).ifBlank { i.toString() }
+            parsed.add(
+                OnlineMusicTrack(
+                    id = "saavn_$songId",
+                    title = title,
+                    artist = artist,
+                    mood = lang,
+                    coverUrl = coverUrl,
+                    durationLabel = formatMusicTime(totalMs),
+                    totalDurationMs = totalMs,
+                    streamUrl = streamUrl,
+                    synthPresetIndex = i % 7
+                )
+            )
+        }
+        parsed
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        runCatching { connection?.disconnect() }
+    }
+}
+
+private fun queryItunesFallbackSongs(encodedQuery: String): List<OnlineMusicTrack> {
+    var connection: HttpURLConnection? = null
+    return try {
+        val url = URL("https://itunes.apple.com/search?term=$encodedQuery&media=music&entity=song&limit=20&country=IN")
+        connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 3500
+            readTimeout = 4500
+            useCaches = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "MeraSukoon/1.0 (Android)")
+        }
+        if (connection.responseCode !in 200..299) {
+            return emptyList()
+        }
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val results = json.optJSONArray("results") ?: return emptyList()
+        val parsed = ArrayList<OnlineMusicTrack>(results.length())
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val rawPreview = item.optString("previewUrl", "").trim()
+            val previewUrl = if (rawPreview.startsWith("http://")) rawPreview.replace("http://", "https://") else rawPreview
+            val title = item.optString("trackName", "").trim()
+            if (previewUrl.isEmpty() || title.isEmpty()) continue
+            val artist = item.optString("artistName", "Artist").trim().ifEmpty { "Artist" }
+            val genre = item.optString("primaryGenreName", "Music").trim().ifEmpty { "Music" }
+            val rawCover = item.optString("artworkUrl100", "").trim()
+            val coverUrl = rawCover.takeIf { it.isNotEmpty() }?.replace("100x100bb", "300x300bb")
+            val trackId = item.optLong("trackId", i.toLong()).toString()
+            parsed.add(
+                OnlineMusicTrack(
+                    id = "itunes_$trackId",
+                    title = title,
+                    artist = artist,
+                    mood = genre,
+                    coverUrl = coverUrl,
+                    durationLabel = "0:30",
+                    totalDurationMs = 30_000L,
+                    streamUrl = previewUrl,
+                    synthPresetIndex = i % 7
+                )
+            )
+        }
+        parsed
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        runCatching { connection?.disconnect() }
+    }
+}
+
 /**
- * Fetches live playable songs with album artwork & 30s previewUrl from the free public iTunes Search API.
- * Uses fast in-memory caching and aggressive HTTP timeouts for instant loading.
+ * Fetches full-length 4–5 minute playable songs with album artwork & highest-bitrate HTTPS streams
+ * from public JioSaavn endpoints, cleanly falling back to iTunes preview search if unreachable.
  */
 suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> {
     val effectiveQuery = query.trim().ifEmpty { ITUNES_DEFAULT_QUERY }
@@ -266,62 +469,31 @@ suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> {
 
     return withContext(Dispatchers.IO) {
         getCachedItunesSongs(cacheKey)?.let { return@withContext it }
-        var connection: HttpURLConnection? = null
-        try {
-            val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
-            val url = URL("https://itunes.apple.com/search?term=$encoded&media=music&entity=song&limit=20&country=IN")
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 3500
-                readTimeout = 4500
-                useCaches = true
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "MeraSukoon/1.0 (Android)")
-            }
-            if (connection.responseCode !in 200..299) {
-                return@withContext emptyList()
-            }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val results = json.optJSONArray("results") ?: return@withContext emptyList()
-            val parsed = ArrayList<OnlineMusicTrack>(results.length())
-            for (i in 0 until results.length()) {
-                val item = results.optJSONObject(i) ?: continue
-                val rawPreview = item.optString("previewUrl", "").trim()
-                val previewUrl = if (rawPreview.startsWith("http://")) rawPreview.replace("http://", "https://") else rawPreview
-                val title = item.optString("trackName", "").trim()
-                if (previewUrl.isEmpty() || title.isEmpty()) continue
-                val artist = item.optString("artistName", "Artist").trim().ifEmpty { "Artist" }
-                val genre = item.optString("primaryGenreName", "Music").trim().ifEmpty { "Music" }
-                val rawCover = item.optString("artworkUrl100", "").trim()
-                val coverUrl = rawCover.takeIf { it.isNotEmpty() }?.replace("100x100bb", "300x300bb")
-                val trackId = item.optLong("trackId", i.toLong()).toString()
-                parsed.add(
-                    OnlineMusicTrack(
-                        id = "itunes_$trackId",
-                        title = title,
-                        artist = artist,
-                        mood = genre,
-                        coverUrl = coverUrl,
-                        durationLabel = "0:30",
-                        totalDurationMs = 30_000L,
-                        streamUrl = previewUrl,
-                        synthPresetIndex = i % 7
-                    )
-                )
-            }
-            if (parsed.isNotEmpty()) {
-                itunesSearchCache[cacheKey] = CachedItunesResult(
-                    tracks = parsed,
-                    cachedAtMs = System.currentTimeMillis()
-                )
-            }
-            parsed
-        } catch (_: Exception) {
-            emptyList()
-        } finally {
-            runCatching { connection?.disconnect() }
+        val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
+        val primaryResults = queryJioSaavnFullSongs(
+            endpointTemplate = "https://saavn.dev/api/search/songs?query={query}&limit=20",
+            encodedQuery = encoded
+        )
+        val fullResults = if (primaryResults.isNotEmpty()) {
+            primaryResults
+        } else {
+            queryJioSaavnFullSongs(
+                endpointTemplate = "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query={query}&limit=20",
+                encodedQuery = encoded
+            )
         }
+        val finalResults = if (fullResults.isNotEmpty()) {
+            fullResults
+        } else {
+            queryItunesFallbackSongs(encoded)
+        }
+        if (finalResults.isNotEmpty()) {
+            itunesSearchCache[cacheKey] = CachedItunesResult(
+                tracks = finalResults,
+                cachedAtMs = System.currentTimeMillis()
+            )
+        }
+        finalResults
     }
 }
 
@@ -400,10 +572,10 @@ class StoryAudioPlayerController(private val context: Context) {
         val player = exoPlayer ?: return
         runCatching {
             val rawTotal = player.duration
-            val total = if (rawTotal > 0L && rawTotal != C.TIME_UNSET) rawTotal else (cleanStart + cleanDur)
-            val safeSeek = if (total > 1000L) cleanStart.coerceIn(0L, (total - 1000L).coerceAtLeast(0L)) else cleanStart
+            val hasValidTotal = rawTotal > 1000L && rawTotal != C.TIME_UNSET
+            val safeSeek = if (hasValidTotal) cleanStart.coerceIn(0L, (rawTotal - 1000L).coerceAtLeast(0L)) else cleanStart
             activeSeekMs = safeSeek
-            activeLoopEndMs = (safeSeek + cleanDur).coerceAtMost(total)
+            activeLoopEndMs = if (hasValidTotal) (safeSeek + cleanDur).coerceAtMost(rawTotal) else (safeSeek + cleanDur)
             lastSeekTriggeredAtMs = System.currentTimeMillis()
             player.seekTo(safeSeek)
             isCurrentlyPaused = false
@@ -448,16 +620,17 @@ class StoryAudioPlayerController(private val context: Context) {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && !didSyncDuration && exoPlayer === player) {
-                    didSyncDuration = true
                     val rawDur = player.duration
-                    val totalDur = if (rawDur > 0L && rawDur != C.TIME_UNSET) rawDur else (activeSeekMs + clipDurationMs)
-                    onDurationKnown?.invoke(totalDur)
-                    val safeSeek = activeSeekMs.coerceIn(0L, (totalDur - 1000L).coerceAtLeast(0L))
-                    activeSeekMs = safeSeek
-                    activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(totalDur)
-                    if (safeSeek > 0L && kotlin.math.abs(player.currentPosition - safeSeek) > 600L) {
-                        lastSeekTriggeredAtMs = System.currentTimeMillis()
-                        player.seekTo(safeSeek)
+                    if (rawDur > 3_000L && rawDur != C.TIME_UNSET) {
+                        didSyncDuration = true
+                        onDurationKnown?.invoke(rawDur)
+                        val safeSeek = activeSeekMs.coerceIn(0L, (rawDur - 1000L).coerceAtLeast(0L))
+                        activeSeekMs = safeSeek
+                        activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(rawDur)
+                        if (safeSeek > 0L && kotlin.math.abs(player.currentPosition - safeSeek) > 600L) {
+                            lastSeekTriggeredAtMs = System.currentTimeMillis()
+                            player.seekTo(safeSeek)
+                        }
                     }
                 }
             }
@@ -469,14 +642,30 @@ class StoryAudioPlayerController(private val context: Context) {
             player.seekTo(seekMs)
         }
         player.prepare()
-        startLoopMonitor(player)
+        startLoopMonitor(player, clipDurationMs) { knownDur ->
+            if (!didSyncDuration) {
+                didSyncDuration = true
+                onDurationKnown?.invoke(knownDur)
+            }
+        }
     }
 
-    private fun startLoopMonitor(player: ExoPlayer) {
+    private fun startLoopMonitor(
+        player: ExoPlayer,
+        clipDurationMs: Long,
+        onLateDurationKnown: (Long) -> Unit
+    ) {
         loopMonitorJob?.cancel()
         loopMonitorJob = scope.launch {
             while (isActive && exoPlayer === player) {
                 delay(150L)
+                if (player.playbackState == Player.STATE_READY) {
+                    val rawDur = player.duration
+                    if (rawDur > 3_000L && rawDur != C.TIME_UNSET) {
+                        onLateDurationKnown(rawDur)
+                        activeLoopEndMs = (activeSeekMs + clipDurationMs).coerceAtMost(rawDur)
+                    }
+                }
                 if (!isCurrentlyPaused && player.playbackState == Player.STATE_READY) {
                     runCatching {
                         val pos = player.currentPosition
@@ -948,7 +1137,7 @@ fun StoryMusicPickerSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${track.artist} • ${track.mood}",
+                                            text = "${track.artist} • ${track.durationLabel} • ${track.mood}",
                                             color = Color.White.copy(alpha = 0.72f),
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
@@ -1347,7 +1536,7 @@ fun InstagramFullTrimmerOverlay(
                                     color = Color.White.copy(alpha = 0.08f)
                                 ) {
                                     Text(
-                                        text = "Clean Music (${trimClipSec}s) • ${formatMusicTime(safeStartMs)}",
+                                        text = "Clean Music (${trimClipSec}s) • ${formatMusicTime(safeStartMs)} / ${formatMusicTime(resolvedTotalDurationMs)}",
                                         color = Color.White.copy(alpha = 0.85f),
                                         fontSize = 11.sp,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1566,15 +1755,12 @@ fun InstagramFullTrimmerOverlay(
                         val windowHeightDp = 54.dp
                         val halfSidePaddingDp = ((maxWidth - windowWidthDp) / 2f).coerceAtLeast(0.dp)
 
-                        val slotWidthPx = with(density) { 6.dp.roundToPx() }.coerceAtLeast(4)
+                        val slotWidthPx = with(density) { 8.dp.roundToPx() }.coerceAtLeast(6)
                         val slotWidthDp = with(density) { slotWidthPx.toDp() }
                         val windowWidthPx = with(density) { windowWidthDp.toPx() }.coerceAtLeast(1f)
 
-                        val durationRatio = (resolvedTotalDurationMs.toFloat() / effectivePlaybackClipMs.coerceAtLeast(1_000L).toFloat())
-                            .coerceAtLeast(1f)
-                        val barCount = ((windowWidthPx * durationRatio) / slotWidthPx.toFloat())
-                            .toInt()
-                            .coerceAtLeast(18)
+                        // Dynamically generate proportional waveform bars across the ENTIRE song duration (1 bar per ~1.5 seconds)
+                        val barCount = ((resolvedTotalDurationMs / 1500L).toInt()).coerceAtLeast(20)
                         val totalWaveformWidthPx = (barCount * slotWidthPx).toFloat()
                         val maxScrollPx = (totalWaveformWidthPx - windowWidthPx).coerceAtLeast(0f)
 

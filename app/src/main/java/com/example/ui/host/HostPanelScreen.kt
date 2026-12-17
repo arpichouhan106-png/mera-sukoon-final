@@ -33,6 +33,8 @@ import com.example.ui.chat.VoiceMessageBubble
 import com.example.ui.chat.rememberVoicePlaybackController
 import com.example.ui.components.AvatarBadge
 
+import kotlinx.coroutines.delay
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostPanelScreen(
@@ -40,8 +42,18 @@ fun HostPanelScreen(
     onBack: () -> Unit
 ) {
     if (!viewModel.isOwner) {
-        LaunchedEffect(Unit) { onBack() }
-        return
+        LaunchedEffect(viewModel.isOwner) {
+            delay(400)
+            if (!viewModel.isOwner) {
+                onBack()
+            }
+        }
+        if (!viewModel.isOwner) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            return
+        }
     }
 
     var pinInput by remember { mutableStateOf("") }

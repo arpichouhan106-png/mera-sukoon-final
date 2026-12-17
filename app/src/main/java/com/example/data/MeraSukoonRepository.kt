@@ -1750,69 +1750,133 @@ class MeraSukoonRepository(
         }
     }
 
+    private fun parseHostChatThreadSafe(doc: DocumentSnapshot): HostChatThread? {
+        return try {
+            val parsed = doc.toObject(HostChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (parsed != null) {
+                parsed.copy(id = doc.id, userId = parsed.userId.ifBlank { doc.id })
+            } else null
+        } catch (e: Exception) {
+            try {
+                val data = doc.data ?: return null
+                HostChatThread(
+                    id = doc.id,
+                    userId = (data["userId"] as? String)?.ifBlank { doc.id } ?: doc.id,
+                    userName = (data["userName"] as? String) ?: "Dost",
+                    userUniqueId = (data["userUniqueId"] as? String) ?: "",
+                    userAvatarIndex = (data["userAvatarIndex"] as? Number)?.toLong() ?: 0L,
+                    mode = (data["mode"] as? String) ?: "AI",
+                    aiStyle = (data["aiStyle"] as? String) ?: "Dil Se Sukoon",
+                    lastMessage = (data["lastMessage"] as? String) ?: "",
+                    lastMessageBy = (data["lastMessageBy"] as? String) ?: "USER",
+                    lastUserMessageAt = doc.getTimestamp("lastUserMessageAt"),
+                    lastReplyAt = doc.getTimestamp("lastReplyAt"),
+                    unreadForOwner = (data["unreadForOwner"] as? Number)?.toLong() ?: 0L,
+                    createdAt = doc.getTimestamp("createdAt"),
+                    updatedAt = doc.getTimestamp("updatedAt")
+                )
+            } catch (e2: Exception) {
+                Log.w(REPO_TAG, "Failed to parse host thread ${doc.id}", e2)
+                null
+            }
+        }
+    }
+
+    private fun parseHostChatMessageSafe(doc: DocumentSnapshot): HostChatMessage? {
+        return try {
+            val parsed = doc.toObject(HostChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (parsed != null) {
+                parsed.copy(id = doc.id)
+            } else null
+        } catch (e: Exception) {
+            try {
+                val data = doc.data ?: return null
+                HostChatMessage(
+                    id = doc.id,
+                    userId = (data["userId"] as? String) ?: "",
+                    senderId = (data["senderId"] as? String) ?: "",
+                    senderName = (data["senderName"] as? String) ?: "",
+                    senderRole = (data["senderRole"] as? String) ?: "USER",
+                    style = data["style"] as? String,
+                    text = (data["text"] as? String) ?: "",
+                    audioBase64 = data["audioBase64"] as? String,
+                    durationSec = (data["durationSec"] as? Number)?.toLong() ?: 0L,
+                    createdAt = doc.getTimestamp("createdAt")
+                )
+            } catch (e2: Exception) {
+                Log.w(REPO_TAG, "Failed to parse host message ${doc.id}", e2)
+                null
+            }
+        }
+    }
+
     fun observeHostThread(targetUserId: String): Flow<HostChatThread?> {
         if (db == null) return guestHostThread
         return flow {
-            val uid = requireUserId()
-            val path = "host_chats/$targetUserId"
             val firestoreFlow = requireDb().collection("host_chats").document(targetUserId)
                 .snapshots()
-                .map { snap -> snap.toObject(HostChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-            if (isGuestMode) {
-                emitAll(
-                    firestoreFlow.catch { err ->
-                        Log.w(REPO_TAG, "Guest host thread fallback: ${err.message}")
-                        emitAll(guestHostThread)
-                    }
-                )
-            } else {
-                emitAll(firestoreFlow.handleStreamErrors(OperationType.GET, path, uid))
-            }
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else parseHostChatThreadSafe(snap)
+                }
+                .catch { err ->
+                    Log.w(REPO_TAG, "observeHostThread error: ${err.message}", err)
+                    if (isGuestMode) emitAll(guestHostThread) else emit(null)
+                }
+            emitAll(firestoreFlow)
         }
     }
 
     fun observeHostMessages(targetUserId: String): Flow<List<HostChatMessage>> {
         if (db == null) return guestHostMessages
         return flow {
-            val uid = requireUserId()
-            val path = "host_chats/$targetUserId/messages"
             val firestoreFlow = requireDb().collection("host_chats").document(targetUserId).collection("messages")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .limitToLast(100)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
-                    val msgs = snap.toObjects(HostChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val msgs = snap.documents.mapNotNull { doc ->
+                        parseHostChatMessageSafe(doc)
+                    }.sortedBy { msg ->
+                        msg.createdAt?.toDate()?.time ?: 0L
+                    }
                     if (isGuestMode && msgs.isNotEmpty()) {
                         guestHostMessages.value = msgs
                         guestStore?.saveCachedHostMessages(msgs)
                     }
                     msgs
                 }
-            if (isGuestMode) {
-                emitAll(
-                    firestoreFlow.catch { err ->
-                        Log.w(REPO_TAG, "Guest host messages fallback: ${err.message}")
+                .catch { err ->
+                    Log.w(REPO_TAG, "observeHostMessages error: ${err.message}", err)
+                    if (isGuestMode) {
                         emitAll(guestHostMessages)
+                    } else {
+                        emit(emptyList())
                     }
-                )
-            } else {
-                emitAll(firestoreFlow.handleStreamErrors(OperationType.LIST, path, uid))
-            }
+                }
+            emitAll(firestoreFlow)
         }
     }
 
     fun observeAllHostThreads(): Flow<List<HostChatThread>> {
         if (isGuestMode || db == null) return flowOf(emptyList())
         return flow {
-            val uid = requireUserId()
-            val path = "host_chats"
-            emitAll(
-                requireDb().collection("host_chats")
-                    .orderBy("updatedAt", Query.Direction.DESCENDING)
-                    .snapshots()
-                    .map { snap -> snap.toObjects(HostChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                    .handleStreamErrors(OperationType.LIST, path, uid)
-            )
+            val firestoreFlow = requireDb().collection("host_chats")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        parseHostChatThreadSafe(doc)
+                    }.sortedByDescending { thread ->
+                        thread.updatedAt?.toDate()?.time
+                            ?: thread.lastUserMessageAt?.toDate()?.time
+                            ?: thread.createdAt?.toDate()?.time
+                            ?: 0L
+                    }
+                }
+                .catch { err ->
+                    Log.w(REPO_TAG, "observeAllHostThreads error: ${err.message}", err)
+                    emit(emptyList())
+                }
+            emitAll(firestoreFlow)
         }
     }
 
@@ -2025,12 +2089,32 @@ class MeraSukoonRepository(
         return try {
             requireUserId()
             require(mode == "AI" || mode == "HUMAN") { "Invalid mode" }
-            requireDb().collection("host_chats").document(targetUserId).update(
-                mapOf(
-                    "mode" to mode,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val threadRef = requireDb().collection("host_chats").document(targetUserId)
+            val threadSnap = runCatching { threadRef.get().await() }.getOrNull()
+            if (threadSnap == null || !threadSnap.exists()) {
+                threadRef.set(
+                    mapOf(
+                        "userId" to targetUserId,
+                        "userName" to "Dost",
+                        "userUniqueId" to "",
+                        "userAvatarIndex" to 0L,
+                        "mode" to mode,
+                        "aiStyle" to "Dil Se Sukoon",
+                        "lastMessage" to "",
+                        "lastMessageBy" to "AI",
+                        "unreadForOwner" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                threadRef.update(
+                    mapOf(
+                        "mode" to mode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2114,15 +2198,35 @@ class MeraSukoonRepository(
                 )
             ).await()
 
-            threadRef.update(
-                mapOf(
-                    "lastMessage" to trimmed,
-                    "lastMessageBy" to "OWNER",
-                    "lastReplyAt" to FieldValue.serverTimestamp(),
-                    "unreadForOwner" to 0L,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val threadSnap = runCatching { threadRef.get().await() }.getOrNull()
+            if (threadSnap == null || !threadSnap.exists()) {
+                threadRef.set(
+                    mapOf(
+                        "userId" to targetUserId,
+                        "userName" to "Dost",
+                        "userUniqueId" to "",
+                        "userAvatarIndex" to 0L,
+                        "mode" to "HUMAN",
+                        "aiStyle" to "Dil Se Sukoon",
+                        "lastMessage" to trimmed,
+                        "lastMessageBy" to "OWNER",
+                        "lastReplyAt" to FieldValue.serverTimestamp(),
+                        "unreadForOwner" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                threadRef.update(
+                    mapOf(
+                        "lastMessage" to trimmed,
+                        "lastMessageBy" to "OWNER",
+                        "lastReplyAt" to FieldValue.serverTimestamp(),
+                        "unreadForOwner" to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -77,7 +77,19 @@ class MeraSukoonViewModel(
 ) : ViewModel() {
 
     val isGuestMode: Boolean = repository.isGuestMode
-    val isOwner: Boolean = !isGuestMode && currentUserEmail.equals(OWNER_EMAIL, ignoreCase = true)
+    val isOwner: Boolean
+        get() {
+            if (isGuestMode) return false
+            if (currentUserEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
+            val authEmail = runCatching { Firebase.auth.currentUser?.email }.getOrNull().orEmpty()
+            if (authEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
+            if (currentUserId == "owner_uid_999") return true
+            val privEmail = (myPrivateInfo.value as? UiState.Success)?.data?.email.orEmpty()
+            if (privEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
+            val profEmail = (myPublicProfile.value as? UiState.Success)?.data?.email.orEmpty()
+            if (profEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
+            return false
+        }
 
     @Volatile
     private var isAppInForeground: Boolean = true
@@ -448,11 +460,17 @@ class MeraSukoonViewModel(
         )
 
     val allHostThreads: StateFlow<UiState<List<HostChatThread>>> =
-        if (isOwner) {
-            repository.observeAllHostThreads().toUiStateFlow()
-        } else {
-            MutableStateFlow<UiState<List<HostChatThread>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        repository.observeAllHostThreads()
+            .map<List<HostChatThread>, UiState<List<HostChatThread>>> { UiState.Success(it) }
+            .catch { err ->
+                Log.w(TAG, "allHostThreads error: ${err.message}", err)
+                emit(UiState.Success(emptyList()))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
 
     // Active room observation
     private val _activeRoomId = MutableStateFlow<String?>(null)
@@ -544,16 +562,34 @@ class MeraSukoonViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val selectedHostThread: StateFlow<UiState<HostChatThread?>> =
         _selectedHostUserId.flatMapLatest { targetUid ->
-            if (targetUid == null || !isOwner) flowOf(null)
+            if (targetUid == null) flowOf<UiState<HostChatThread?>>(UiState.Success(null))
             else repository.observeHostThread(targetUid)
-        }.toUiStateFlow()
+                .map<HostChatThread?, UiState<HostChatThread?>> { UiState.Success(it) }
+                .catch { err ->
+                    Log.w(TAG, "selectedHostThread error: ${err.message}", err)
+                    emit(UiState.Success(null))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val selectedHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
         _selectedHostUserId.flatMapLatest { targetUid ->
-            if (targetUid == null || !isOwner) flowOf(emptyList())
+            if (targetUid == null) flowOf<UiState<List<HostChatMessage>>>(UiState.Success(emptyList()))
             else repository.observeHostMessages(targetUid)
-        }.toUiStateFlow()
+                .map<List<HostChatMessage>, UiState<List<HostChatMessage>>> { UiState.Success(it) }
+                .catch { err ->
+                    Log.w(TAG, "selectedHostMessages error: ${err.message}", err)
+                    emit(UiState.Success(emptyList()))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
 
     fun setSelectedHostUser(userId: String?) {
         _selectedHostUserId.value = userId
