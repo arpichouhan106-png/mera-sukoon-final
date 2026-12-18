@@ -88,6 +88,8 @@ data class MatchedListenerNavTarget(
     val friendUniqueId: String
 )
 
+private const val LISTENER_ESCALATION_TIMEOUT_SEC = 20
+
 class MeraSukoonViewModel(
     private val repository: MeraSukoonRepository,
     private val aiHelper: AiChatHelper,
@@ -279,6 +281,18 @@ class MeraSukoonViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                 initialValue = RewardsConfig()
+            )
+
+    val officialHostPhotoBase64: StateFlow<String?> =
+        repository.observeOfficialHostPhotoBase64()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(null)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = null
             )
 
     val myDilKiBaatPosts: StateFlow<List<DilKiBaatPost>> = confessions
@@ -824,7 +838,8 @@ class MeraSukoonViewModel(
 
         // 4. Instant direct snapshot listener for Owner priority escalations
         if (isOwner) {
-            val alertedEscIds = prefs.getAlertedNotificationIds("${currentUserId}_esc").toMutableSet()
+            SukoonNotificationHelper.ensureHostServiceChannel(context)
+            SukoonNotificationHelper.ensureOwnerEscalationsChannel(context)
             notificationListenerRegistrations += firestore.collection("owner_notifications")
                 .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                     if (error != null) {
@@ -836,18 +851,18 @@ class MeraSukoonViewModel(
                             doc.toObject(OwnerEscalationNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                                 ?.copy(id = doc.id)
                         }.getOrNull()
-                    }.filter { !it.isRead }
+                    }.filter { !it.isRead && it.type == "owner_listener_escalation" }
                         .sortedByDescending { it.timestamp }
                     escalations.forEach { esc ->
-                        if (esc.id.isNotBlank() && alertedEscIds.add(esc.id)) {
-                            prefs.markNotificationAlerted("${currentUserId}_esc", esc.id)
-                            SukoonNotificationHelper.showGeneralAlertNotification(
-                                context = context,
-                                notifId = "esc_${esc.id}",
-                                title = esc.title.ifBlank { "🔔 Direct Listener Request" },
-                                body = esc.message
-                            )
-                        }
+                        SukoonNotificationHelper.showOwnerEscalationNotification(
+                            context = context,
+                            ownerUid = authUid,
+                            escalationId = esc.id,
+                            title = esc.title.ifBlank { "🔔 Urgent Listener Escalation" },
+                            body = esc.message.ifBlank {
+                                "${esc.userName.ifBlank { "A user" }} ko Official Host se baat karni hai"
+                            }
+                        )
                     }
                 }
         }
@@ -1116,6 +1131,7 @@ class MeraSukoonViewModel(
         roomId: String,
         audioBase64: String,
         durationSec: Long,
+        voiceEffectTag: String? = null,
         onSent: () -> Unit = {}
     ) {
         val safeDuration = durationSec.coerceIn(1L, VOICE_MAX_SECONDS.toLong())
@@ -1125,7 +1141,8 @@ class MeraSukoonViewModel(
         }
         val profile = effectiveProfile()
         val messageId = UUID.randomUUID().toString()
-        val label = "🎤 Voice message (${formatAudioDuration(safeDuration)})"
+        val baseLabel = "🎤 Voice message (${formatAudioDuration(safeDuration)})"
+        val label = if (!voiceEffectTag.isNullOrBlank()) "$baseLabel [FX:$voiceEffectTag]" else baseLabel
         val optimisticMsg = RoomMessage(
             id = messageId,
             senderId = currentUserId,
@@ -2091,16 +2108,83 @@ class MeraSukoonViewModel(
         }
     }
 
-    fun toggleStoryLike(storyId: String, onDone: (Boolean) -> Unit = {}) {
+    fun updateOfficialHostPhoto(photoBase64: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.updateOfficialHostPhoto(photoBase64)
+                .onSuccess {
+                    _statusBannerMessage.value = "✅ Official Host 👑 DP update ho gayi!"
+                    onDone(true)
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "DP update nahi ho saki."
+                    onDone(false)
+                }
+        }
+    }
+
+    private fun buildStoryPreviewMeta(story: StoryItem): Pair<String, String?> {
+        val caption = when {
+            story.caption.isNotBlank() -> story.caption.trim().take(120)
+            !story.overlayText.isNullOrBlank() -> story.overlayText.trim().take(120)
+            !story.musicTitle.isNullOrBlank() -> "🎵 ${story.musicTitle}"
+            story.storyType == "VIDEO" -> "🎥 Video Story"
+            else -> "Story"
+        }
+        val safeThumb = story.imageBase64?.takeIf { it.isNotBlank() && it.length <= 155_000 }
+        return caption to safeThumb
+    }
+
+    fun toggleStoryLike(story: StoryItem, onDone: (Boolean) -> Unit = {}) {
         val myProfile = effectiveProfile()
         viewModelScope.launch {
-            repository.toggleStoryLike(storyId, myProfile).fold(
+            repository.toggleStoryLike(story.id, myProfile).fold(
                 onSuccess = { isLiked ->
+                    if (isLiked && story.authorId.isNotBlank() && story.authorId != currentUserId) {
+                        val targetProfile = UserPublicProfile(
+                            userId = story.authorId,
+                            nickname = story.authorName,
+                            uniqueId = story.authorUniqueId,
+                            avatarIndex = story.authorAvatarIndex,
+                            avatarBase64 = story.authorAvatarBase64
+                        )
+                        val (previewCaption, previewThumb) = buildStoryPreviewMeta(story)
+                        viewModelScope.launch(Dispatchers.IO) {
+                            repository.createOrGetPrivateChat(myProfile, targetProfile)
+                                .onSuccess { chatId ->
+                                    val participants = listOf(currentUserId, story.authorId).sorted()
+                                    repository.sendPrivateMessage(
+                                        chatId = chatId,
+                                        participantIds = participants,
+                                        myProfile = myProfile,
+                                        rawText = "❤️ Liked your story",
+                                        messageType = "story_reaction",
+                                        storyId = story.id,
+                                        storyPreviewCaption = previewCaption,
+                                        storyThumbnailBase64 = previewThumb
+                                    )
+                                }
+                        }
+                    }
                     onDone(isLiked)
                 },
                 onFailure = { err ->
                     showStatusBanner(err.message ?: "Story like update nahi ho saki.")
                 }
+            )
+        }
+    }
+
+    fun toggleStoryLike(storyId: String, onDone: (Boolean) -> Unit = {}) {
+        val match = (activeStories.value as? UiState.Success)?.data?.firstOrNull { it.id == storyId }
+        if (match != null) {
+            toggleStoryLike(match, onDone)
+            return
+        }
+        val myProfile = effectiveProfile()
+        viewModelScope.launch {
+            repository.toggleStoryLike(storyId, myProfile).fold(
+                onSuccess = { isLiked -> onDone(isLiked) },
+                onFailure = { err -> showStatusBanner(err.message ?: "Story like update nahi ho saki.") }
             )
         }
     }
@@ -2133,13 +2217,22 @@ class MeraSukoonViewModel(
             avatarIndex = story.authorAvatarIndex,
             avatarBase64 = story.authorAvatarBase64
         )
+        val (previewCaption, previewThumb) = buildStoryPreviewMeta(story)
         onDone()
         viewModelScope.launch(Dispatchers.IO) {
             repository.createOrGetPrivateChat(myProfile, targetProfile)
                 .onSuccess { chatId ->
                     val participants = listOf(currentUserId, story.authorId).sorted()
-                    val msgText = "Story reply: \"$trimmed\""
-                    repository.sendPrivateMessage(chatId, participants, myProfile, msgText)
+                    repository.sendPrivateMessage(
+                        chatId = chatId,
+                        participantIds = participants,
+                        myProfile = myProfile,
+                        rawText = trimmed,
+                        messageType = "story_reaction",
+                        storyId = story.id,
+                        storyPreviewCaption = previewCaption,
+                        storyThumbnailBase64 = previewThumb
+                    )
                         .onSuccess {
                             val (status, _) = connectionStateFor(story.authorId)
                             if (status == ConnectionStatus.NONE) {
@@ -2400,6 +2493,19 @@ class MeraSukoonViewModel(
                 listenerId = targetId,
                 listenerMood = mood
             ).onSuccess { chatId ->
+                val isOffline = !listenerProfile.online ||
+                    listenerProfile.listenerStatus.equals("OFFLINE", ignoreCase = true)
+                if (isOffline) {
+                    viewModelScope.launch {
+                        repository.escalateListenerChatToOwner(
+                            myProfile = myProfile,
+                            listenerProfile = listenerProfile,
+                            userMessagePreview = "User ne offline listener (${listenerProfile.publicDisplayName()}) ke saath chat shuru ki hai.",
+                            mood = mood,
+                            chatId = chatId
+                        )
+                    }
+                }
                 onChatReady(
                     MatchedListenerNavTarget(
                         chatId = chatId,
@@ -2424,8 +2530,34 @@ class MeraSukoonViewModel(
         val myProfile = effectiveProfile()
         val chosenMood = mood.ifBlank { LISTENER_MOOD_TOPICS.last() }
         _selectedListenerMood.value = chosenMood
+
+        val matchingOnlineListeners = onlineListeners.value.filter { listener ->
+            val uid = listener.userId.ifBlank { listener.id }
+            uid != currentUserId &&
+                !listener.isOwnerAccount() &&
+                listener.online &&
+                !listener.listenerStatus.equals("OFFLINE", ignoreCase = true) &&
+                (listener.listenerTopics.isEmpty() || chosenMood in listener.listenerTopics)
+        }
+
+        // If no online Listener is available right now, immediately route to Official Host & escalate
+        if (matchingOnlineListeners.isEmpty()) {
+            viewModelScope.launch {
+                repository.escalateListenerChatToOwner(
+                    myProfile = myProfile,
+                    listenerProfile = null,
+                    userMessagePreview = "Abhi koi online Listener uplabdh nahi hai — immediate Official Host routing ($chosenMood).",
+                    mood = chosenMood,
+                    chatId = ""
+                )
+            }
+            _statusBannerMessage.value = "Abhi koi online Listener free nahi hai — Official Host ko alert bhej kar connect kar rahe hain ✨"
+            _fallbackToHostAiSignal.value = moodStyleForTopic(chosenMood)
+            return
+        }
+
         _isSearchingLiveListener.value = true
-        _liveCountdownSec.value = 30
+        _liveCountdownSec.value = LISTENER_ESCALATION_TIMEOUT_SEC
 
         viewModelScope.launch {
             repository.createLiveListenerRequest(myProfile, chosenMood)
@@ -2450,7 +2582,7 @@ class MeraSukoonViewModel(
                         }
                     }
                     liveMatchCountdownJob = viewModelScope.launch {
-                        for (sec in 30 downTo 1) {
+                        for (sec in LISTENER_ESCALATION_TIMEOUT_SEC downTo 1) {
                             _liveCountdownSec.value = sec
                             delay(1000L)
                         }
@@ -2460,7 +2592,14 @@ class MeraSukoonViewModel(
                             _activeLiveRequestId.value = null
                             _liveCountdownSec.value = 0
                             repository.updateLiveListenerRequestStatus(reqId, "timeout")
-                            _statusBannerMessage.value = "Koi listener abhi free nahi tha — Official Host / Dil Se AI se connect ho rahe hain ✨"
+                            repository.escalateListenerChatToOwner(
+                                myProfile = myProfile,
+                                listenerProfile = null,
+                                userMessagePreview = "20s tak kisi online Listener ne accept nahi kiya ($chosenMood).",
+                                mood = chosenMood,
+                                chatId = ""
+                            )
+                            _statusBannerMessage.value = "20s mein koi listener join nahi hua — Official Host ko escalate kar diya gaya hai ✨"
                             _fallbackToHostAiSignal.value = moodStyleForTopic(chosenMood)
                         }
                     }

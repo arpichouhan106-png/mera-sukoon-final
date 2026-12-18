@@ -326,7 +326,7 @@ fun HomeScreen(
             currentUserId = viewModel.currentUserId,
             firestore = viewModel.firestoreForMedia(),
             onMarkViewed = { story -> viewModel.markStoryViewed(story) },
-            onToggleLike = { story -> viewModel.toggleStoryLike(story.id) },
+            onToggleLike = { story -> viewModel.toggleStoryLike(story) },
             onReplyToStory = { story, replyText, onDone ->
                 viewModel.replyToStory(story, replyText, onDone)
             },
@@ -913,8 +913,10 @@ fun HomeScreen(
                                         .padding(16.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val officialHostPhoto by viewModel.officialHostPhotoBase64.collectAsState()
                                     AvatarBadge(
                                         avatarIndex = 2L,
+                                        avatarBase64 = officialHostPhoto,
                                         size = 52.dp,
                                         showOnlineDot = true,
                                         isOnline = true
@@ -956,8 +958,10 @@ fun HomeScreen(
                                         modifier = Modifier.padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val pinnedHostPhoto by viewModel.officialHostPhotoBase64.collectAsState()
                                         AvatarBadge(
                                             avatarIndex = 2L,
+                                            avatarBase64 = pinnedHostPhoto,
                                             size = 48.dp,
                                             showOnlineDot = true,
                                             isOnline = true,
@@ -1032,7 +1036,7 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // 30-Second Live Matching Card or Glowing Connect CTA
+                                // 20-Second Live Matching Card or Glowing Connect CTA
                                 if (isSearchingLiveListener) {
                                     Card(
                                         shape = RoundedCornerShape(18.dp),
@@ -1072,14 +1076,14 @@ fun HomeScreen(
                                                 }
                                             }
                                             LinearProgressIndicator(
-                                                progress = { (liveCountdownSec.toFloat() / 30f).coerceIn(0f, 1f) },
+                                                progress = { (liveCountdownSec.toFloat() / 20f).coerceIn(0f, 1f) },
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(6.dp)
                                                     .clip(RoundedCornerShape(3.dp))
                                             )
                                             Text(
-                                                text = "Mood: $selectedListenerMood • 30s me koi join na ho to Official Host / AI auto-connect ho jayega.",
+                                                text = "Mood: $selectedListenerMood • 20s me koi join na ho to Official Host / AI auto-connect ho jayega.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

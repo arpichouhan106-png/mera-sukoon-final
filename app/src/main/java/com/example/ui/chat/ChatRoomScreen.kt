@@ -33,13 +33,23 @@ import com.example.data.UserPublicProfile
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.InterstitialAdDialog
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CommunityRulesDialog
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.profile.FullHdDpViewerDialog
+import kotlinx.coroutines.delay
+
+private const val GUPSHUP_PERIODIC_AD_INTERVAL_MS = 12 * 60 * 1000L // 12 minutes
+private const val TYPING_IDLE_BREAK_MS = 8_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,7 +87,28 @@ fun ChatRoomScreen(
     var showReportDialogFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportReason by remember { mutableStateOf("Abusive or spam messages") }
     var showExitInterstitial by remember { mutableStateOf(false) }
+    var showPeriodicInterstitial by remember { mutableStateOf(false) }
     var showGuestGoogleGate by remember { mutableStateOf(false) }
+    var selectedVoiceEffect by remember { mutableStateOf(MagicVoiceEffect.NORMAL) }
+    var showMagicVoicePicker by remember { mutableStateOf(false) }
+    var lastTypingAtMs by remember { mutableLongStateOf(0L) }
+    var elapsedActiveRoomMs by remember { mutableLongStateOf(0L) }
+    var isRoomResumed by remember { mutableStateOf(true) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isRoomResumed = true
+                Lifecycle.Event.ON_PAUSE -> isRoomResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     fun handleGracefulExit() {
         if (AdMobConfig.shouldShowExitInterstitial()) {
@@ -94,6 +125,37 @@ fun ChatRoomScreen(
     val playbackController = rememberVoicePlaybackController(
         onError = { msg -> viewModel.showStatusBanner(msg) }
     )
+
+    // Safe 12-minute periodic interstitial timer while active in GupShup Room
+    LaunchedEffect(
+        isRoomResumed,
+        showPeriodicInterstitial,
+        showExitInterstitial,
+        showRulesDialog,
+        showGuestGoogleGate,
+        selectedMessageForProfile,
+        selectedMessageForOptions,
+        showReportDialogFor
+    ) {
+        val anyDialogOpen = showRulesDialog ||
+            showGuestGoogleGate ||
+            selectedMessageForProfile != null ||
+            selectedMessageForOptions != null ||
+            showReportDialogFor != null
+        while (isRoomResumed && !showPeriodicInterstitial && !showExitInterstitial) {
+            delay(1_000L)
+            elapsedActiveRoomMs += 1_000L
+            if (elapsedActiveRoomMs >= GUPSHUP_PERIODIC_AD_INTERVAL_MS && !anyDialogOpen) {
+                val idleSinceTyping = inputText.isBlank() ||
+                    (System.currentTimeMillis() - lastTypingAtMs) >= TYPING_IDLE_BREAK_MS
+                val audioQuiet = !playbackController.isPlaying
+                if (idleSinceTyping && audioQuiet) {
+                    showPeriodicInterstitial = true
+                    break
+                }
+            }
+        }
+    }
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let {
@@ -115,6 +177,15 @@ fun ChatRoomScreen(
             onDismiss = {
                 showExitInterstitial = false
                 onBack()
+            }
+        )
+    }
+
+    if (showPeriodicInterstitial) {
+        InterstitialAdDialog(
+            onDismiss = {
+                showPeriodicInterstitial = false
+                elapsedActiveRoomMs = 0L
             }
         )
     }
@@ -334,7 +405,7 @@ fun ChatRoomScreen(
         AlertDialog(
             onDismissRequest = { selectedMessageForOptions = null },
             title = { Text("Message Options") },
-            text = { Text("\"${msg.text.take(60)}\"") },
+            text = { Text("\"${MagicVoiceEffect.stripTag(msg.text).take(60)}\"") },
             confirmButton = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -468,14 +539,67 @@ fun ChatRoomScreen(
                     .background(MaterialTheme.colorScheme.surface)
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             ) {
+                if (showMagicVoicePicker) {
+                    MagicVoiceSelectorStrip(
+                        selectedEffect = selectedVoiceEffect,
+                        onSelectEffect = { effect ->
+                            selectedVoiceEffect = effect
+                        },
+                        onDismiss = { showMagicVoicePicker = false }
+                    )
+                }
                 VoiceChatInputBar(
                     inputText = inputText,
-                    onInputTextChange = { inputText = it },
+                    onInputTextChange = {
+                        inputText = it
+                        lastTypingAtMs = System.currentTimeMillis()
+                    },
                     placeholder = "Hindi ya Hinglish mein likhein...",
                     inputTestTag = "room_message_input",
                     sendButtonTestTag = "room_send_button",
                     micButtonTestTag = "room_mic_button",
                     playbackController = playbackController,
+                    previewPitch = selectedVoiceEffect.pitch,
+                    previewSpeed = selectedVoiceEffect.speed,
+                    voiceEffectLabel = selectedVoiceEffect.shortBadgeLabel,
+                    magicVoiceAccessory = {
+                        val isFxActive = selectedVoiceEffect != MagicVoiceEffect.NORMAL
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isFxActive || showMagicVoicePicker) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFxActive || showMagicVoicePicker) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Magic Voice Changer"
+                                ) { showMagicVoicePicker = !showMagicVoicePicker }
+                                .semantics {
+                                    contentDescription = "Magic Voice Changer (${selectedVoiceEffect.displayName})"
+                                }
+                                .testTag("room_magic_voice_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (isFxActive) selectedVoiceEffect.emoji else "🎭",
+                                    fontSize = 19.sp
+                                )
+                            }
+                        }
+                    },
                     onSendText = { msg ->
                         if (msg.isNotBlank()) {
                             viewModel.sendRoomMessage(roomId, msg) {
@@ -487,8 +611,10 @@ fun ChatRoomScreen(
                         viewModel.sendRoomVoiceMessage(
                             roomId = roomId,
                             audioBase64 = audioBase64,
-                            durationSec = durationSec
+                            durationSec = durationSec,
+                            voiceEffectTag = selectedVoiceEffect.tagCode
                         )
+                        showMagicVoicePicker = false
                     },
                     onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
                 )
@@ -542,6 +668,13 @@ fun ChatRoomScreen(
                     )
                 }
             }
+
+            // Expandable Live Games bar (Quiz, Antakshari, Tambola)
+            GupShupGamesBar(
+                onShareToRoom = { shareText ->
+                    viewModel.sendRoomMessage(roomId, shareText)
+                }
+            )
 
             when (val state = roomMessagesState) {
                 is UiState.Loading -> {
@@ -673,12 +806,16 @@ fun ChatRoomScreen(
                                                 Spacer(modifier = Modifier.height(2.dp))
                                             }
                                             if (!msg.audioBase64.isNullOrBlank()) {
+                                                val voiceFx = MagicVoiceEffect.parseFromText(msg.text)
                                                 VoiceMessageBubble(
                                                     messageId = msg.id,
                                                     audioBase64 = msg.audioBase64,
                                                     durationSec = msg.durationSec,
                                                     isMe = isMe,
                                                     playbackController = playbackController,
+                                                    voicePitch = voiceFx.pitch,
+                                                    voiceSpeed = voiceFx.speed,
+                                                    voiceEffectLabel = voiceFx.shortBadgeLabel,
                                                     modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
                                                 )
                                             } else {

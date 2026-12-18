@@ -295,7 +295,7 @@ fun HostPanelScreen(
                     item(key = "hdr_escalations") {
                         OwnerSectionHeader(
                             title = "🔔 Direct Listener Escalations (${escalations.size})",
-                            subtitle = "Offline ya 30s unresponsive listeners yahan auto-route hote hain"
+                            subtitle = "Offline ya 20s unresponsive listeners yahan auto-route hote hain"
                         )
                     }
 

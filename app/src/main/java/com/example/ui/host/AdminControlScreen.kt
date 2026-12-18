@@ -1,7 +1,15 @@
 package com.example.ui.host
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +25,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -36,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DilKiBaatPost
 import com.example.data.HostChatThread
 import com.example.data.OWNER_EMAIL
+import com.example.data.OWNER_PUBLIC_DISPLAY_NAME
 import com.example.data.OwnerEscalationNotification
 import com.example.data.RewardClaim
 import com.example.data.UiState
@@ -43,7 +53,11 @@ import com.example.data.UserPublicProfile
 import com.example.data.formatChatClockTime
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.components.AvatarBadge
+import java.io.ByteArrayOutputStream
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class AdminTab(val label: String) {
     PAYOUTS("💰 UPI Payouts"),
@@ -98,6 +112,31 @@ fun AdminControlScreen(
     val allThreadsState by viewModel.allHostThreads.collectAsStateWithLifecycle()
     val confessionsState by viewModel.confessions.collectAsStateWithLifecycle()
     val globalNotice by viewModel.globalNotice.collectAsStateWithLifecycle()
+    val officialHostPhotoBase64 by viewModel.officialHostPhotoBase64.collectAsStateWithLifecycle()
+    val myPublicProfileState by viewModel.myPublicProfile.collectAsStateWithLifecycle()
+    val currentHostDp = officialHostPhotoBase64
+        ?: (myPublicProfileState as? UiState.Success)?.data?.avatarBase64
+
+    val coroutineScope = rememberCoroutineScope()
+    var isUploadingHostDp by remember { mutableStateOf(false) }
+    val hostDpPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isUploadingHostDp = true
+                val encoded = compressHostAvatarToBase64(context, uri)
+                if (encoded == null) {
+                    isUploadingHostDp = false
+                    Toast.makeText(context, "Image load nahi ho saki.", Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.updateOfficialHostPhoto(encoded) {
+                        isUploadingHostDp = false
+                    }
+                }
+            }
+        }
+    }
 
     var noticeInput by remember { mutableStateOf("") }
     LaunchedEffect(globalNotice?.message) {
@@ -231,13 +270,97 @@ fun AdminControlScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            // Live Overview Counters (2x2 Grid)
+            // Official Host Profile DP Card + Live Overview Counters (2x2 Grid)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_change_host_dp_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            AvatarBadge(
+                                avatarIndex = 2L,
+                                avatarBase64 = currentHostDp,
+                                size = 46.dp,
+                                showOnlineDot = true,
+                                isOnline = true,
+                                isVip = true
+                            )
+                            Column {
+                                Text(
+                                    text = OWNER_PUBLIC_DISPLAY_NAME,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isUploadingHostDp) "Compressing & saving DP..." else "Visible in Dil Se Sukoon & chats",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                if (!isUploadingHostDp) {
+                                    hostDpPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            },
+                            enabled = !isUploadingHostDp,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_change_host_dp_button")
+                        ) {
+                            if (isUploadingHostDp) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Image,
+                                    contentDescription = "Change Official Host DP",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "🖼️ Change DP",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -362,7 +485,7 @@ fun AdminControlScreen(
                         item(key = "hdr_escalations") {
                             AdminSectionHeader(
                                 title = "🔔 Listener Escalations (${escalations.size})",
-                                subtitle = "Offline ya unresponsive listeners ke chats yahan escalate hote hain"
+                                subtitle = "Offline ya 20s unresponsive listeners ke chats yahan escalate hote hain"
                             )
                         }
                         if (escalations.isEmpty()) {
@@ -1182,3 +1305,31 @@ private fun AdminConfessionModerationCard(
         }
     }
 }
+
+private suspend fun compressHostAvatarToBase64(context: Context, uri: Uri): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@runCatching null
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                ?: return@runCatching null
+            val minDim = minOf(decoded.width, decoded.height)
+            val cropX = (decoded.width - minDim) / 2
+            val cropY = (decoded.height - minDim) / 2
+            val square = Bitmap.createBitmap(decoded, cropX, cropY, minDim, minDim)
+            val scaled = Bitmap.createScaledBitmap(square, 320, 320, true)
+            if (square !== decoded) square.recycle()
+            if (scaled !== square) decoded.recycle()
+
+            val baos = ByteArrayOutputStream()
+            var quality = 84
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            while (baos.size() > 145_000 && quality > 35) {
+                baos.reset()
+                quality -= 10
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            }
+            scaled.recycle()
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+    }

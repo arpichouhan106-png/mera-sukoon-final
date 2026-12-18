@@ -122,6 +122,7 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
              (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 360000)) &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 360000)) &&
              (!('vipFrameUntilMs' in data) || (data.vipFrameUntilMs is int && data.vipFrameUntilMs >= 0)) &&
              (!('listenerMode' in data) || (data.listenerMode is bool)) &&
              (!('listenerStatus' in data) || (data.listenerStatus is string && data.listenerStatus in ['ONLINE', 'BUSY'])) &&
@@ -227,7 +228,10 @@ service cloud.firestore {
              (!('isSeen' in data) || (data.isSeen is bool)) &&
              (!('seenAt' in data) || (data.seenAt is int && data.seenAt >= 0)) &&
              (!('reaction' in data) || (data.reaction is string && data.reaction.size() <= 16)) &&
-             (!('messageType' in data) || (data.messageType is string && data.messageType in ['text', 'voice', 'heartbeat', 'gesture'])) &&
+             (!('messageType' in data) || (data.messageType is string && data.messageType in ['text', 'voice', 'heartbeat', 'gesture', 'story_reaction'])) &&
+             (!('storyId' in data) || (data.storyId is string && data.storyId.size() <= 128)) &&
+             (!('storyPreviewCaption' in data) || (data.storyPreviewCaption is string && data.storyPreviewCaption.size() <= 240)) &&
+             (!('storyThumbnailBase64' in data) || (data.storyThumbnailBase64 is string && data.storyThumbnailBase64.size() <= 160000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -293,7 +297,7 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -315,7 +319,7 @@ service cloud.firestore {
                               incoming().email.lower() == request.auth.token.email.lower())
                            ) &&
                            isValidUserPublicProfile(incoming(), userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'updatedAt'])
                          ) ||
                          (
                            !isOwnerOfProfile(userId) &&
@@ -479,12 +483,13 @@ service cloud.firestore {
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'participantIds', 'ownerUids', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'timestamp', 'isSeen', 'seenAt', 'reaction', 'messageType', 'createdAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'participantIds', 'ownerUids', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'timestamp', 'isSeen', 'seenAt', 'reaction', 'messageType', 'storyId', 'storyPreviewCaption', 'storyThumbnailBase64', 'createdAt']) &&
                          isValidPrivateMessage(incoming(), chatId) &&
                          exists(/databases/$(database)/documents/private_chats/$(chatId)) &&
                          hasParticipantAccess(get(/databases/$(database)/documents/private_chats/$(chatId)).data) &&
                          incoming().participantIds == get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&
                          (
+                           incoming().get('messageType', 'text') == 'story_reaction' ||
                            !exists(/databases/$(database)/documents/chat_requests/$(chatId)) ||
                            get(/databases/$(database)/documents/chat_requests/$(chatId)).data.status == 'ACCEPTED'
                          );
@@ -928,7 +933,15 @@ service cloud.firestore {
                                    (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time))
                                  ) ||
                                  (
-                                   docId != 'rewards' &&
+                                   docId == 'host_profile' &&
+                                   incoming().keys().hasOnly(['photoBase64', 'avatarBase64', 'updatedBy', 'updatedAt']) &&
+                                   (!('photoBase64' in incoming()) || (incoming().photoBase64 is string && incoming().photoBase64.size() <= 240000)) &&
+                                   (!('avatarBase64' in incoming()) || (incoming().avatarBase64 is string && incoming().avatarBase64.size() <= 240000)) &&
+                                   (!('updatedBy' in incoming()) || (incoming().updatedBy is string && incoming().updatedBy.size() <= 120)) &&
+                                   (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time))
+                                 ) ||
+                                 (
+                                   docId != 'rewards' && docId != 'host_profile' &&
                                    incoming().keys().hasAll(['message', 'isActive', 'updatedAt']) &&
                                    incoming().keys().hasOnly(['message', 'isActive', 'updatedBy', 'updatedAt']) &&
                                    incoming().message is string && incoming().message.size() <= 500 &&

@@ -54,6 +54,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ai.AiChatHelper
 import com.example.notifications.NotificationDeepLink
+import com.example.notifications.OwnerAlertBackgroundService
 import com.example.notifications.SukoonNotificationHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
@@ -170,6 +171,8 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         SukoonNotificationHelper.ensureNotificationChannel(this)
         SukoonNotificationHelper.ensureAlertsNotificationChannel(this)
+        SukoonNotificationHelper.ensureHostServiceChannel(this)
+        SukoonNotificationHelper.ensureOwnerEscalationsChannel(this)
         AdMobConfig.initializeSafely(this)
 
         enableEdgeToEdge()
@@ -297,6 +300,12 @@ fun AppContent(
             savedAccountsStore.saveActiveSession(currentUid, "", user.email.orEmpty())
         }
         lastObservedUserUid = currentUid
+    }
+
+    LaunchedEffect(user?.uid, user?.email, isExplicitlyLoggedOut, isAuthenticatedSession) {
+        if (user == null || isExplicitlyLoggedOut || !isAuthenticatedSession) {
+            OwnerAlertBackgroundService.stop(context)
+        }
     }
 
     if (user == null || isExplicitlyLoggedOut || !isAuthenticatedSession) {
@@ -600,15 +609,34 @@ private fun AuthenticatedApp(
     }
 
     if (viewModel.isOwner) {
+        val ownerNotifPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) {
+            OwnerAlertBackgroundService.startIfOwner(context)
+        }
+        LaunchedEffect(viewModel.isOwner) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !SukoonNotificationHelper.hasNotificationPermission(context)
+            ) {
+                ownerNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                OwnerAlertBackgroundService.startIfOwner(context)
+            }
+        }
         AdminControlScreen(
             viewModel = viewModel,
             onLogout = {
+                OwnerAlertBackgroundService.stop(context)
                 viewModel.setOnline(false)
                 onExitToLogin(null)
                 signOutUser(credentialManager, scope, context = context)
             }
         )
         return
+    }
+
+    LaunchedEffect(Unit) {
+        OwnerAlertBackgroundService.stop(context)
     }
 
     val navController = rememberNavController()

@@ -83,7 +83,8 @@ private enum class NotificationFilter(val label: String) {
     ALL("All"),
     REQUESTS("Requests"),
     STORY_LIKES("Story Likes"),
-    POST_LIKES("Post Likes")
+    POST_LIKES("Post Likes"),
+    ESCALATIONS("Escalations")
 }
 
 private data class NotificationVisualMeta(
@@ -163,8 +164,12 @@ fun NotificationsScreen(
                 !it.title.contains("New Story Reply", ignoreCase = true)
         }
 
-    LaunchedEffect(incomingRequests, rawNotifications) {
-        val uids = (incomingRequests.map { it.requesterId } + rawNotifications.map { it.senderUid })
+    LaunchedEffect(incomingRequests, rawNotifications, ownerEscalations) {
+        val uids = (
+            incomingRequests.map { it.requesterId } +
+                rawNotifications.map { it.senderUid } +
+                ownerEscalations.map { it.userId }
+            )
             .filter { it.isNotBlank() }
             .distinct()
         uids.forEach { uid ->
@@ -253,11 +258,17 @@ fun NotificationsScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                NotificationFilter.entries.forEach { filter ->
-                    val label = if (filter == NotificationFilter.REQUESTS && incomingRequests.isNotEmpty()) {
-                        "${filter.label} (${incomingRequests.size})"
-                    } else {
-                        filter.label
+                val visibleFilters = remember(ownerEscalations) {
+                    if (ownerEscalations.isNotEmpty()) NotificationFilter.entries
+                    else NotificationFilter.entries.filter { it != NotificationFilter.ESCALATIONS }
+                }
+                visibleFilters.forEach { filter ->
+                    val label = when {
+                        filter == NotificationFilter.REQUESTS && incomingRequests.isNotEmpty() ->
+                            "${filter.label} (${incomingRequests.size})"
+                        filter == NotificationFilter.ESCALATIONS && ownerEscalations.count { !it.isRead } > 0 ->
+                            "${filter.label} (${ownerEscalations.count { !it.isRead }})"
+                        else -> filter.label
                     }
                     FilterChip(
                         selected = selectedFilter == filter,
@@ -296,7 +307,10 @@ fun NotificationsScreen(
                         selectedFilter == NotificationFilter.REQUESTS
                     val visibleRequests = if (showPendingRequests) incomingRequests else emptyList()
 
-                    val visibleEscalations = if (selectedFilter == NotificationFilter.ALL) ownerEscalations else emptyList()
+                    val visibleEscalations = if (
+                        selectedFilter == NotificationFilter.ALL ||
+                        selectedFilter == NotificationFilter.ESCALATIONS
+                    ) ownerEscalations else emptyList()
 
                     val filteredNotifs = remember(rawNotifications, selectedFilter) {
                         when (selectedFilter) {
@@ -312,6 +326,7 @@ fun NotificationsScreen(
                             NotificationFilter.POST_LIKES -> rawNotifications.filter {
                                 it.type == "POST_LIKE"
                             }
+                            NotificationFilter.ESCALATIONS -> emptyList()
                         }
                     }
 
@@ -495,17 +510,28 @@ fun NotificationsScreen(
                                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.tertiary,
-                                                modifier = Modifier.size(40.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
+                                            val escProfile = resolvedProfiles[esc.userId]
+                                            Box(modifier = Modifier.size(46.dp)) {
+                                                AvatarBadge(
+                                                    avatarIndex = escProfile?.avatarIndex ?: 0L,
+                                                    avatarBase64 = escProfile?.avatarBase64,
+                                                    size = 42.dp,
+                                                    modifier = Modifier.align(Alignment.Center)
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(18.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.tertiary)
+                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Notifications,
-                                                        contentDescription = "Owner Escalation",
+                                                        contentDescription = "Host Escalation",
                                                         tint = MaterialTheme.colorScheme.onTertiary,
-                                                        modifier = Modifier.size(20.dp)
+                                                        modifier = Modifier.size(10.dp)
                                                     )
                                                 }
                                             }

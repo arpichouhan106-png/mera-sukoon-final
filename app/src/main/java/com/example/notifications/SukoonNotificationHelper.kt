@@ -101,6 +101,147 @@ object SukoonNotificationHelper {
         }
     }
 
+    const val CHANNEL_ID_HOST_SERVICE = "mera_sukoon_host_service"
+    const val CHANNEL_NAME_HOST_SERVICE = "Official Host Background Status"
+    const val CHANNEL_ID_OWNER_ESCALATIONS = "mera_sukoon_owner_escalations"
+    const val CHANNEL_NAME_OWNER_ESCALATIONS = "Urgent Listener Escalations"
+    const val OWNER_ESCALATION_VIBRATION_MS = 400L
+
+    private val escalationDedupLock = Any()
+
+    fun ensureHostServiceChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID_HOST_SERVICE) != null) return
+
+            val channel = NotificationChannel(
+                CHANNEL_ID_HOST_SERVICE,
+                CHANNEL_NAME_HOST_SERVICE,
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Low-profile status notification showing Mera Sukoon Host alert monitoring is active."
+                enableVibration(false)
+                setSound(null, null)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun ensureOwnerEscalationsChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID_OWNER_ESCALATIONS) != null) return
+
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                CHANNEL_ID_OWNER_ESCALATIONS,
+                CHANNEL_NAME_OWNER_ESCALATIONS,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Immediate sound and vibration alerts when a Listener chat escalates after 20 seconds."
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, OWNER_ESCALATION_VIBRATION_MS, 180L, OWNER_ESCALATION_VIBRATION_MS, 180L, 350L)
+                setSound(soundUri, audioAttrs)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun buildHostServiceNotification(context: Context): android.app.Notification {
+        val appContext = context.applicationContext
+        ensureHostServiceChannel(appContext)
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_NOTIFICATIONS_CENTER)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            "owner_host_service".hashCode(),
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val iconRes = resolveNotificationIconRes(appContext)
+        return NotificationCompat.Builder(appContext, CHANNEL_ID_HOST_SERVICE)
+            .setSmallIcon(iconRes)
+            .setContentTitle("Mera Sukoon Host Active")
+            .setContentText("Monitoring 20-second Listener escalations")
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    fun showOwnerEscalationNotification(
+        context: Context,
+        ownerUid: String,
+        escalationId: String,
+        title: String,
+        body: String
+    ): Boolean {
+        if (escalationId.isBlank()) return false
+        val appContext = context.applicationContext
+        if (!hasNotificationPermission(appContext)) return false
+        val prefs = ThemePreferences(appContext)
+        val bucketKey = "${ownerUid.ifBlank { "owner" }}_esc"
+        synchronized(escalationDedupLock) {
+            val alerted = prefs.getAlertedNotificationIds(bucketKey)
+            if (escalationId in alerted) return false
+            prefs.markNotificationAlerted(bucketKey, escalationId)
+        }
+        ensureOwnerEscalationsChannel(appContext)
+
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_NOTIFICATIONS_CENTER)
+        }
+        val requestCode = ("owner_esc_$escalationId").hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val iconRes = resolveNotificationIconRes(appContext)
+        val largeBitmap = runCatching { BitmapFactory.decodeResource(appContext.resources, iconRes) }.getOrNull()
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_OWNER_ESCALATIONS)
+            .setSmallIcon(iconRes)
+            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .setContentTitle(title.ifBlank { "🔔 Urgent Listener Escalation (20s)" })
+            .setContentText(body.ifBlank { "A user needs Official Host attention right now." })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "A user needs Official Host attention right now." }))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(soundUri)
+            .setVibrate(longArrayOf(0L, OWNER_ESCALATION_VIBRATION_MS, 180L, OWNER_ESCALATION_VIBRATION_MS, 180L, 350L))
+            .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(appContext).notify(requestCode, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(

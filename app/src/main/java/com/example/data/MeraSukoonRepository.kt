@@ -121,6 +121,7 @@ class MeraSukoonRepository(
     private val guestRewardClaims = MutableStateFlow<List<RewardClaim>>(emptyList())
     private val guestLiveRequests = MutableStateFlow<List<LiveListenerRequest>>(emptyList())
     private val guestGlobalNotice = MutableStateFlow<GlobalNotice?>(null)
+    private val guestHostPhotoBase64 = MutableStateFlow<String?>(null)
     private val guestOwnerEscalations = MutableStateFlow<List<OwnerEscalationNotification>>(emptyList())
 
     fun pairIdFor(uid1: String, uid2: String): String {
@@ -1787,7 +1788,10 @@ class MeraSukoonRepository(
         messageId: String = UUID.randomUUID().toString(),
         audioBase64: String? = null,
         durationSec: Long = 0L,
-        messageType: String = if (!audioBase64.isNullOrBlank()) "voice" else "text"
+        messageType: String = if (!audioBase64.isNullOrBlank()) "voice" else "text",
+        storyId: String? = null,
+        storyPreviewCaption: String? = null,
+        storyThumbnailBase64: String? = null
     ): Result<Unit> {
         val isVoice = !audioBase64.isNullOrBlank()
         val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
@@ -1800,8 +1804,12 @@ class MeraSukoonRepository(
             isVoice -> "voice"
             messageType == "heartbeat" -> "heartbeat"
             messageType == "gesture" -> "gesture"
+            messageType == "story_reaction" -> "story_reaction"
             else -> "text"
         }
+        val cleanStoryId = storyId?.trim()?.takeIf { it.isNotBlank() }?.take(128)
+        val cleanStoryCaption = storyPreviewCaption?.trim()?.takeIf { it.isNotBlank() }?.take(240)
+        val cleanStoryThumb = storyThumbnailBase64?.takeIf { it.isNotBlank() && it.length <= 160_000 }
         val nowMs = System.currentTimeMillis()
         if (isVoice) {
             if (audioBase64!!.length > VOICE_MAX_BASE64_LEN) {
@@ -1820,7 +1828,7 @@ class MeraSukoonRepository(
         }
         if (isGuestMode || db == null) {
             val req = guestChatRequests.value.firstOrNull { it.id == chatId }
-            if (req != null && req.status != "ACCEPTED") {
+            if (cleanType != "story_reaction" && req != null && req.status != "ACCEPTED") {
                 return Result.failure(IllegalStateException("Private message bhejne ke liye pehle Follow / Chat Request accept hona zaroori hai."))
             }
             val newMsg = PrivateMessage(
@@ -1837,6 +1845,9 @@ class MeraSukoonRepository(
                 seenAt = 0L,
                 reaction = "",
                 messageType = cleanType,
+                storyId = cleanStoryId,
+                storyPreviewCaption = cleanStoryCaption,
+                storyThumbnailBase64 = cleanStoryThumb,
                 createdAt = Timestamp.now()
             )
             val mapCopy = guestPrivateMessages.value.toMutableMap()
@@ -1853,9 +1864,11 @@ class MeraSukoonRepository(
         return try {
             val uid = requireUserId()
             val firestore = requireDb()
-            val reqSnap = firestore.collection("chat_requests").document(chatId).get().await()
-            if (reqSnap.exists() && reqSnap.getString("status") != "ACCEPTED") {
-                return Result.failure(IllegalStateException("Private message bhejne ke liye pehle Follow / Chat Request accept hona zaroori hai."))
+            if (cleanType != "story_reaction") {
+                val reqSnap = firestore.collection("chat_requests").document(chatId).get().await()
+                if (reqSnap.exists() && reqSnap.getString("status") != "ACCEPTED") {
+                    return Result.failure(IllegalStateException("Private message bhejne ke liye pehle Follow / Chat Request accept hona zaroori hai."))
+                }
             }
             val chatSnap = firestore.collection("private_chats").document(chatId).get().await()
             val chatOwnerUids = (chatSnap.get("ownerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
@@ -1881,6 +1894,11 @@ class MeraSukoonRepository(
                 msgPayload["audioBase64"] = audioBase64!!
                 msgPayload["durationSec"] = safeDuration
             }
+            if (cleanType == "story_reaction") {
+                if (cleanStoryId != null) msgPayload["storyId"] = cleanStoryId
+                if (cleanStoryCaption != null) msgPayload["storyPreviewCaption"] = cleanStoryCaption
+                if (cleanStoryThumb != null) msgPayload["storyThumbnailBase64"] = cleanStoryThumb
+            }
             msgRef.set(msgPayload).await()
 
             firestore.collection("private_chats").document(chatId).update(
@@ -1890,7 +1908,7 @@ class MeraSukoonRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            // Ordinary 1-on-1 chat messages & story replies stay inside Meri Chats (never pushed into Notification Bell).
+            // Ordinary 1-on-1 chat messages & story reactions stay inside Meri Chats.
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4925,6 +4943,63 @@ class MeraSukoonRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeOfficialHostPhotoBase64(): Flow<String?> {
+        if (isGuestMode || db == null) return guestHostPhotoBase64
+        return requireDb().collection("app_config").document("host_profile")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.getString("photoBase64")?.takeIf { it.isNotBlank() }
+                    ?: snap.getString("avatarBase64")?.takeIf { it.isNotBlank() }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeOfficialHostPhotoBase64 warning: ${err.message}")
+                emit(null)
+            }
+    }
+
+    suspend fun updateOfficialHostPhoto(photoBase64: String): Result<Unit> {
+        val cleaned = photoBase64.trim()
+        if (cleaned.isBlank() || cleaned.length > 240_000) {
+            return Result.failure(IllegalArgumentException("DP photo bahut badi hai (max 150KB)."))
+        }
+        if (isGuestMode || db == null) {
+            guestHostPhotoBase64.value = cleaned
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        val firestore = requireDb()
+        return try {
+            firestore.collection("app_config").document("host_profile")
+                .set(
+                    mapOf(
+                        "photoBase64" to cleaned,
+                        "avatarBase64" to cleaned,
+                        "updatedBy" to OWNER_EMAIL,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            runCatching {
+                firestore.collection("users").document(uid)
+                    .update(
+                        mapOf(
+                            "photoBase64" to cleaned,
+                            "avatarBase64" to cleaned,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
+            guestHostPhotoBase64.value = cleaned
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "app_config/host_profile")
             Result.failure(e)
         }
     }

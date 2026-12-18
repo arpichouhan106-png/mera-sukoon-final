@@ -12,6 +12,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.PlaybackParams
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
@@ -125,9 +126,17 @@ class VoicePlaybackController(
         private set
 
     private var mediaPlayer: MediaPlayer? = null
+    private var activePitch: Float = 1.0f
+    private var activeSpeed: Float = 1.0f
 
-    fun togglePlayBase64(itemId: String, audioBase64: String, fallbackDurationSec: Long) {
-        if (activeItemId == itemId && mediaPlayer != null) {
+    fun togglePlayBase64(
+        itemId: String,
+        audioBase64: String,
+        fallbackDurationSec: Long,
+        pitch: Float = 1.0f,
+        speed: Float = 1.0f
+    ) {
+        if (activeItemId == itemId && mediaPlayer != null && activePitch == pitch && activeSpeed == speed) {
             toggleCurrentPlayer()
             return
         }
@@ -144,15 +153,21 @@ class VoicePlaybackController(
             onError("Voice message load nahi ho paaya.")
             return
         }
-        startFilePlayback(itemId, cacheFile.absolutePath, fallbackDurationSec)
+        startFilePlayback(itemId, cacheFile.absolutePath, fallbackDurationSec, pitch, speed)
     }
 
-    fun togglePlayFile(itemId: String, filePath: String, fallbackDurationSec: Long) {
-        if (activeItemId == itemId && mediaPlayer != null) {
+    fun togglePlayFile(
+        itemId: String,
+        filePath: String,
+        fallbackDurationSec: Long,
+        pitch: Float = 1.0f,
+        speed: Float = 1.0f
+    ) {
+        if (activeItemId == itemId && mediaPlayer != null && activePitch == pitch && activeSpeed == speed) {
             toggleCurrentPlayer()
             return
         }
-        startFilePlayback(itemId, filePath, fallbackDurationSec)
+        startFilePlayback(itemId, filePath, fallbackDurationSec, pitch, speed)
     }
 
     private fun toggleCurrentPlayer() {
@@ -172,7 +187,13 @@ class VoicePlaybackController(
         }
     }
 
-    private fun startFilePlayback(itemId: String, filePath: String, fallbackDurationSec: Long) {
+    private fun startFilePlayback(
+        itemId: String,
+        filePath: String,
+        fallbackDurationSec: Long,
+        pitch: Float = 1.0f,
+        speed: Float = 1.0f
+    ) {
         stopAndReset()
         val file = File(filePath)
         if (!file.exists() || file.length() == 0L) {
@@ -197,10 +218,21 @@ class VoicePlaybackController(
                     true
                 }
                 prepare()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (pitch != 1.0f || speed != 1.0f)) {
+                    runCatching {
+                        playbackParams = PlaybackParams()
+                            .setPitch(pitch.coerceIn(0.5f, 2.0f))
+                            .setSpeed(speed.coerceIn(0.5f, 2.0f))
+                    }.onFailure { err ->
+                        Log.w(VOICE_TAG, "PlaybackParams unsupported on device: ${err.message}")
+                    }
+                }
                 start()
             }
             mediaPlayer = mp
             activeItemId = itemId
+            activePitch = pitch
+            activeSpeed = speed
             isPlaying = true
             val durationMs = mp.duration.takeIf { it > 0 } ?: (fallbackDurationSec * 1000L).toInt()
             totalDurationSec = ((durationMs + 499L) / 1000L).coerceAtLeast(1L)
@@ -245,6 +277,8 @@ class VoicePlaybackController(
         }
         mediaPlayer = null
         activeItemId = null
+        activePitch = 1.0f
+        activeSpeed = 1.0f
         isPlaying = false
         progress = 0f
         currentPosSec = 0L
@@ -658,7 +692,11 @@ fun VoiceChatInputBar(
     showHeartbeatButton: Boolean = false,
     onSendHeartbeat: () -> Unit = {},
     isTouchTrayOpen: Boolean = false,
-    onOpenTouchTray: (() -> Unit)? = null
+    onOpenTouchTray: (() -> Unit)? = null,
+    previewPitch: Float = 1.0f,
+    previewSpeed: Float = 1.0f,
+    voiceEffectLabel: String? = null,
+    magicVoiceAccessory: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -779,6 +817,10 @@ fun VoiceChatInputBar(
                             Text(text = "✨", fontSize = 15.sp)
                         }
                     }
+                }
+                if (magicVoiceAccessory != null && enabled) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    magicVoiceAccessory()
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 val hasText = inputText.isNotBlank()
@@ -936,7 +978,9 @@ fun VoiceChatInputBar(
                             playbackController.togglePlayFile(
                                 itemId = PREVIEW_PLAYBACK_ID,
                                 filePath = composerState.filePath,
-                                fallbackDurationSec = composerState.durationSec.toLong()
+                                fallbackDurationSec = composerState.durationSec.toLong(),
+                                pitch = previewPitch,
+                                speed = previewSpeed
                             )
                         },
                         modifier = Modifier
@@ -968,7 +1012,11 @@ fun VoiceChatInputBar(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Preview suniye",
+                                text = if (!voiceEffectLabel.isNullOrBlank()) {
+                                    "Preview • $voiceEffectLabel"
+                                } else {
+                                    "Preview suniye"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                             )
@@ -1013,7 +1061,10 @@ fun VoiceMessageBubble(
     isMe: Boolean,
     playbackController: VoicePlaybackController,
     modifier: Modifier = Modifier,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    voicePitch: Float = 1.0f,
+    voiceSpeed: Float = 1.0f,
+    voiceEffectLabel: String? = null
 ) {
     val safeDuration = durationSec.coerceAtLeast(1L)
     val isActive = playbackController.activeItemId == messageId
@@ -1040,7 +1091,9 @@ fun VoiceMessageBubble(
                 playbackController.togglePlayBase64(
                     itemId = messageId,
                     audioBase64 = audioBase64,
-                    fallbackDurationSec = safeDuration
+                    fallbackDurationSec = safeDuration,
+                    pitch = voicePitch,
+                    speed = voiceSpeed
                 )
             },
             modifier = Modifier
@@ -1073,7 +1126,12 @@ fun VoiceMessageBubble(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isPlaying) "Playing..." else "🎙️ Voice note",
+                    text = when {
+                        isPlaying && !voiceEffectLabel.isNullOrBlank() -> "Playing ($voiceEffectLabel)"
+                        isPlaying -> "Playing..."
+                        !voiceEffectLabel.isNullOrBlank() -> voiceEffectLabel
+                        else -> "🎙️ Voice note"
+                    },
                     fontSize = 11.sp,
                     color = contentColor.copy(alpha = 0.82f)
                 )

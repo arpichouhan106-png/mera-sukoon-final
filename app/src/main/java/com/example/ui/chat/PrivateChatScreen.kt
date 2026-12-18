@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -225,41 +226,58 @@ fun PrivateChatScreen(
         }
     }
 
-    // Immediate offline escalation + 30-second listener no-reply fallback & auto-route to Owner
+    // Exact 20-second Listener-to-Owner escalation + immediate offline routing
     val successMessages = (messagesState as? UiState.Success)?.data.orEmpty()
     val lastUserMsg = remember(successMessages, viewModel.currentUserId) {
         successMessages.lastOrNull { it.senderId == viewModel.currentUserId }
     }
     val lastUserMsgMs = lastUserMsg?.effectiveTimestampMs() ?: 0L
-    val hasFriendRepliedAfter = remember(successMessages, lastUserMsgMs, friendId) {
-        lastUserMsgMs > 0L && successMessages.any {
-            it.senderId == friendId && it.effectiveTimestampMs() >= lastUserMsgMs
+    val sessionStartMs = remember(chatId) { System.currentTimeMillis() }
+    val hasFriendRepliedAfter = remember(successMessages, lastUserMsgMs, sessionStartMs, friendId) {
+        val baseline = if (lastUserMsgMs > 0L) lastUserMsgMs else sessionStartMs
+        successMessages.any {
+            it.senderId == friendId && it.effectiveTimestampMs() >= baseline
         }
     }
     var showNoReplyFallbackBanner by remember { mutableStateOf(false) }
-    var escalatedForMsgMs by remember(chatId) { mutableLongStateOf(0L) }
-    LaunchedEffect(isListenerSession, friendProfile?.online, lastUserMsgMs, hasFriendRepliedAfter) {
+    var escalatedForKeyMs by remember(chatId) { mutableLongStateOf(-1L) }
+    LaunchedEffect(
+        isListenerSession,
+        friendProfile?.online,
+        friendProfile?.listenerStatus,
+        lastUserMsgMs,
+        hasFriendRepliedAfter
+    ) {
         showNoReplyFallbackBanner = false
-        if (isListenerSession && lastUserMsgMs > 0L && !hasFriendRepliedAfter) {
-            val isListenerOffline = friendProfile != null && !friendProfile.online
-            if (!isListenerOffline) {
-                delay(30_000L)
+        if (!isListenerSession || hasFriendRepliedAfter) return@LaunchedEffect
+
+        val referenceMs = if (lastUserMsgMs > 0L) lastUserMsgMs else sessionStartMs
+        val isListenerOffline = friendProfile != null && (
+            !friendProfile.online ||
+                friendProfile.listenerStatus.equals("OFFLINE", ignoreCase = true)
+            )
+        if (!isListenerOffline) {
+            val elapsedMs = (System.currentTimeMillis() - referenceMs).coerceAtLeast(0L)
+            val remainingMs = (20_000L - elapsedMs).coerceIn(0L, 20_000L)
+            if (remainingMs > 0L) {
+                delay(remainingMs)
             }
-            showNoReplyFallbackBanner = true
-            if (escalatedForMsgMs < lastUserMsgMs) {
-                escalatedForMsgMs = lastUserMsgMs
-                viewModel.escalateListenerChatToOwner(
-                    listenerProfile = friendProfile ?: UserPublicProfile(
-                        userId = friendId,
-                        nickname = friendName,
-                        uniqueId = friendUniqueId,
-                        online = false
-                    ),
-                    userMessagePreview = lastUserMsg?.text.orEmpty(),
-                    mood = currentChat?.listenerMood.orEmpty(),
-                    chatId = chatId
-                )
-            }
+        }
+        showNoReplyFallbackBanner = true
+        if (escalatedForKeyMs < referenceMs) {
+            escalatedForKeyMs = referenceMs
+            viewModel.escalateListenerChatToOwner(
+                listenerProfile = friendProfile ?: UserPublicProfile(
+                    userId = friendId,
+                    nickname = friendName,
+                    uniqueId = friendUniqueId,
+                    online = false
+                ),
+                userMessagePreview = lastUserMsg?.text.orEmpty()
+                    .ifBlank { "User ne Listener chat shuru ki hai — 20s mein reply nahi mila." },
+                mood = currentChat?.listenerMood.orEmpty(),
+                chatId = chatId
+            )
         }
     }
 
@@ -950,7 +968,7 @@ fun PrivateChatScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Listener busy lag rahe hain — Official Host / AI se baat karein?",
+                            text = "20s mein reply nahi mila — chat Official Host ko route kar di gayi hai!",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
@@ -1111,6 +1129,7 @@ private fun PrivateMessageBubbleItem(
     val isHeartbeat = msg.messageType == "heartbeat" ||
         msg.messageType == "gesture" ||
         msg.text == "💓 Sent a Heartbeat Touch"
+    val isStoryReaction = msg.messageType == "story_reaction"
     val timeMs = msg.effectiveTimestampMs()
     val clockLabel = remember(timeMs) {
         formatChatClockTime(timeMs).ifBlank { "Now" }
@@ -1197,6 +1216,76 @@ private fun PrivateMessageBubbleItem(
                             contentColor = if (isMe || isHeartbeat) Color.White else incomingText,
                             modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
                         )
+                    } else if (isStoryReaction) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("story_reaction_bubble_${msg.id}")
+                        ) {
+                            Text(
+                                text = if (isMe) "You reacted to their story" else "Reacted to your story",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isMe) Color.White.copy(alpha = 0.82f) else incomingText.copy(alpha = 0.65f)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isMe) Color.Black.copy(alpha = 0.18f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                    )
+                                    .padding(6.dp)
+                            ) {
+                                val thumbBitmap = remember(msg.storyThumbnailBase64) {
+                                    msg.storyThumbnailBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                                        runCatching {
+                                            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                        }.getOrNull()
+                                    }
+                                }
+                                if (thumbBitmap != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = thumbBitmap.asImageBitmap(),
+                                        contentDescription = "Story preview",
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 42.dp, height = 56.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 38.dp, height = 48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF0E7C61), Color(0xFF3949AB))
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("✨", fontSize = 16.sp)
+                                    }
+                                }
+                                Text(
+                                    text = msg.storyPreviewCaption?.ifBlank { "Story" } ?: "Story",
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isMe) Color.White.copy(alpha = 0.92f) else incomingText.copy(alpha = 0.85f),
+                                    modifier = Modifier.widthIn(max = 175.dp)
+                                )
+                            }
+                            Text(
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isMe) Color.White else incomingText
+                            )
+                        }
                     } else {
                         Text(
                             text = msg.text,

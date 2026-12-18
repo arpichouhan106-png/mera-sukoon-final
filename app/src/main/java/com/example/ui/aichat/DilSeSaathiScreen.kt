@@ -221,8 +221,10 @@ fun DilSeSaathiScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
+                    val officialHostPhoto by viewModel.officialHostPhotoBase64.collectAsState()
                     AvatarBadge(
                         avatarIndex = 2L,
+                        avatarBase64 = officialHostPhoto,
                         size = 38.dp,
                         showOnlineDot = true,
                         isOnline = true
@@ -239,8 +241,8 @@ fun DilSeSaathiScreen(
                         Text(
                             text = when {
                                 hostMode == "HUMAN" -> "Owner Live Mode • Owner khud reply karenge ✨"
-                                remainingMessages == Int.MAX_VALUE -> "Gemini AI + Live Owner • Unlimited"
-                                else -> "Gemini AI + Live Owner • $remainingMessages free msgs left"
+                                remainingMessages == Int.MAX_VALUE -> "🌿 Hamesha Aapke Saath • Unlimited"
+                                else -> "🌿 Hamesha Aapke Saath • $remainingMessages free msgs"
                             },
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
@@ -340,17 +342,12 @@ fun DilSeSaathiScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
+                            val userName = myProfile?.nickname?.takeIf { it.isNotBlank() } ?: "Dost"
                             Text(
-                                text = "✨ Namaste ${myProfile?.nickname ?: "Dost"}! Main hoon Dil Se Sukoon.",
+                                text = "✨ Namaste $userName! Main hoon Dil Se Sukoon.",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Active Mode: $selectedStyle • Gemini AI har baat ka emotional jawaab dega, aur jab Owner free honge toh live bhi reply denge.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

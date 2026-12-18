@@ -289,7 +289,10 @@ data class PrivateMessage(
     val isSeen: Boolean = false,
     val seenAt: Long = 0L,
     val reaction: String = "",
-    val messageType: String = "text", // "text", "voice", "heartbeat"
+    val messageType: String = "text", // "text", "voice", "heartbeat", "gesture", "story_reaction"
+    val storyId: String? = null,
+    val storyPreviewCaption: String? = null,
+    val storyThumbnailBase64: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun effectiveTimestampMs(): Long = timestamp.takeIf { it > 0L } ?: (createdAt?.toDate()?.time ?: 0L)
@@ -461,6 +464,15 @@ data class GlobalNotice(
     @PropertyName("isActive")
     val isActive: Boolean = false,
     val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HostProfileConfig(
+    @DocumentId val id: String = "host_profile",
+    val photoBase64: String = "",
+    val updatedBy: String = OWNER_EMAIL,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

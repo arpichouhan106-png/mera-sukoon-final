@@ -159,17 +159,15 @@ fun DilKiBaatComposerDialog(
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .padding(bottom = 28.dp),
+                    .padding(top = 14.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Live Animated Card Studio Preview
+                // Live Animated Card Studio Preview (edge-to-edge horizontally)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 170.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(1.dp, selectedTheme.accentColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                        .border(1.dp, selectedTheme.accentColor.copy(alpha = 0.45f))
                 ) {
                     SukoonCardBackgroundLayer(
                         theme = selectedTheme,
