@@ -1302,61 +1302,6 @@ fun HomeScreen(
                                     }
                                 }
 
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                                Text(
-                                    text = "Dil Se AI & Host Companion Styles:",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-
-                                SaathiStyle.entries.forEach { style ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onOpenAiChat(style.label) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(style.badgeEmoji, fontSize = 22.sp)
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = style.label,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    text = style.subtitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.outline
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = Icons.Default.ChevronRight,
-                                                contentDescription = "Open ${style.label}"
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Button(
-                                    onClick = { onOpenAiChat(null) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("open_dil_se_saathi_button"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.Favorite, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(strings.dilSeCta, fontWeight = FontWeight.Bold)
-                                }
                             }
                         }
                     }

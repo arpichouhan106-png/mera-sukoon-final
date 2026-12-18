@@ -118,6 +118,8 @@ class MeraSukoonRepository(
     private val guestConfessions = MutableStateFlow<List<DilKiBaatPost>>(emptyList())
     private val guestRewardClaims = MutableStateFlow<List<RewardClaim>>(emptyList())
     private val guestLiveRequests = MutableStateFlow<List<LiveListenerRequest>>(emptyList())
+    private val guestGlobalNotice = MutableStateFlow<GlobalNotice?>(null)
+    private val guestOwnerEscalations = MutableStateFlow<List<OwnerEscalationNotification>>(emptyList())
 
     fun pairIdFor(uid1: String, uid2: String): String {
         val sorted = listOf(uid1, uid2).sorted()
@@ -1373,11 +1375,11 @@ class MeraSukoonRepository(
                 "participantIds" to sortedIds,
                 "ownerUids" to ownerUids,
                 "requesterId" to uid,
-                "requesterName" to myProfile.nickname.ifBlank { "Dost" },
+                "requesterName" to myProfile.publicDisplayName(),
                 "requesterUniqueId" to myProfile.uniqueId,
                 "requesterAvatarIndex" to myProfile.avatarIndex,
                 "receiverId" to targetProfile.userId,
-                "receiverName" to targetProfile.nickname.ifBlank { "Dost" },
+                "receiverName" to targetProfile.publicDisplayName(),
                 "receiverUniqueId" to targetProfile.uniqueId,
                 "receiverAvatarIndex" to targetProfile.avatarIndex,
                 "status" to "PENDING",
@@ -1502,7 +1504,11 @@ class MeraSukoonRepository(
         }
     }
 
-    suspend fun unfollowOrRemoveFriend(pairId: String): Result<Unit> {
+    suspend fun unfollowOrRemoveFriend(
+        pairId: String,
+        targetUserId: String? = null,
+        myProfile: UserPublicProfile? = null
+    ): Result<Unit> {
         if (isGuestMode || db == null) {
             guestChatRequests.value = guestChatRequests.value.filter { it.id != pairId }
             guestPrivateChats.value = guestPrivateChats.value.filter { it.id != pairId }
@@ -1513,13 +1519,35 @@ class MeraSukoonRepository(
         }
         var path = "chat_requests/$pairId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val firestore = requireDb()
             val reqRef = firestore.collection("chat_requests").document(pairId)
-            if (reqRef.get().await().exists()) {
+            val reqSnap = reqRef.get().await()
+            val resolvedTargetUid = targetUserId?.takeIf { it.isNotBlank() }
+                ?: run {
+                    val p1 = reqSnap.getString("requesterId").orEmpty()
+                    val p2 = reqSnap.getString("receiverId").orEmpty()
+                    when (uid) {
+                        p1 -> p2
+                        p2 -> p1
+                        else -> pairId.split("_").firstOrNull { it.isNotBlank() && it != uid }.orEmpty()
+                    }
+                }
+            if (reqSnap.exists()) {
                 reqRef.delete().await()
             }
             deletePrivateConversation(pairId)
+            if (resolvedTargetUid.isNotBlank() && resolvedTargetUid != uid) {
+                val resolved = resolveSenderProfileForNotification(myProfile)
+                val handle = formatSenderHandle(resolved)
+                sendUserNotification(
+                    targetUserId = resolvedTargetUid,
+                    type = "UNFOLLOWED",
+                    senderProfile = resolved,
+                    title = "Follower Update",
+                    body = "@$handle unfollowed / disconnected"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1624,11 +1652,11 @@ class MeraSukoonRepository(
                     "participantIds" to sortedIds,
                     "ownerUids" to ownerUids,
                     "user1Id" to u1.userId,
-                    "user1Name" to u1.nickname,
+                    "user1Name" to u1.publicDisplayName(),
                     "user1UniqueId" to u1.uniqueId,
                     "user1AvatarIndex" to u1.avatarIndex,
                     "user2Id" to u2.userId,
-                    "user2Name" to u2.nickname,
+                    "user2Name" to u2.publicDisplayName(),
                     "user2UniqueId" to u2.uniqueId,
                     "user2AvatarIndex" to u2.avatarIndex,
                     "lastMessage" to if (listenerChat) "🎧 Live Sukoon session shuru! ($listenerMood)" else "Dosti ki shuruwat! ✨",
@@ -1709,6 +1737,7 @@ class MeraSukoonRepository(
         val cleanType = when {
             isVoice -> "voice"
             messageType == "heartbeat" -> "heartbeat"
+            messageType == "gesture" -> "gesture"
             else -> "text"
         }
         val nowMs = System.currentTimeMillis()
@@ -1737,7 +1766,7 @@ class MeraSukoonRepository(
                 chatId = chatId,
                 participantIds = participantIds,
                 senderId = GUEST_UID,
-                senderName = myProfile.nickname.ifBlank { "Dost" },
+                senderName = myProfile.publicDisplayName(),
                 text = trimmed,
                 audioBase64 = audioBase64,
                 durationSec = if (isVoice) safeDuration else 0L,
@@ -1777,7 +1806,7 @@ class MeraSukoonRepository(
                 "participantIds" to participantIds,
                 "ownerUids" to ownerUids,
                 "senderId" to uid,
-                "senderName" to myProfile.nickname.ifBlank { "Dost" },
+                "senderName" to myProfile.publicDisplayName(),
                 "text" to trimmed,
                 "timestamp" to nowMs,
                 "isSeen" to false,
@@ -1799,25 +1828,7 @@ class MeraSukoonRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-
-            val otherUserId = participantIds.firstOrNull { it.isNotBlank() && it != uid }.orEmpty()
-            val isStoryReplyPreview = trimmed.startsWith("Story reply:", ignoreCase = true)
-            if (otherUserId.isNotBlank() && !isStoryReplyPreview) {
-                val resolved = resolveSenderProfileForNotification(myProfile)
-                val senderLabel = resolved?.nickname?.ifBlank { formatSenderHandle(resolved) }.orEmpty().ifBlank { "Dost" }
-                val notifBody = when {
-                    isVoice -> "Sent a voice message 🎙️"
-                    cleanType == "heartbeat" -> "💓 Sent you a Heartbeat Touch!"
-                    else -> trimmed.take(120)
-                }
-                sendUserNotification(
-                    targetUserId = otherUserId,
-                    type = "CHAT_MESSAGE",
-                    senderProfile = resolved,
-                    title = "New Message from $senderLabel 💬",
-                    body = notifBody
-                )
-            }
+            // Ordinary 1-on-1 chat messages & story replies stay inside Meri Chats (never pushed into Notification Bell).
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1898,16 +1909,32 @@ class MeraSukoonRepository(
         participantIds: List<String>,
         myProfile: UserPublicProfile,
         messageId: String = UUID.randomUUID().toString()
+    ): Result<Unit> = sendChatGesture(
+        chatId = chatId,
+        participantIds = participantIds,
+        myProfile = myProfile,
+        gesture = CHAT_GESTURE_OPTIONS.first(),
+        messageId = messageId
+    )
+
+    suspend fun sendChatGesture(
+        chatId: String,
+        participantIds: List<String>,
+        myProfile: UserPublicProfile,
+        gesture: ChatGestureOption,
+        messageId: String = UUID.randomUUID().toString()
     ): Result<Unit> {
         val nowMs = System.currentTimeMillis()
-        val hbText = "💓 Sent a Heartbeat Touch"
+        val msgType = if (gesture.id == "heartbeat") "heartbeat" else "gesture"
         if (isGuestMode || db == null) {
             guestPrivateChats.value = guestPrivateChats.value.map { chat ->
                 if (chat.id == chatId) {
                     chat.copy(
                         lastHeartbeatAt = nowMs,
                         heartbeatFromUid = GUEST_UID,
-                        lastMessage = hbText,
+                        lastGestureEmoji = gesture.emoji,
+                        lastGestureLabel = gesture.label,
+                        lastMessage = gesture.messageText,
                         lastSenderId = GUEST_UID,
                         updatedAt = Timestamp.now()
                     )
@@ -1917,9 +1944,9 @@ class MeraSukoonRepository(
                 chatId = chatId,
                 participantIds = participantIds,
                 myProfile = myProfile,
-                rawText = hbText,
+                rawText = gesture.messageText,
                 messageId = messageId,
-                messageType = "heartbeat"
+                messageType = msgType
             )
         }
         val path = "private_chats/$chatId"
@@ -1930,7 +1957,9 @@ class MeraSukoonRepository(
                 mapOf(
                     "lastHeartbeatAt" to nowMs,
                     "heartbeatFromUid" to uid,
-                    "lastMessage" to hbText,
+                    "lastGestureEmoji" to gesture.emoji.take(16),
+                    "lastGestureLabel" to gesture.label.take(40),
+                    "lastMessage" to gesture.messageText,
                     "lastSenderId" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1939,9 +1968,9 @@ class MeraSukoonRepository(
                 chatId = chatId,
                 participantIds = participantIds,
                 myProfile = myProfile,
-                rawText = hbText,
+                rawText = gesture.messageText,
                 messageId = messageId,
-                messageType = "heartbeat"
+                messageType = msgType
             )
         } catch (e: CancellationException) {
             throw e
@@ -2004,6 +2033,7 @@ class MeraSukoonRepository(
                     lastUserMessageAt = doc.getTimestamp("lastUserMessageAt"),
                     lastReplyAt = doc.getTimestamp("lastReplyAt"),
                     unreadForOwner = (data["unreadForOwner"] as? Number)?.toLong() ?: 0L,
+                    escalatedFromListener = (data["escalatedFromListener"] as? Boolean) ?: false,
                     createdAt = doc.getTimestamp("createdAt"),
                     updatedAt = doc.getTimestamp("updatedAt")
                 )
@@ -3422,18 +3452,27 @@ class MeraSukoonRepository(
         body: String
     ) {
         if (isGuestMode || db == null) return
+        if (type == "CHAT_MESSAGE" || type == "STORY_REPLY") return
         val senderUid = effectiveUidOrNull() ?: return
         if (targetUserId.isBlank() || targetUserId == senderUid) return
         runCatching {
             val resolved = resolveSenderProfileForNotification(senderProfile)
-            val senderName = resolved?.nickname?.ifBlank { resolved.uniqueId }.orEmpty().ifBlank { "Dost" }.take(60)
+            val senderName = resolved?.publicDisplayName()
+                ?.ifBlank { resolved.uniqueId }
+                .orEmpty()
+                .ifBlank { "Dost" }
+                .take(60)
+            val safeHandle = if (resolved?.isOwnerAccount() == true) OWNER_PUBLIC_DISPLAY_NAME else formatSenderHandle(resolved)
+            val safeBody = if (resolved?.isOwnerAccount() == true && body.contains("Arpita", ignoreCase = true)) {
+                body.replace("Arpita", safeHandle, ignoreCase = true)
+            } else body
             val notifId = UUID.randomUUID().toString()
             val payload = mapOf(
                 "type" to type,
                 "senderUid" to senderUid,
                 "senderName" to senderName,
                 "title" to title.take(100),
-                "body" to body.take(300),
+                "body" to safeBody.take(300),
                 "timestamp" to FieldValue.serverTimestamp(),
                 "isRead" to false
             )
@@ -3454,15 +3493,7 @@ class MeraSukoonRepository(
         senderProfile: UserPublicProfile?,
         replyText: String
     ) {
-        val resolved = resolveSenderProfileForNotification(senderProfile)
-        val handle = formatSenderHandle(resolved)
-        sendUserNotification(
-            targetUserId = targetUserId,
-            type = "STORY_REPLY",
-            senderProfile = resolved,
-            title = "New Story Reply 💬",
-            body = "@$handle: $replyText"
-        )
+        // Story replies are routed directly inside Meri Chats, never into the Notification Bell.
     }
 
     suspend fun sendPostLikeNotification(
@@ -3470,13 +3501,13 @@ class MeraSukoonRepository(
         senderProfile: UserPublicProfile?
     ) {
         val resolved = resolveSenderProfileForNotification(senderProfile)
-        val handle = formatSenderHandle(resolved)
+        val handle = if (resolved?.isOwnerAccount() == true) OWNER_PUBLIC_DISPLAY_NAME else "@${formatSenderHandle(resolved)}"
         sendUserNotification(
             targetUserId = targetUserId,
             type = "POST_LIKE",
             senderProfile = resolved,
             title = "Dil Ki Baat Liked ❤️",
-            body = "@$handle liked your Dil Ki Baat post ❤️"
+            body = "$handle liked your Dil Ki Baat post ❤️"
         )
     }
 
@@ -3496,10 +3527,11 @@ class MeraSukoonRepository(
                     .map { snap ->
                         snap.documents.mapNotNull { doc ->
                             val isRead = doc.getBoolean("isRead") ?: false
-                            if (isRead) return@mapNotNull null
+                            val type = doc.getString("type").orEmpty()
+                            if (isRead || type == "CHAT_MESSAGE" || type == "STORY_REPLY") return@mapNotNull null
                             UserNotificationItem(
                                 id = doc.id,
-                                type = doc.getString("type").orEmpty(),
+                                type = type,
                                 senderUid = doc.getString("senderUid").orEmpty(),
                                 senderName = doc.getString("senderName").orEmpty(),
                                 title = doc.getString("title").orEmpty(),
@@ -3525,14 +3557,15 @@ class MeraSukoonRepository(
                 requireDb().collection("notifications")
                     .document(uid)
                     .collection("items")
-                    .orderBy("timestamp", Query.Direction.DESCENDING)
-                    .limit(60)
+                    .limit(100)
                     .snapshots()
                     .map { snap ->
-                        snap.documents.map { doc ->
+                        snap.documents.mapNotNull { doc ->
+                            val type = doc.getString("type").orEmpty()
+                            if (type == "CHAT_MESSAGE" || type == "STORY_REPLY") return@mapNotNull null
                             UserNotificationItem(
                                 id = doc.id,
-                                type = doc.getString("type").orEmpty(),
+                                type = type,
                                 senderUid = doc.getString("senderUid").orEmpty(),
                                 senderName = doc.getString("senderName").orEmpty(),
                                 title = doc.getString("title").orEmpty(),
@@ -3540,7 +3573,7 @@ class MeraSukoonRepository(
                                 timestamp = doc.getTimestamp("timestamp"),
                                 isRead = doc.getBoolean("isRead") ?: false
                             )
-                        }
+                        }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
                     }
                     .handleStreamErrors(OperationType.LIST, path, uid)
             )
@@ -4026,12 +4059,14 @@ class MeraSukoonRepository(
         return try {
             val payload = mapOf(
                 "uid" to uid,
-                "username" to myProfile.uniqueId.ifBlank { myProfile.nickname }.take(60),
+                "username" to myProfile.uniqueId.ifBlank { myProfile.publicDisplayName() }.take(60),
+                "userName" to myProfile.publicDisplayName().take(60),
                 "email" to email,
                 "upiId" to cleanUpi,
                 "amount" to amount,
                 "sessionsCount" to sessionsCount.coerceAtLeast(0L),
                 "likesCount" to likesCount.coerceAtLeast(0L),
+                "listenerRating" to myProfile.computedListenerRating(),
                 "status" to "pending",
                 "timestamp" to FieldValue.serverTimestamp()
             )
@@ -4274,4 +4309,349 @@ class MeraSukoonRepository(
             Result.failure(e)
         }
     }
+
+    // ==================== OWNER ESCALATION, MODERATION & MASTER CONTROL PANEL ====================
+
+    suspend fun escalateListenerChatToOwner(
+        myProfile: UserPublicProfile,
+        listenerProfile: UserPublicProfile?,
+        userMessagePreview: String,
+        mood: String = "",
+        chatId: String = ""
+    ): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
+        val displayName = myProfile.publicDisplayName().take(60)
+        val preview = userMessagePreview.trim().ifBlank { "Mujhe abhi Sukoon Listener se baat karni hai" }.take(250)
+        val listenerName = listenerProfile?.publicDisplayName().orEmpty().take(60)
+        val notifBody = "$displayName ko abhi baat karni hai${if (mood.isNotBlank()) " ($mood)" else ""}"
+
+        if (isGuestMode || db == null) {
+            val esc = OwnerEscalationNotification(
+                id = UUID.randomUUID().toString(),
+                toEmail = OWNER_EMAIL,
+                type = "owner_listener_escalation",
+                title = "🔔 Direct Listener Request",
+                message = notifBody,
+                isRead = false,
+                timestamp = nowMs,
+                userId = myProfile.userId,
+                userName = displayName,
+                userUniqueId = myProfile.uniqueId,
+                chatId = chatId,
+                listenerId = listenerProfile?.userId.orEmpty(),
+                listenerName = listenerName,
+                mood = mood,
+                createdAt = Timestamp.now()
+            )
+            guestOwnerEscalations.value = listOf(esc) + guestOwnerEscalations.value
+            return Result.success(Unit)
+        }
+
+        val uid = requireUserId()
+        val firestore = requireDb()
+        var path = "owner_notifications"
+        return try {
+            // 1. Route conversation directly to Owner's Host Inbox (HUMAN mode)
+            val threadRef = firestore.collection("host_chats").document(uid)
+            val threadSnap = runCatching { threadRef.get().await() }.getOrNull()
+            val escalatedText = "🔔 [Listener Escalation${if (mood.isNotBlank()) " • $mood" else ""}]: $preview"
+            if (threadSnap == null || !threadSnap.exists()) {
+                path = threadRef.path
+                threadRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "userName" to myProfile.nickname.ifBlank { "Dost" }.take(30),
+                        "userUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
+                        "userAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
+                        "mode" to "HUMAN",
+                        "aiStyle" to "Dil Se Sukoon",
+                        "lastMessage" to escalatedText,
+                        "lastMessageBy" to "USER",
+                        "lastUserMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadForOwner" to 1L,
+                        "escalatedFromListener" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                path = threadRef.path
+                threadRef.update(
+                    mapOf(
+                        "userName" to myProfile.nickname.ifBlank { "Dost" }.take(30),
+                        "userUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
+                        "userAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
+                        "mode" to "HUMAN",
+                        "lastMessage" to escalatedText,
+                        "lastMessageBy" to "USER",
+                        "lastUserMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadForOwner" to FieldValue.increment(1L),
+                        "escalatedFromListener" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val msgRef = threadRef.collection("messages").document()
+            path = msgRef.path
+            msgRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "senderId" to uid,
+                    "senderName" to displayName.take(40),
+                    "senderRole" to "USER",
+                    "style" to "Dil Se Sukoon",
+                    "text" to escalatedText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 2. Write live escalation notification for Official Host
+            val notifRef = firestore.collection("owner_notifications").document()
+            path = notifRef.path
+            notifRef.set(
+                mapOf(
+                    "toEmail" to OWNER_EMAIL,
+                    "type" to "owner_listener_escalation",
+                    "title" to "🔔 Direct Listener Request",
+                    "message" to notifBody.take(500),
+                    "isRead" to false,
+                    "timestamp" to nowMs,
+                    "userId" to uid,
+                    "userName" to displayName,
+                    "userUniqueId" to myProfile.uniqueId.take(40),
+                    "chatId" to chatId.take(260),
+                    "listenerId" to listenerProfile?.userId.orEmpty().take(128),
+                    "listenerName" to listenerName,
+                    "mood" to mood.take(80),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "escalateListenerChatToOwner error ($path): ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    fun observeOwnerEscalations(): Flow<List<OwnerEscalationNotification>> {
+        if (isGuestMode || db == null) return guestOwnerEscalations
+        return requireDb().collection("owner_notifications")
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    runCatching {
+                        doc.toObject(OwnerEscalationNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(id = doc.id)
+                    }.getOrNull()
+                }.sortedByDescending { it.timestamp }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeOwnerEscalations warning: ${err.message}")
+                emit(emptyList())
+            }
+    }
+
+    suspend fun markOwnerEscalationRead(notifId: String) {
+        if (notifId.isBlank()) return
+        if (isGuestMode || db == null) {
+            guestOwnerEscalations.value = guestOwnerEscalations.value.map {
+                if (it.id == notifId) it.copy(isRead = true) else it
+            }
+            return
+        }
+        runCatching {
+            requireDb().collection("owner_notifications").document(notifId)
+                .update("isRead", true)
+                .await()
+        }.onFailure { err ->
+            Log.w(REPO_TAG, "markOwnerEscalationRead warning: ${err.message}")
+        }
+    }
+
+    fun observeAllUsersForOwner(): Flow<List<UserPublicProfile>> {
+        if (isGuestMode || db == null) return flowOf(guestDemoUsers)
+        return requireDb().collection("users")
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    runCatching {
+                        doc.toObject(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.let { prof -> prof.copy(id = doc.id, userId = prof.userId.ifBlank { doc.id }) }
+                    }.getOrNull()
+                }.sortedByDescending {
+                    it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L
+                }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeAllUsersForOwner warning: ${err.message}")
+                emit(emptyList())
+            }
+    }
+
+    suspend fun setUserBlockedByOwner(targetUserId: String, blocked: Boolean): Result<Unit> {
+        if (targetUserId.isBlank() || isGuestMode || db == null) return Result.success(Unit)
+        val path = "users/$targetUserId"
+        return try {
+            requireUserId()
+            requireDb().collection("users").document(targetUserId)
+                .update(
+                    mapOf(
+                        "blockedByOwner" to blocked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllRewardClaimsForOwner(): Flow<List<RewardClaim>> {
+        if (isGuestMode || db == null) return guestRewardClaims
+        return requireDb().collection("reward_claims")
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    runCatching {
+                        doc.toObject(RewardClaim::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(id = doc.id)
+                    }.getOrNull()
+                }.sortedWith(
+                    compareBy<RewardClaim> {
+                        when (it.status.lowercase(Locale.US)) {
+                            "pending" -> 0
+                            "paid" -> 1
+                            else -> 2
+                        }
+                    }.thenByDescending { it.timestamp?.toDate()?.time ?: 0L }
+                )
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeAllRewardClaimsForOwner warning: ${err.message}")
+                emit(emptyList())
+            }
+    }
+
+    suspend fun updateRewardClaimStatus(claimId: String, newStatus: String): Result<Unit> {
+        val cleanStatus = newStatus.trim().lowercase(Locale.US)
+        if (claimId.isBlank() || cleanStatus !in listOf("pending", "paid", "rejected")) {
+            return Result.failure(IllegalArgumentException("Invalid payout status"))
+        }
+        if (isGuestMode || db == null) {
+            guestRewardClaims.value = guestRewardClaims.value.map {
+                if (it.id == claimId) it.copy(status = cleanStatus) else it
+            }
+            return Result.success(Unit)
+        }
+        val path = "reward_claims/$claimId"
+        return try {
+            requireUserId()
+            requireDb().collection("reward_claims").document(claimId)
+                .update("status", cleanStatus)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeGlobalNotice(): Flow<GlobalNotice?> {
+        if (isGuestMode || db == null) return guestGlobalNotice
+        return requireDb().collection("app_config").document("global_notice")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else runCatching {
+                    snap.toObject(GlobalNotice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.copy(id = snap.id)
+                }.getOrNull()
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeGlobalNotice warning: ${err.message}")
+                emit(null)
+            }
+    }
+
+    suspend fun publishGlobalNotice(message: String): Result<Unit> {
+        val cleanMsg = message.trim().take(500)
+        if (cleanMsg.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Notice message khali nahi ho sakta."))
+        }
+        if (isGuestMode || db == null) {
+            guestGlobalNotice.value = GlobalNotice(
+                id = "global_notice",
+                message = cleanMsg,
+                isActive = true,
+                updatedBy = OWNER_EMAIL,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val path = "app_config/global_notice"
+        return try {
+            requireUserId()
+            requireDb().collection("app_config").document("global_notice")
+                .set(
+                    mapOf(
+                        "message" to cleanMsg,
+                        "isActive" to true,
+                        "updatedBy" to OWNER_EMAIL,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearGlobalNotice(): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestGlobalNotice.value = GlobalNotice(
+                id = "global_notice",
+                message = "",
+                isActive = false,
+                updatedBy = OWNER_EMAIL,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val path = "app_config/global_notice"
+        return try {
+            requireUserId()
+            requireDb().collection("app_config").document("global_notice")
+                .set(
+                    mapOf(
+                        "message" to "",
+                        "isActive" to false,
+                        "updatedBy" to OWNER_EMAIL,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
 }
+

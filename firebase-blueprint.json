@@ -28,6 +28,7 @@
         "listenerSessionsCount": { "type": "integer", "description": "Completed ad-supported listener sessions" },
         "upiId": { "type": "string", "description": "Saved UPI ID for reward payouts" },
         "liveMood": { "type": "string", "description": "Current live relationship/chat mood pill" },
+        "blockedByOwner": { "type": "boolean", "description": "Whether the account is blocked by Owner" },
         "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update" }
@@ -111,6 +112,8 @@
         "listenerMood": { "type": "string" },
         "lastHeartbeatAt": { "type": "integer", "description": "Epoch ms of latest heartbeat touch signal" },
         "heartbeatFromUid": { "type": "string", "description": "Sender userId of latest heartbeat touch" },
+        "lastGestureEmoji": { "type": "string", "description": "Latest gesture emoji" },
+        "lastGestureLabel": { "type": "string", "description": "Latest gesture label" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -132,7 +135,7 @@
         "isSeen": { "type": "boolean", "description": "Whether recipient opened chat and saw message" },
         "seenAt": { "type": "integer", "description": "Epoch ms when message was seen" },
         "reaction": { "type": "string", "description": "Optional emoji reaction on message bubble" },
-        "messageType": { "type": "string", "description": "text, voice, or heartbeat" },
+        "messageType": { "type": "string", "description": "text, voice, heartbeat, or gesture" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "participantIds", "senderId", "senderName", "text", "createdAt"]
@@ -153,6 +156,7 @@
         "lastUserMessageAt": { "type": "string", "format": "date-time" },
         "lastReplyAt": { "type": "string", "format": "date-time" },
         "unreadForOwner": { "type": "integer" },
+        "escalatedFromListener": { "type": "boolean", "description": "Auto-escalated from offline or unresponsive Listener" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -322,6 +326,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["requesterId", "requesterName", "requesterUniqueId", "requesterAvatarIndex", "mood", "status", "createdAtMs", "createdAt", "updatedAt"]
+    },
+    "GlobalNotice": {
+      "title": "GlobalNotice",
+      "description": "Live global announcement banner controlled by the Owner",
+      "type": "object",
+      "properties": {
+        "message": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["message", "isActive", "updatedAt"]
+    },
+    "OwnerEscalationNotification": {
+      "title": "OwnerEscalationNotification",
+      "description": "Direct escalation notification to the Official Host when a Listener is offline or unresponsive",
+      "type": "object",
+      "properties": {
+        "toEmail": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "timestamp": { "type": "integer" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userUniqueId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "listenerId": { "type": "string" },
+        "listenerName": { "type": "string" },
+        "mood": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["toEmail", "type", "title", "message", "isRead", "timestamp"]
     }
   },
   "firestore": {
@@ -384,6 +422,14 @@
     "/live_listener_requests/{requestId}": {
       "schema": { "$ref": "#/entities/LiveListenerRequest" },
       "description": "Live mood-matched listener routing queue"
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/GlobalNotice" },
+      "description": "App-wide configuration including Owner global announcement banner"
+    },
+    "/owner_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/OwnerEscalationNotification" },
+      "description": "Direct live escalations routed to Official Host"
     }
   }
 }

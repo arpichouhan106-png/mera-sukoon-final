@@ -95,4 +95,43 @@ class ThemePreferences(context: Context) {
             .putString("chat_wallpaper_default", theme.name)
             .apply()
     }
+
+    private fun readChatTimestampsMap(uid: String): Map<String, Long> {
+        if (uid.isBlank()) return emptyMap()
+        val raw = prefs.getString("chat_read_ts_map_$uid", "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val result = LinkedHashMap<String, Long>()
+        raw.split(";").forEach { entry ->
+            val idx = entry.indexOf('=')
+            if (idx > 0 && idx < entry.length - 1) {
+                val cid = entry.substring(0, idx)
+                val ms = entry.substring(idx + 1).toLongOrNull()
+                if (cid.isNotBlank() && ms != null) {
+                    result[cid] = ms
+                }
+            }
+        }
+        return result
+    }
+
+    private val _chatReadTimestamps = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val chatReadTimestamps: StateFlow<Map<String, Long>> = _chatReadTimestamps.asStateFlow()
+
+    fun loadChatReadTimestamps(uid: String): Map<String, Long> {
+        val loaded = readChatTimestampsMap(uid)
+        _chatReadTimestamps.value = loaded
+        return loaded
+    }
+
+    fun markChatRead(uid: String, chatId: String, timestampMs: Long = System.currentTimeMillis()) {
+        if (uid.isBlank() || chatId.isBlank()) return
+        val current = readChatTimestampsMap(uid).toMutableMap()
+        val prev = current[chatId] ?: 0L
+        val next = maxOf(prev, timestampMs)
+        current[chatId] = next
+        val serialized = current.entries.toList().takeLast(250).joinToString(";") { "${it.key}=${it.value}" }
+        prefs.edit().putString("chat_read_ts_map_$uid", serialized).apply()
+        _chatReadTimestamps.value = current
+    }
 }
+

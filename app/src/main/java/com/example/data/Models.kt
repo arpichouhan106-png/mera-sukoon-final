@@ -12,6 +12,7 @@ import java.util.Date
 import java.util.Locale
 
 const val OWNER_EMAIL = "arpichouhan106@gmail.com"
+const val OWNER_PUBLIC_DISPLAY_NAME = "Official Host 👑"
 const val OWNER_HOST_PIN = "2026"
 const val FREE_DAILY_AI_LIMIT = 5
 const val FREE_DAILY_POST_LIMIT = 2
@@ -49,6 +50,21 @@ val CHAT_ICEBREAKERS = listOf(
 )
 
 val CHAT_REACTION_EMOJIS = listOf("❤️", "😂", "🥺", "🔥", "💓")
+
+data class ChatGestureOption(
+    val id: String,
+    val emoji: String,
+    val label: String,
+    val messageText: String
+)
+
+val CHAT_GESTURE_OPTIONS = listOf(
+    ChatGestureOption("heartbeat", "💓", "Heartbeat", "💓 Sent a Heartbeat Touch"),
+    ChatGestureOption("hug", "🤗", "Warm Hug", "🤗 Sent a Warm Hug"),
+    ChatGestureOption("chai", "☕", "Chai Invite", "☕ Sent a Chai Invite"),
+    ChatGestureOption("rose", "🌹", "Rose", "🌹 Sent you a Rose"),
+    ChatGestureOption("miss", "✨", "Miss You", "✨ Thinking of You")
+)
 
 enum class ChatWallpaperTheme(val label: String) {
     SUKOON_MINT("🌿 Sukoon Mint"),
@@ -103,6 +119,7 @@ data class UserPublicProfile(
     val listenerSessionsCount: Long = 0L,
     val upiId: String = "",
     val liveMood: String = "🌿 Sukoon",
+    val blockedByOwner: Boolean = false,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -113,6 +130,9 @@ data class UserPublicProfile(
         else listenerRating.coerceIn(0.0, 5.0)
     fun isOwnerAccount(): Boolean =
         email.trim().equals(OWNER_EMAIL, ignoreCase = true) || userId == "owner_uid_999" || ownerUid == "owner_uid_999"
+    fun publicDisplayName(): String =
+        if (isOwnerAccount()) OWNER_PUBLIC_DISPLAY_NAME
+        else nickname.ifBlank { name.ifBlank { "Dost" } }
 }
 
 @Keep
@@ -205,6 +225,8 @@ data class PrivateChat(
     val listenerMood: String = "",
     val lastHeartbeatAt: Long = 0L,
     val heartbeatFromUid: String = "",
+    val lastGestureEmoji: String = "",
+    val lastGestureLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -248,6 +270,7 @@ data class HostChatThread(
     @ServerTimestamp val lastUserMessageAt: Timestamp? = null,
     @ServerTimestamp val lastReplyAt: Timestamp? = null,
     val unreadForOwner: Long = 0L,
+    val escalatedFromListener: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -375,13 +398,49 @@ data class RewardClaim(
     @DocumentId val id: String = "",
     val uid: String = "",
     val username: String = "",
+    val userName: String = "",
     val email: String = "",
     val upiId: String = "",
     val amount: Long = 0L,
     val sessionsCount: Long = 0L,
     val likesCount: Long = 0L,
+    val listenerRating: Double = 0.0,
     val status: String = "pending",
     @ServerTimestamp val timestamp: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GlobalNotice(
+    @DocumentId val id: String = "",
+    val message: String = "",
+    @get:PropertyName("isActive")
+    @PropertyName("isActive")
+    val isActive: Boolean = false,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OwnerEscalationNotification(
+    @DocumentId val id: String = "",
+    val toEmail: String = OWNER_EMAIL,
+    val type: String = "owner_listener_escalation",
+    val title: String = "",
+    val message: String = "",
+    @get:PropertyName("isRead")
+    @PropertyName("isRead")
+    val isRead: Boolean = false,
+    val timestamp: Long = 0L,
+    val userId: String = "",
+    val userName: String = "",
+    val userUniqueId: String = "",
+    val chatId: String = "",
+    val listenerId: String = "",
+    val listenerName: String = "",
+    val mood: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

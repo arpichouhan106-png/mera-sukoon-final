@@ -1357,5 +1357,202 @@ test("1-on-1 chat timestamps, seen receipts, reactions, liveMood, and heartbeat 
   );
 });
 
+test("Owner dashboard moderation, global notice, escalation alerts, gestures, and bell filtering", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const ts = nowTs();
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
 
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nickname: "AliceDost",
+      uniqueId: "#SUK4821",
+      avatarIndex: 2,
+      online: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Owner can block and unblock user; non-owner cannot set blockedByOwner
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      blockedByOwner: true,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).update({
+      blockedByOwner: true,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(ownerDb.collection("users").get());
+
+  // Global notice: owner writes, signed-in reads, non-owner fails to write
+  await assertFails(
+    aliceDb.collection("app_config").doc("global_notice").set({
+      message: "Fake notice",
+      isActive: true,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("app_config").doc("global_notice").set({
+      message: "Welcome to Mera Sukoon!",
+      isActive: true,
+      updatedBy: OWNER_EMAIL,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("app_config").doc("global_notice").get());
+
+  // Listener escalation notification + auto-route host_chats HUMAN mode
+  await assertSucceeds(
+    aliceDb.collection("owner_notifications").doc("esc_1").set({
+      toEmail: OWNER_EMAIL,
+      type: "owner_listener_escalation",
+      title: "🔔 Direct Listener Request",
+      message: "AliceDost ko abhi baat karni hai",
+      isRead: false,
+      timestamp: Date.now(),
+      userId: ALICE_UID,
+      userName: "AliceDost",
+      userUniqueId: "#SUK4821",
+      chatId,
+      listenerId: BOB_UID,
+      mood: "💔 Breakup & Heartbreak",
+      createdAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("owner_notifications").get());
+  await assertSucceeds(ownerDb.collection("owner_notifications").get());
+  await assertSucceeds(ownerDb.collection("owner_notifications").doc("esc_1").update({ isRead: true }));
+
+  // Normal host_chat without escalation cannot force HUMAN, escalated host_chat can
+  await assertFails(
+    bobDb.collection("host_chats").doc(BOB_UID).set({
+      userId: BOB_UID,
+      userName: "BobDost",
+      userUniqueId: "#SUK9988",
+      userAvatarIndex: 4,
+      mode: "HUMAN",
+      aiStyle: "Dil Se Sukoon",
+      lastMessage: "Hi",
+      lastMessageBy: "USER",
+      unreadForOwner: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("host_chats").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      userName: "AliceDost",
+      userUniqueId: "#SUK4821",
+      userAvatarIndex: 2,
+      mode: "HUMAN",
+      aiStyle: "Dil Se Sukoon",
+      lastMessage: "Listener offline fallback",
+      lastMessageBy: "USER",
+      unreadForOwner: 1,
+      escalatedFromListener: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bell notifications reject CHAT_MESSAGE & STORY_REPLY, allow FOLLOW_REQUEST
+  await assertFails(
+    aliceDb.collection("notifications").doc(BOB_UID).collection("items").doc("n_chat").set({
+      type: "CHAT_MESSAGE",
+      senderUid: ALICE_UID,
+      senderName: "AliceDost",
+      title: "Chat",
+      body: "Hi",
+      isRead: false,
+      timestamp: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("notifications").doc(BOB_UID).collection("items").doc("n_sr").set({
+      type: "STORY_REPLY",
+      senderUid: ALICE_UID,
+      senderName: "AliceDost",
+      title: "Reply",
+      body: "Nice",
+      isRead: false,
+      timestamp: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("notifications").doc(BOB_UID).collection("items").doc("n_fol").set({
+      type: "FOLLOW_REQUEST",
+      senderUid: ALICE_UID,
+      senderName: "AliceDost",
+      title: "Follow Request",
+      body: "AliceDost wants to connect",
+      isRead: false,
+      timestamp: ts,
+    })
+  );
+
+  // Private chat gesture message & reward claim admin mark paid
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      user1Id: ALICE_UID,
+      user1Name: "AliceDost",
+      user1UniqueId: "#SUK4821",
+      user1AvatarIndex: 2,
+      user2Id: BOB_UID,
+      user2Name: "BobDost",
+      user2UniqueId: "#SUK9988",
+      user2AvatarIndex: 4,
+      lastMessage: "🤗 Sent a Warm Hug",
+      lastSenderId: ALICE_UID,
+      lastGestureEmoji: "🤗",
+      lastGestureLabel: "Warm Hug",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_g1").set({
+      chatId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      text: "🤗 Sent a Warm Hug",
+      timestamp: Date.now(),
+      isSeen: false,
+      seenAt: 0,
+      messageType: "gesture",
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("reward_claims").doc("claim_admin_1").set({
+      uid: ALICE_UID,
+      username: "@alice",
+      userName: "AliceDost",
+      email: "alice@example.com",
+      upiId: "alice@okaxis",
+      amount: 250,
+      sessionsCount: 50,
+      likesCount: 1500,
+      listenerRating: 4.8,
+      status: "pending",
+      timestamp: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("reward_claims").doc("claim_admin_1").update({ status: "paid" })
+  );
+  await assertSucceeds(
+    ownerDb.collection("reward_claims").doc("claim_admin_1").update({ status: "paid" })
+  );
+});
