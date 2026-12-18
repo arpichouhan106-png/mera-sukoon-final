@@ -26,6 +26,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -959,12 +962,15 @@ fun StoryViewerDialog(
     var showViewersSheet by remember { mutableStateOf(false) }
     var heartAnimationTrigger by remember { mutableLongStateOf(0L) }
     var showStoryAd by remember { mutableStateOf(false) }
+    var showSongBottomSheet by remember(currentStory.id) { mutableStateOf(false) }
+    var isZoomed by remember(currentStory.id) { mutableStateOf(false) }
     var isMuted by remember(currentStory.id) { mutableStateOf(false) }
     val resolvedViewers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
     val focusManager = LocalFocusManager.current
     val isOwnStory = currentStory.authorId == currentUserId
-    val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() || showViewersSheet || showStoryAd
+    val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() ||
+        showViewersSheet || showStoryAd || showSongBottomSheet || isZoomed
 
     val hasMusic = !currentStory.musicUrl.isNullOrBlank() ||
         !currentStory.musicAudioBase64.isNullOrBlank() ||
@@ -1069,6 +1075,7 @@ fun StoryViewerDialog(
 
     BackHandler {
         when {
+            showSongBottomSheet -> showSongBottomSheet = false
             showViewersSheet -> showViewersSheet = false
             isReplyFocused -> focusManager.clearFocus()
             else -> onClose()
@@ -1271,12 +1278,52 @@ fun StoryViewerDialog(
                     "PHOTO" -> {
                         val bmp = remember(currentStory.imageBase64) { decodeBase64Bitmap(currentStory.imageBase64) }
                         if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            var zoomScale by remember(currentStory.id) { mutableFloatStateOf(1f) }
+                            var panOffset by remember(currentStory.id) { mutableStateOf(Offset.Zero) }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF0F141A))
+                                    .pointerInput(currentStory.id) {
+                                        awaitEachGesture {
+                                            do {
+                                                val event = awaitPointerEvent()
+                                                val pressedCount = event.changes.count { it.pressed }
+                                                if (pressedCount >= 2 || zoomScale > 1.01f) {
+                                                    val zoomChange = event.calculateZoom()
+                                                    val panChange = event.calculatePan()
+                                                    val newScale = (zoomScale * zoomChange).coerceIn(1f, 3f)
+                                                    zoomScale = newScale
+                                                    isZoomed = newScale > 1.02f
+                                                    if (newScale <= 1.01f) {
+                                                        panOffset = Offset.Zero
+                                                    } else {
+                                                        panOffset += panChange
+                                                    }
+                                                    if (pressedCount >= 2 || zoomChange != 1f || panChange != Offset.Zero) {
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            } while (event.changes.any { it.pressed })
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer(
+                                            scaleX = zoomScale,
+                                            scaleY = zoomScale,
+                                            translationX = panOffset.x,
+                                            translationY = panOffset.y
+                                        )
+                                )
+                            }
                         } else {
                             Text("Image unavailable", color = Color.White)
                         }
@@ -1362,28 +1409,32 @@ fun StoryViewerDialog(
                     }
                 }
 
-                // Optional Floating Music Lyrics (rendered ONLY when user opted into Show Lyrics: On)
+                // Optional Floating Music Lyrics (lyrics-only text on canvas; tap reveals Song Bottom Sheet)
                 if (currentStory.musicShowLyrics && !currentStory.musicLyricsText.isNullOrBlank()) {
                     val lyricStyle = MusicLyricFontStyle.fromId(currentStory.musicFontStyle)
                     val bottomOffsetDp = if (currentStory.storyType != "TEXT" && currentStory.caption.isNotBlank()) 176.dp else 120.dp
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.54f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    val baseStyle = lyricStyle.toTextStyle(18f)
+                    Text(
+                        text = currentStory.musicLyricsText,
+                        style = baseStyle.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 10f
+                            )
+                        ),
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(start = 24.dp, end = 24.dp, bottom = bottomOffsetDp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSongBottomSheet = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                             .testTag("story_viewer_lyrics_overlay")
-                    ) {
-                        Text(
-                            text = currentStory.musicLyricsText,
-                            style = lyricStyle.toTextStyle(17f),
-                            color = Color.White,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
+                    )
                 }
 
                 // Bottom Caption for Photo / Video Stories
@@ -1478,11 +1529,46 @@ fun StoryViewerDialog(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        Text(
-                            text = "${currentGroup.authorUniqueId} • ${if (currentStory.visibility == "FOLLOWERS") "Followers Only" else "Everyone"}",
-                            color = Color.White.copy(alpha = 0.8f),
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = currentGroup.authorUniqueId,
+                                color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "•",
+                                color = Color.White.copy(alpha = 0.6f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (currentStory.visibility == "FOLLOWERS") "Followers Only" else "Everyone",
+                                color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            if (!currentStory.musicTitle.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Show Song Details",
+                                            onClick = { showSongBottomSheet = true }
+                                        )
+                                        .testTag("story_header_music_icon")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("🎵", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (currentStory.storyType == "VIDEO" || hasMusic) {
@@ -1525,42 +1611,6 @@ fun StoryViewerDialog(
                             contentDescription = "Close Story",
                             tint = Color.White
                         )
-                    }
-                }
-
-                // Floating Instagram-Style Music Pill Badge when story has music
-                if (!currentStory.musicTitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.56f),
-                        shape = RoundedCornerShape(18.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (!currentStory.musicCoverUrl.isNullOrBlank()) {
-                                AlbumCoverArt(coverUrl = currentStory.musicCoverUrl, size = 24.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF80CBC4), modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = buildString {
-                                    append(currentStory.musicTitle)
-                                    if (!currentStory.musicArtist.isNullOrBlank()) {
-                                        append(" • ")
-                                        append(currentStory.musicArtist)
-                                    }
-                                },
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }
@@ -1833,6 +1883,126 @@ fun StoryViewerDialog(
             resolvedProfiles = resolvedViewers,
             onDismiss = { showViewersSheet = false }
         )
+    }
+
+    if (showSongBottomSheet && !currentStory.musicTitle.isNullOrBlank()) {
+        StorySongDetailsBottomSheet(
+            title = currentStory.musicTitle.orEmpty(),
+            artist = currentStory.musicArtist.orEmpty(),
+            coverUrl = currentStory.musicCoverUrl,
+            lyrics = currentStory.musicLyricsText,
+            isMuted = isMuted,
+            onToggleMute = { isMuted = !isMuted },
+            onDismiss = { showSongBottomSheet = false }
+        )
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StorySongDetailsBottomSheet(
+    title: String,
+    artist: String,
+    coverUrl: String?,
+    lyrics: String?,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF131A1F),
+        contentColor = Color.White,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp)
+                .testTag("story_song_bottom_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AlbumCoverArt(coverUrl = coverUrl, size = 56.dp)
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (artist.isNotBlank()) {
+                        Text(
+                            text = artist,
+                            fontSize = 13.sp,
+                            color = Color(0xFF80CBC4),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .testTag("story_song_sheet_play_mute_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        contentDescription = if (isMuted) "Play Music" else "Mute Music",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            if (!lyrics.isNullOrBlank()) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = lyrics,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = onToggleMute,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF0E7C61),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                    contentDescription = null
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isMuted) "Play Music" else "Mute Music",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
 

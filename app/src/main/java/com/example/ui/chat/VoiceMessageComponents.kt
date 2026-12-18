@@ -30,7 +30,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -635,6 +641,7 @@ class VoiceRecorderController(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun VoiceChatInputBar(
     inputText: String,
@@ -649,7 +656,9 @@ fun VoiceChatInputBar(
     onShowMessage: (String) -> Unit,
     enabled: Boolean = true,
     showHeartbeatButton: Boolean = false,
-    onSendHeartbeat: () -> Unit = {}
+    onSendHeartbeat: () -> Unit = {},
+    isTouchTrayOpen: Boolean = false,
+    onOpenTouchTray: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -718,16 +727,57 @@ fun VoiceChatInputBar(
                         ),
                         label = "hbGlowAlpha"
                     )
-                    IconButton(
-                        onClick = onSendHeartbeat,
+                    Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFE91E63).copy(alpha = hbGlowAlpha))
-                            .semantics { contentDescription = "Send Heartbeat Touch" }
-                            .testTag("private_heartbeat_button")
+                            .border(
+                                1.dp,
+                                Color(0xFFE91E63).copy(alpha = 0.45f),
+                                CircleShape
+                            )
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClickLabel = "Send Heartbeat Touch",
+                                onLongClickLabel = "Open Live Touch Tray",
+                                onClick = onSendHeartbeat,
+                                onLongClick = { onOpenTouchTray?.invoke() ?: onSendHeartbeat() }
+                            )
+                            .semantics { contentDescription = "Send Heartbeat Touch (Hold for more)" }
+                            .testTag("private_heartbeat_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(text = "💓", fontSize = 20.sp)
+                    }
+                    if (onOpenTouchTray != null) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isTouchTrayOpen) Color(0xFF0E7C61).copy(alpha = 0.28f)
+                                    else Color(0xFFFFB300).copy(alpha = 0.18f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isTouchTrayOpen) Color(0xFF0E7C61) else Color(0xFFFFB300).copy(alpha = 0.65f),
+                                    CircleShape
+                                )
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Open Live Touch Emoji Tray",
+                                    onClick = onOpenTouchTray
+                                )
+                                .semantics { contentDescription = "Open Live Touch Emoji Tray" }
+                                .testTag("private_touch_tray_trigger"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = "✨", fontSize = 15.sp)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))

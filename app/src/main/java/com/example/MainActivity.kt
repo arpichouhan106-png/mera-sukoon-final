@@ -74,6 +74,7 @@ import com.example.ui.aichat.DilSeSaathiScreen
 import com.example.ui.chat.ChatRoomScreen
 import com.example.ui.chat.PrivateChatScreen
 import com.example.ui.home.HomeScreen
+import com.example.ui.host.AdminControlScreen
 import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
 import com.example.ui.notifications.NotificationsScreen
@@ -552,7 +553,7 @@ private fun AuthenticatedApp(
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val profileSaveError by viewModel.profileSaveError.collectAsStateWithLifecycle()
 
-    if (showInitialProfileSetup) {
+    if (showInitialProfileSetup && !viewModel.isOwner) {
         LaunchedEffect(Unit) {
             onExitToLogin("Please tap 'Create New Account' to complete your profile.")
             signOutUser(credentialManager, scope, context = context)
@@ -560,6 +561,52 @@ private fun AuthenticatedApp(
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
+        return
+    }
+
+    if (myProfile?.blockedByOwner == true && !viewModel.isOwner) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Account Suspended",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Aapka account community guidelines ke tahat temporarily block kiya gaya hai.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
+                OutlinedButton(onClick = {
+                    onExitToLogin(null)
+                    signOutUser(credentialManager, scope, context = context)
+                }) {
+                    Text("Sign Out")
+                }
+            }
+        }
+        return
+    }
+
+    if (viewModel.isOwner) {
+        AdminControlScreen(
+            viewModel = viewModel,
+            onLogout = {
+                viewModel.setOnline(false)
+                onExitToLogin(null)
+                signOutUser(credentialManager, scope, context = context)
+            }
+        )
         return
     }
 
@@ -632,7 +679,10 @@ private fun AuthenticatedApp(
         when (link) {
             is NotificationDeepLink.FollowRequests -> {
                 requestedHomeTab = 0
-                navController.popBackStack("home", inclusive = false)
+                navController.navigate("home") {
+                    launchSingleTop = true
+                    popUpTo("home") { inclusive = false }
+                }
             }
             is NotificationDeepLink.NotificationsCenter -> {
                 navController.navigate("notifications") {
@@ -641,7 +691,10 @@ private fun AuthenticatedApp(
             }
             is NotificationDeepLink.PrivateChat -> {
                 requestedHomeTab = 0
-                navController.popBackStack("home", inclusive = false)
+                navController.navigate("home") {
+                    launchSingleTop = true
+                    popUpTo("home") { inclusive = false }
+                }
                 val encName = Uri.encode(link.friendName)
                 val encUnique = Uri.encode(link.friendUniqueId)
                 navController.navigate("private_chat/${link.chatId}/${link.friendId}/$encName/${link.friendAvatarIndex}/$encUnique") {
@@ -652,7 +705,11 @@ private fun AuthenticatedApp(
         onConsumeDeepLink()
     }
 
-    NavHost(navController = navController, startDestination = "home") {
+    val initialDestination = remember(sessionKey) {
+        if (viewModel.isOwner) "host_panel" else "home"
+    }
+
+    NavHost(navController = navController, startDestination = initialDestination) {
         composable("home") {
             HomeScreen(
                 viewModel = viewModel,
@@ -677,7 +734,7 @@ private fun AuthenticatedApp(
                 },
                 onOpenHostPanel = {
                     if (viewModel.isOwner) {
-                        navController.navigate("host_panel")
+                        navController.navigate("host_panel") { launchSingleTop = true }
                     }
                 },
                 onOpenProfileSettings = {
@@ -695,9 +752,23 @@ private fun AuthenticatedApp(
         composable("notifications") {
             val notificationsState by viewModel.notificationsList.collectAsStateWithLifecycle()
             val unreadCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+            val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
+            val privateInfoState by viewModel.myPrivateInfo.collectAsStateWithLifecycle()
+            val blockedIds = (privateInfoState as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+            val pendingIncomingRequests = remember(chatRequestsState, blockedIds, viewModel.currentUserId) {
+                (chatRequestsState as? UiState.Success)?.data.orEmpty().filter {
+                    it.status == "PENDING" &&
+                        it.receiverId == viewModel.currentUserId &&
+                        it.requesterId !in blockedIds
+                }
+            }
             NotificationsScreen(
                 notificationsState = notificationsState,
                 unreadCount = unreadCount,
+                incomingRequests = pendingIncomingRequests,
+                onFetchUserProfile = { uid, cb -> viewModel.fetchUserProfile(uid, cb) },
+                onAcceptRequest = { req -> viewModel.acceptFollowRequest(req) },
+                onRejectRequest = { req -> viewModel.declineOrCancelRequest(req.id) },
                 onMarkRead = { notifId -> viewModel.markNotificationAsRead(notifId) },
                 onMarkAllRead = { viewModel.markAllNotificationsAsRead() },
                 onBack = { navController.popBackStack() }
@@ -1080,7 +1151,17 @@ private fun AuthenticatedApp(
         composable("host_panel") {
             HostPanelScreen(
                 viewModel = viewModel,
-                onBack = { navController.popBackStack() }
+                showBackButton = navController.previousBackStackEntry != null,
+                onBack = {
+                    if (navController.previousBackStackEntry != null) {
+                        navController.popBackStack()
+                    }
+                },
+                onSwitchToUserView = {
+                    navController.navigate("home") {
+                        launchSingleTop = true
+                    }
+                }
             )
         }
     }

@@ -61,9 +61,23 @@ data class ChatGestureOption(
 val CHAT_GESTURE_OPTIONS = listOf(
     ChatGestureOption("heartbeat", "💓", "Heartbeat", "💓 Sent a Heartbeat Touch"),
     ChatGestureOption("hug", "🤗", "Warm Hug", "🤗 Sent a Warm Hug"),
-    ChatGestureOption("chai", "☕", "Chai Invite", "☕ Sent a Chai Invite"),
     ChatGestureOption("rose", "🌹", "Rose", "🌹 Sent you a Rose"),
-    ChatGestureOption("miss", "✨", "Miss You", "✨ Thinking of You")
+    ChatGestureOption("miss", "🥺", "Miss You", "🥺 Miss You Touch"),
+    ChatGestureOption("chai", "☕", "Chai Invite", "☕ Sent a Chai Invite"),
+    ChatGestureOption("highfive", "🙌", "High-Five", "🙌 Sent a High-Five!")
+)
+
+val CUSTOM_TOUCH_EMOJIS = listOf(
+    "❤️", "😘", "🥰", "😍",
+    "😭", "🔥", "🎉", "🍫",
+    "🌙", "💫", "🧸", "💐",
+    "🤝", "🥳", "😇", "💖"
+)
+
+val CUSTOM_MOOD_EMOJIS = listOf(
+    "😊", "🥺", "❤️", "😘",
+    "🤗", "😢", "😴", "🔥",
+    "🌿", "☕", "🎉", "😡"
 )
 
 enum class ChatWallpaperTheme(val label: String) {
@@ -227,6 +241,12 @@ data class PrivateChat(
     val heartbeatFromUid: String = "",
     val lastGestureEmoji: String = "",
     val lastGestureLabel: String = "",
+    val lastGestureAt: Long = 0L,
+    val gestureFromUid: String = "",
+    val lastMoodEmoji: String = "",
+    val lastMoodText: String = "",
+    val lastMoodAt: Long = 0L,
+    val moodFromUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

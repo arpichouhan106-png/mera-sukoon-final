@@ -198,8 +198,14 @@ service cloud.firestore {
              (!('listenerMood' in data) || (data.listenerMood is string && data.listenerMood.size() <= 80)) &&
              (!('lastHeartbeatAt' in data) || (data.lastHeartbeatAt is int && data.lastHeartbeatAt >= 0)) &&
              (!('heartbeatFromUid' in data) || (data.heartbeatFromUid is string && data.heartbeatFromUid.size() <= 128)) &&
-             (!('lastGestureEmoji' in data) || (data.lastGestureEmoji is string && data.lastGestureEmoji.size() <= 16)) &&
+             (!('lastGestureEmoji' in data) || (data.lastGestureEmoji is string && data.lastGestureEmoji.size() <= 24)) &&
              (!('lastGestureLabel' in data) || (data.lastGestureLabel is string && data.lastGestureLabel.size() <= 40)) &&
+             (!('lastGestureAt' in data) || (data.lastGestureAt is int && data.lastGestureAt >= 0)) &&
+             (!('gestureFromUid' in data) || (data.gestureFromUid is string && data.gestureFromUid.size() <= 128)) &&
+             (!('lastMoodEmoji' in data) || (data.lastMoodEmoji is string && data.lastMoodEmoji.size() <= 24)) &&
+             (!('lastMoodText' in data) || (data.lastMoodText is string && data.lastMoodText.size() <= 60)) &&
+             (!('lastMoodAt' in data) || (data.lastMoodAt is int && data.lastMoodAt >= 0)) &&
+             (!('moodFromUid' in data) || (data.moodFromUid is string && data.moodFromUid.size() <= 128)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -324,8 +330,10 @@ service cloud.firestore {
                          ) ||
                          (
                            isAdmin() &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['blockedByOwner', 'updatedAt']) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['blockedByOwner', 'listenerMode', 'listenerStatus', 'updatedAt']) &&
                            (!('blockedByOwner' in incoming()) || incoming().blockedByOwner is bool) &&
+                           (!('listenerMode' in incoming()) || incoming().listenerMode is bool) &&
+                           (!('listenerStatus' in incoming()) || (incoming().listenerStatus is string && incoming().listenerStatus in ['ONLINE', 'BUSY'])) &&
                            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
                          )
                        );
@@ -446,7 +454,7 @@ service cloud.firestore {
                        hasParticipantAccess(incoming()) &&
                        (isOwnerOfProfile(incoming().user1Id) || isOwnerOfProfile(incoming().user2Id)) &&
                        incoming().keys().hasAll(['participantIds', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['participantIds', 'ownerUids', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantIds', 'ownerUids', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'lastGestureAt', 'gestureFromUid', 'lastMoodEmoji', 'lastMoodText', 'lastMoodAt', 'moodFromUid', 'createdAt', 'updatedAt']) &&
                        isValidPrivateChat(incoming());
 
       allow update: if isSignedIn() &&
@@ -457,7 +465,7 @@ service cloud.firestore {
                        incoming().user2Id == existing().user2Id &&
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateChat(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUids', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUids', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'lastGestureAt', 'gestureFromUid', 'lastMoodEmoji', 'lastMoodText', 'lastMoodAt', 'moodFromUid', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
 
       allow delete: if isSignedIn() && isValidId(chatId) && hasParticipantAccess(existing());
 

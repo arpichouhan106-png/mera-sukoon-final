@@ -1555,4 +1555,77 @@ test("Owner dashboard moderation, global notice, escalation alerts, gestures, an
   await assertSucceeds(
     ownerDb.collection("reward_claims").doc("claim_admin_1").update({ status: "paid" })
   );
+
+  // Real-time custom emoji gesture & live mood updates on private_chats succeed for participants and fail for outsiders
+  const nowMs = Date.now();
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).update({
+      lastHeartbeatAt: nowMs,
+      heartbeatFromUid: ALICE_UID,
+      lastGestureEmoji: "🥰",
+      lastGestureLabel: "Favorite Touch",
+      lastGestureAt: nowMs,
+      gestureFromUid: ALICE_UID,
+      lastMessage: "🥰 Sent a Special Touch",
+      lastSenderId: ALICE_UID,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("private_chats").doc(chatId).update({
+      lastMoodEmoji: "🥺",
+      lastMoodText: "Miss You",
+      lastMoodAt: nowMs + 100,
+      moodFromUid: BOB_UID,
+      updatedAt: nowTs(),
+    })
+  );
+  const outsiderDb = testEnv.authenticatedContext("charlie_out_99").firestore();
+  await assertFails(
+    outsiderDb.collection("private_chats").doc(chatId).update({
+      lastMoodEmoji: "😡",
+      lastMoodAt: nowMs + 200,
+      moodFromUid: "charlie_out_99",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Admin can toggle blockedByOwner & listenerMode/listenerStatus on another user's profile; non-admin fails
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).update({
+      listenerMode: true,
+      listenerStatus: "ONLINE",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).update({
+      blockedByOwner: true,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      listenerMode: false,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Admin can delete any inappropriate Dil Ki Baat confession post
+  await assertSucceeds(
+    aliceDb.collection("confessions").doc("conf_mod_1").set({
+      authorId: ALICE_UID,
+      displayAlias: "Ek Anjaan Saathi",
+      text: "Testing moderation",
+      category: "SUKOON",
+      heartUserIds: [],
+      hugUserIds: [],
+      sparkleUserIds: [],
+      goldHighlightUntilMs: 0,
+      createdAtMs: Date.now(),
+      createdAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("confessions").doc("conf_mod_1").delete());
+  await assertSucceeds(ownerDb.collection("confessions").doc("conf_mod_1").delete());
 });

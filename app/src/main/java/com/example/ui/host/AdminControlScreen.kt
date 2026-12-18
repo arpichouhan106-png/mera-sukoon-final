@@ -1,0 +1,1184 @@
+package com.example.ui.host
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.DilKiBaatPost
+import com.example.data.HostChatThread
+import com.example.data.OWNER_EMAIL
+import com.example.data.OwnerEscalationNotification
+import com.example.data.RewardClaim
+import com.example.data.UiState
+import com.example.data.UserPublicProfile
+import com.example.data.formatChatClockTime
+import com.example.ui.MeraSukoonViewModel
+import com.example.ui.components.AvatarBadge
+import java.util.Locale
+
+private enum class AdminTab(val label: String) {
+    PAYOUTS("💰 UPI Payouts"),
+    INBOX("💬 Host Inbox"),
+    MODERATION("👥 Users & Mod")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminControlScreen(
+    viewModel: MeraSukoonViewModel,
+    onLogout: () -> Unit
+) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+
+    var selectedTab by remember { mutableStateOf(AdminTab.PAYOUTS) }
+    var selectedUserId by remember { mutableStateOf<String?>(null) }
+    var userSearchQuery by remember { mutableStateOf("") }
+    var postToDelete by remember { mutableStateOf<DilKiBaatPost?>(null) }
+
+    val statusBanner by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusBanner) {
+        statusBanner?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearBannerMessage()
+        }
+    }
+
+    BackHandler(enabled = selectedUserId != null) {
+        selectedUserId = null
+        viewModel.setSelectedHostUser(null)
+    }
+
+    if (selectedUserId != null) {
+        HostChatDetailScreen(
+            viewModel = viewModel,
+            targetUserId = selectedUserId!!,
+            onBack = {
+                selectedUserId = null
+                viewModel.setSelectedHostUser(null)
+            }
+        )
+        return
+    }
+
+    val allUsers by viewModel.allUsersForOwner.collectAsStateWithLifecycle()
+    val allClaims by viewModel.allRewardClaimsForOwner.collectAsStateWithLifecycle()
+    val escalations by viewModel.ownerEscalations.collectAsStateWithLifecycle()
+    val allThreadsState by viewModel.allHostThreads.collectAsStateWithLifecycle()
+    val confessionsState by viewModel.confessions.collectAsStateWithLifecycle()
+    val globalNotice by viewModel.globalNotice.collectAsStateWithLifecycle()
+
+    var noticeInput by remember { mutableStateOf("") }
+    LaunchedEffect(globalNotice?.message) {
+        val currentMsg = globalNotice?.message.orEmpty()
+        if (noticeInput.isBlank() && currentMsg.isNotBlank()) {
+            noticeInput = currentMsg
+        }
+    }
+
+    val nonOwnerUsers = remember(allUsers, viewModel.currentUserId) {
+        allUsers.filter {
+            it.userId != viewModel.currentUserId && !it.isOwnerAccount()
+        }
+    }
+    val filteredUsers = remember(nonOwnerUsers, userSearchQuery) {
+        val q = userSearchQuery.trim().lowercase(Locale.US)
+        if (q.isEmpty()) nonOwnerUsers
+        else nonOwnerUsers.filter {
+            it.nickname.lowercase(Locale.US).contains(q) ||
+                it.uniqueId.lowercase(Locale.US).contains(q) ||
+                it.usernameLower.lowercase(Locale.US).contains(q) ||
+                it.email.lowercase(Locale.US).contains(q)
+        }
+    }
+
+    val confessionPosts = (confessionsState as? UiState.Success)?.data.orEmpty()
+    val threads = (allThreadsState as? UiState.Success)?.data.orEmpty()
+    val activeListenersCount = remember(nonOwnerUsers) {
+        nonOwnerUsers.count { it.listenerMode && !it.blockedByOwner }
+    }
+    val onlineListenersCount = remember(nonOwnerUsers) {
+        nonOwnerUsers.count { it.listenerMode && it.online && !it.blockedByOwner }
+    }
+    val pendingPayoutsCount = remember(allClaims) {
+        allClaims.count { it.status.equals("pending", ignoreCase = true) }
+    }
+    val unreadInboxCount = remember(escalations, threads) {
+        escalations.count { !it.isRead } + threads.count { it.unreadForOwner > 0L || it.lastMessageBy == "USER" }
+    }
+
+    postToDelete?.let { post ->
+        AlertDialog(
+            onDismissRequest = { postToDelete = null },
+            title = { Text("Delete Dil Ki Baat Post?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "\"${post.text.take(120)}${if (post.text.length > 120) "..." else ""}\"\n\nYeh post sabhi users ke wall se permanently delete ho jayegi."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteConfession(post.id)
+                        postToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("admin_confirm_delete_post_btn")
+                ) {
+                    Text("🗑️ Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { postToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = "Admin Control Panel 👑",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$OWNER_EMAIL • Admin Only",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        )
+                    }
+                },
+                actions = {
+                    FilledTonalButton(
+                        onClick = onLogout,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_logout_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "Logout",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "🚪 Logout",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            // Live Overview Counters (2x2 Grid)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminOverviewCard(
+                        title = "👥 Total Users",
+                        value = "${nonOwnerUsers.size}",
+                        subLabel = "${nonOwnerUsers.count { it.online }} online",
+                        accent = Color(0xFF0E7C61),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = AdminTab.MODERATION }
+                            .testTag("admin_counter_users")
+                    )
+                    AdminOverviewCard(
+                        title = "🎧 Active Listeners",
+                        value = "$activeListenersCount",
+                        subLabel = "$onlineListenersCount live now",
+                        accent = Color(0xFF1565C0),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = AdminTab.MODERATION }
+                            .testTag("admin_counter_listeners")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminOverviewCard(
+                        title = "📖 Dil Ki Baat Posts",
+                        value = "${confessionPosts.size}",
+                        subLabel = "Wall moderation",
+                        accent = Color(0xFFAD1457),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = AdminTab.MODERATION }
+                            .testTag("admin_counter_posts")
+                    )
+                    AdminOverviewCard(
+                        title = "💰 Pending UPI Payouts",
+                        value = "$pendingPayoutsCount",
+                        subLabel = "${allClaims.size} total claims",
+                        accent = Color(0xFF8E24AA),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = AdminTab.PAYOUTS }
+                            .testTag("admin_counter_payouts")
+                    )
+                }
+            }
+
+            // 3 Primary Management Tabs
+            TabRow(
+                selectedTabIndex = selectedTab.ordinal,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
+                AdminTab.entries.forEach { tab ->
+                    val badgeCount = when (tab) {
+                        AdminTab.PAYOUTS -> pendingPayoutsCount
+                        AdminTab.INBOX -> unreadInboxCount
+                        AdminTab.MODERATION -> 0
+                    }
+                    Tab(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_tab_${tab.name.lowercase(Locale.US)}"),
+                        text = {
+                            val titleText = if (badgeCount > 0) "${tab.label} ($badgeCount)" else tab.label
+                            Text(
+                                text = titleText,
+                                fontSize = 12.sp,
+                                fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when (selectedTab) {
+                    AdminTab.PAYOUTS -> {
+                        item(key = "hdr_payouts") {
+                            AdminSectionHeader(
+                                title = "💰 UPI Withdrawal & Payout Requests (${allClaims.size})",
+                                subtitle = "UPI ID copy karke payment bhejein aur Paid / Reject mark karein"
+                            )
+                        }
+                        if (allClaims.isEmpty()) {
+                            item(key = "empty_payouts") {
+                                AdminEmptyCard("Abhi koi UPI payout request pending ya recorded nahi hai.")
+                            }
+                        } else {
+                            items(allClaims, key = { "claim_${it.id}" }) { claim ->
+                                AdminRewardClaimCard(
+                                    claim = claim,
+                                    onCopyUpi = {
+                                        if (claim.upiId.isNotBlank()) {
+                                            clipboardManager.setText(AnnotatedString(claim.upiId))
+                                            Toast.makeText(context, "UPI Copied: ${claim.upiId}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onMarkPaid = { viewModel.updateRewardClaimStatus(claim.id, "paid") },
+                                    onReject = { viewModel.updateRewardClaimStatus(claim.id, "rejected") }
+                                )
+                            }
+                        }
+                    }
+
+                    AdminTab.INBOX -> {
+                        item(key = "hdr_escalations") {
+                            AdminSectionHeader(
+                                title = "🔔 Listener Escalations (${escalations.size})",
+                                subtitle = "Offline ya unresponsive listeners ke chats yahan escalate hote hain"
+                            )
+                        }
+                        if (escalations.isEmpty()) {
+                            item(key = "empty_escalations") {
+                                AdminEmptyCard("Abhi koi listener escalation alert nahi hai.")
+                            }
+                        } else {
+                            items(escalations, key = { "esc_${it.id}" }) { esc ->
+                                AdminEscalationCard(
+                                    escalation = esc,
+                                    onMarkRead = { viewModel.markOwnerEscalationRead(esc.id) },
+                                    onOpenUserThread = {
+                                        viewModel.markOwnerEscalationRead(esc.id)
+                                        if (esc.userId.isNotBlank()) {
+                                            viewModel.setSelectedHostUser(esc.userId)
+                                            selectedUserId = esc.userId
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        item(key = "hdr_host_threads") {
+                            AdminSectionHeader(
+                                title = "💬 Official Host 👑 Inbox (${threads.size})",
+                                subtitle = "Human / Auto-AI toggle karein ya user ko live reply bhejein"
+                            )
+                        }
+                        if (allThreadsState is UiState.Loading) {
+                            item(key = "loading_threads") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(20.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        } else if (threads.isEmpty()) {
+                            item(key = "empty_threads") {
+                                AdminEmptyCard("Abhi tak kisi user ne Official Host se message nahi kiya hai.")
+                            }
+                        } else {
+                            items(threads, key = { "thread_${it.userId}" }) { thread ->
+                                AdminHostThreadCard(
+                                    thread = thread,
+                                    onOpen = {
+                                        viewModel.setSelectedHostUser(thread.userId)
+                                        selectedUserId = thread.userId
+                                    },
+                                    onToggleAi = { enabled ->
+                                        viewModel.toggleUserHostMode(
+                                            thread.userId,
+                                            if (enabled) "AI" else "HUMAN"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    AdminTab.MODERATION -> {
+                        item(key = "global_notice_editor") {
+                            AdminGlobalNoticeCard(
+                                noticeMessage = noticeInput,
+                                isLive = globalNotice?.isActive == true && !globalNotice?.message.isNullOrBlank(),
+                                onNoticeChange = { noticeInput = it },
+                                onPublish = {
+                                    if (noticeInput.isNotBlank()) {
+                                        viewModel.publishGlobalNotice(noticeInput)
+                                    } else {
+                                        Toast.makeText(context, "Announcement message likhein", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onClear = {
+                                    noticeInput = ""
+                                    viewModel.clearGlobalNotice()
+                                }
+                            )
+                        }
+
+                        item(key = "hdr_users_moderation") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AdminSectionHeader(
+                                    title = "👥 Users Management (${filteredUsers.size})",
+                                    subtitle = "@username ya Gmail se search karke Block/Unblock ya Listener Status toggle karein"
+                                )
+                                OutlinedTextField(
+                                    value = userSearchQuery,
+                                    onValueChange = { userSearchQuery = it },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Search, contentDescription = "Search Users")
+                                    },
+                                    trailingIcon = {
+                                        if (userSearchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { userSearchQuery = "" }) {
+                                                Icon(Icons.Default.Close, contentDescription = "Clear Search")
+                                            }
+                                        }
+                                    },
+                                    placeholder = { Text("Search @username, name, or Gmail...") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_user_search_input")
+                                )
+                            }
+                        }
+
+                        if (filteredUsers.isEmpty()) {
+                            item(key = "empty_users") {
+                                AdminEmptyCard("Koi matching user nahi mila.")
+                            }
+                        } else {
+                            items(filteredUsers, key = { "usr_${it.userId}" }) { userItem ->
+                                AdminUserModerationCard(
+                                    user = userItem,
+                                    onToggleBlock = {
+                                        viewModel.setUserBlockedByOwner(userItem.userId, !userItem.blockedByOwner)
+                                    },
+                                    onToggleListener = { enabled ->
+                                        viewModel.setUserListenerByOwner(userItem.userId, enabled)
+                                    }
+                                )
+                            }
+                        }
+
+                        item(key = "hdr_posts_moderation") {
+                            AdminSectionHeader(
+                                title = "📖 Dil Ki Baat Posts Moderation (${confessionPosts.size})",
+                                subtitle = "Inappropriate ya harmful posts ko wall se delete karein"
+                            )
+                        }
+                        if (confessionPosts.isEmpty()) {
+                            item(key = "empty_posts") {
+                                AdminEmptyCard("Abhi koi Dil Ki Baat post available nahi hai.")
+                            }
+                        } else {
+                            items(confessionPosts, key = { "post_${it.id}" }) { post ->
+                                AdminConfessionModerationCard(
+                                    post = post,
+                                    onRequestDelete = { postToDelete = post }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "admin_bottom_spacer") {
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminOverviewCard(
+    title: String,
+    value: String,
+    subLabel: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = 0.11f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = value,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accent
+                )
+                Text(
+                    text = subLabel,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSectionHeader(title: String, subtitle: String) {
+    Column(modifier = Modifier.padding(top = 4.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun AdminEmptyCard(message: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun AdminRewardClaimCard(
+    claim: RewardClaim,
+    onCopyUpi: () -> Unit,
+    onMarkPaid: () -> Unit,
+    onReject: () -> Unit
+) {
+    val isPending = claim.status.equals("pending", ignoreCase = true)
+    val statusColor = when (claim.status.lowercase(Locale.US)) {
+        "paid" -> Color(0xFF0E7C61)
+        "rejected" -> MaterialTheme.colorScheme.error
+        else -> Color(0xFFE65100)
+    }
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_claim_card_${claim.id}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${claim.userName.ifBlank { "Saathi" }} (${claim.username.ifBlank { "#SUK" }})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = claim.email.ifBlank { "Gmail not provided" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "₹${claim.amount} • ${claim.sessionsCount} Sessions • ${String.format(Locale.US, "%.1f", claim.listenerRating)}★ Rating • ${claim.likesCount} Likes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = statusColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = claim.status.uppercase(Locale.US),
+                        color = statusColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "UPI: ${claim.upiId.ifBlank { "Not provided" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (claim.upiId.isNotBlank()) {
+                        TextButton(
+                            onClick = onCopyUpi,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_copy_upi_${claim.id}")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy UPI", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("📋 Copy UPI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (isPending) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onMarkPaid,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0E7C61),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_mark_paid_${claim.id}")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("✓ Mark Paid", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onReject,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_reject_claim_${claim.id}")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("✕ Reject", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminEscalationCard(
+    escalation: OwnerEscalationNotification,
+    onMarkRead: () -> Unit,
+    onOpenUserThread: () -> Unit
+) {
+    val isUnread = !escalation.isRead
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = if (isUnread) BorderStroke(1.2.dp, Color(0xFFE65100).copy(alpha = 0.6f)) else null,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUnread) Color(0xFFFFF3E0).copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.surface
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_escalation_${escalation.id}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        tint = Color(0xFFE65100),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = escalation.title.ifBlank { "🔔 Direct Listener Request" },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = formatChatClockTime(escalation.timestamp).ifBlank { "Now" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+            Text(
+                text = escalation.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (escalation.listenerName.isNotBlank() || escalation.mood.isNotBlank()) {
+                Text(
+                    text = "Listener: ${escalation.listenerName.ifBlank { "Saathi" }} • Mood: ${escalation.mood.ifBlank { "Sukoon" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (escalation.userId.isNotBlank()) {
+                    Button(
+                        onClick = onOpenUserThread,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_esc_open_${escalation.id}")
+                    ) {
+                        Text("Open Host Reply", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (isUnread) {
+                    OutlinedButton(
+                        onClick = onMarkRead,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_esc_read_${escalation.id}")
+                    ) {
+                        Text("Mark Read", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminHostThreadCard(
+    thread: HostChatThread,
+    onOpen: () -> Unit,
+    onToggleAi: (Boolean) -> Unit
+) {
+    val isAiAutoReplyOn = thread.mode != "HUMAN"
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_host_thread_${thread.userId}")
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AvatarBadge(avatarIndex = thread.userAvatarIndex, size = 46.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${thread.userName} (${thread.userUniqueId})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (thread.escalatedFromListener) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFFE65100),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "ESCALATED",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = thread.lastMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isAiAutoReplyOn) "Auto-AI Reply: ON" else "Human Host Mode: LIVE",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isAiAutoReplyOn) MaterialTheme.colorScheme.primary else Color(0xFF0E7C61)
+                    )
+                    Text(
+                        text = if (isAiAutoReplyOn) "Auto-AI reply de raha hai" else "AI paused • Card tap karke live reply bhejein",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(
+                    checked = isAiAutoReplyOn,
+                    onCheckedChange = onToggleAi,
+                    modifier = Modifier.testTag("admin_ai_switch_${thread.userId}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminGlobalNoticeCard(
+    noticeMessage: String,
+    isLive: Boolean,
+    onNoticeChange: (String) -> Unit,
+    onPublish: () -> Unit,
+    onClear: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "📢 Global App Announcement Banner",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = if (isLive) Color(0xFF0E7C61) else MaterialTheme.colorScheme.outlineVariant,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (isLive) "LIVE" else "OFF",
+                        color = if (isLive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = noticeMessage,
+                onValueChange = onNoticeChange,
+                placeholder = { Text("Sabhi users ke Home screen par live dikhane ke liye message likhein...") },
+                maxLines = 3,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_global_notice_input")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onPublish,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_publish_notice_btn")
+                ) {
+                    Text("📢 Publish Notice", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = onClear,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_clear_notice_btn")
+                ) {
+                    Text("Clear", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminUserModerationCard(
+    user: UserPublicProfile,
+    onToggleBlock: () -> Unit,
+    onToggleListener: (Boolean) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_user_card_${user.userId}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AvatarBadge(
+                    avatarIndex = user.avatarIndex,
+                    avatarBase64 = user.avatarBase64,
+                    size = 44.dp,
+                    showOnlineDot = true,
+                    isOnline = user.online,
+                    isVip = user.hasActiveVipFrame()
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${user.nickname.ifBlank { "Dost" }} (${user.uniqueId})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = user.email.ifBlank { "No Gmail linked" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (user.blockedByOwner) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (user.blockedByOwner) {
+                    OutlinedButton(
+                        onClick = onToggleBlock,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_unblock_${user.userId}")
+                    ) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Unblock", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onToggleBlock,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_block_${user.userId}")
+                    ) {
+                        Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("🚫 Block", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (user.listenerMode) {
+                        "🎧 Listener Status: ACTIVE (${user.listenerStatus})"
+                    } else {
+                        "🎧 Listener Status: OFF"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (user.listenerMode) Color(0xFF0E7C61) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Switch(
+                    checked = user.listenerMode,
+                    onCheckedChange = onToggleListener,
+                    modifier = Modifier.testTag("admin_listener_switch_${user.userId}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminConfessionModerationCard(
+    post: DilKiBaatPost,
+    onRequestDelete: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_confession_card_${post.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${post.category}${if (post.moodTag.isNotBlank()) " • ${post.moodTag}" else ""}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = formatChatClockTime(post.createdAtMs).ifBlank { "Recent" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+            Text(
+                text = post.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "❤️ ${post.heartUserIds.size} • 🤗 ${post.hugUserIds.size} • ✨ ${post.sparkleUserIds.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = onRequestDelete,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_delete_post_${post.id}")
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete Post", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("🗑️ Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}

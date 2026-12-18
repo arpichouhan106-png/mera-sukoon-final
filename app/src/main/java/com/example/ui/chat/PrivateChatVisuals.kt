@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,10 +55,52 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
+import com.example.data.CHAT_GESTURE_OPTIONS
 import com.example.data.CHAT_ICEBREAKERS
 import com.example.data.CHAT_MOOD_OPTIONS
+import com.example.data.CUSTOM_MOOD_EMOJIS
+import com.example.data.CUSTOM_TOUCH_EMOJIS
+import com.example.data.ChatGestureOption
 import com.example.data.ChatWallpaperTheme
 import kotlinx.coroutines.launch
+
+fun triggerGentleMoodVibration(context: Context) {
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            manager?.defaultVibrator?.vibrate(
+                VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(
+                    VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(120L)
+            }
+        }
+    }
+}
 
 fun triggerHeartbeatLubDubVibration(context: Context) {
     runCatching {
@@ -246,13 +289,218 @@ fun LiveMoodChatBar(
 }
 
 @Composable
+fun FriendMoodChangeBanner(
+    bannerText: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF0E7C61).copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, Color(0xFF0E7C61).copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("friend_mood_change_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = bannerText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("dismiss_mood_banner_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss mood alert",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RelationshipGestureBar(
+    onSendGesture: (ChatGestureOption) -> Unit,
+    onOpenCustomEmojiPicker: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        tonalElevation = 3.dp,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("relationship_gesture_bar")
+    ) {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(CHAT_GESTURE_OPTIONS, key = { it.id }) { option ->
+                val pillTint = when (option.id) {
+                    "heartbeat" -> Color(0xFFE11D48)
+                    "hug" -> Color(0xFFEA580C)
+                    "rose" -> Color(0xFFBE185D)
+                    "miss" -> Color(0xFF7C3AED)
+                    "chai" -> Color(0xFFB45309)
+                    else -> Color(0xFF0E7C61)
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = pillTint.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, pillTint.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSendGesture(option) }
+                        .testTag("chat_gesture_${option.id}")
+                ) {
+                    Text(
+                        text = "${option.emoji} ${option.label}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            item(key = "custom_emoji_btn") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onOpenCustomEmojiPicker() }
+                        .testTag("chat_gesture_custom_emoji_btn")
+                ) {
+                    Text(
+                        text = "➕ Custom Emoji",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CustomEmojiTouchDialog(
+    onSendCustomEmoji: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var typedEmoji by remember { mutableStateOf("❤️") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "✨ Apna Favorite Emoji Touch Bhejein",
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = 4
+                ) {
+                    CUSTOM_TOUCH_EMOJIS.forEachIndexed { idx, emoji ->
+                        val isSelected = typedEmoji == emoji
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { typedEmoji = emoji }
+                                .testTag("custom_touch_emoji_$idx")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = emoji, fontSize = 24.sp)
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = typedEmoji,
+                    onValueChange = { raw ->
+                        if (raw.length <= 16) typedEmoji = raw
+                    },
+                    label = { Text("Ya keyboard se apna koi bhi emoji likhein") },
+                    placeholder = { Text("e.g. 😘 ya 💖") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_touch_emoji_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = typedEmoji.trim().take(16).ifBlank { "❤️" }
+                    onSendCustomEmoji(clean)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("send_custom_touch_emoji_btn")
+            ) {
+                Text("Send ${typedEmoji.trim().ifBlank { "❤️" }} Touch", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
 fun QuickIcebreakerBar(
     onSendIcebreaker: (String) -> Unit
 ) {
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp),
+            .padding(top = 4.dp, bottom = 2.dp),
         contentPadding = PaddingValues(horizontal = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -315,25 +563,31 @@ fun DateSeparatorPill(
 @Composable
 fun HeartbeatPulseOverlay(
     pulseTrigger: Int,
+    emoji: String = "💓",
     modifier: Modifier = Modifier
 ) {
     val scale = remember { Animatable(0.4f) }
     val alpha = remember { Animatable(0f) }
+    val floatProgress = remember { Animatable(0f) }
 
     LaunchedEffect(pulseTrigger) {
         if (pulseTrigger <= 0) return@LaunchedEffect
         scale.snapTo(0.45f)
         alpha.snapTo(0.95f)
-        // Lub-Dub double bounce animation
+        floatProgress.snapTo(0f)
+        // Lub-Dub double bounce + full-screen floating burst animation
         launch {
-            scale.animateTo(1.35f, animationSpec = tween(220, easing = FastOutSlowInEasing))
-            scale.animateTo(1.0f, animationSpec = tween(130))
-            scale.animateTo(1.7f, animationSpec = tween(260, easing = FastOutSlowInEasing))
-            scale.animateTo(2.1f, animationSpec = tween(450))
+            scale.animateTo(1.38f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+            scale.animateTo(1.02f, animationSpec = tween(130))
+            scale.animateTo(1.85f, animationSpec = tween(260, easing = FastOutSlowInEasing))
+            scale.animateTo(2.25f, animationSpec = tween(480))
         }
         launch {
-            alpha.animateTo(0.95f, animationSpec = tween(550))
-            alpha.animateTo(0f, animationSpec = tween(510))
+            floatProgress.animateTo(1f, animationSpec = tween(1080, easing = FastOutSlowInEasing))
+        }
+        launch {
+            alpha.animateTo(0.95f, animationSpec = tween(560))
+            alpha.animateTo(0f, animationSpec = tween(520))
         }
     }
 
@@ -343,21 +597,41 @@ fun HeartbeatPulseOverlay(
         exit = fadeOut(tween(150)),
         modifier = modifier
     ) {
+        val activeEmoji = emoji.ifBlank { "💓" }
+        val driftY = (-170f * floatProgress.value).dp
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(140.dp)
+                    .size(164.dp)
                     .scale(scale.value)
-                    .alpha(alpha.value * 0.35f)
+                    .alpha(alpha.value * 0.32f)
                     .clip(CircleShape)
                     .background(Color(0xFFE91E63))
             )
+            val scatterOffsets = listOf(
+                Triple((-96).dp, 64.dp, 34.sp),
+                Triple(92.dp, 54.dp, 32.sp),
+                Triple((-62).dp, (-48).dp, 38.sp),
+                Triple(68.dp, (-56).dp, 36.sp),
+                Triple((-118).dp, (-8).dp, 28.sp),
+                Triple(116.dp, (-12).dp, 30.sp)
+            )
+            scatterOffsets.forEachIndexed { idx, (ox, oy, fontSz) ->
+                val factor = 0.7f + (idx % 3) * 0.25f
+                Text(
+                    text = activeEmoji,
+                    fontSize = fontSz,
+                    modifier = Modifier
+                        .offset(x = ox, y = oy + (driftY * factor))
+                        .alpha((alpha.value * 0.85f).coerceIn(0f, 1f))
+                )
+            }
             Text(
-                text = "💓",
-                fontSize = 68.sp,
+                text = activeEmoji,
+                fontSize = 78.sp,
                 modifier = Modifier
                     .scale(scale.value)
                     .alpha(alpha.value)
@@ -366,12 +640,24 @@ fun HeartbeatPulseOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveMoodPickerDialog(
     currentMood: String,
-    onSelectMood: (String) -> Unit,
+    onSelectMood: (emoji: String, moodText: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val initialEmoji = remember(currentMood) {
+        val token = currentMood.trim().substringBefore(" ").trim()
+        if (token.isNotEmpty() && !token[0].isLetterOrDigit()) token.take(16) else "🌿"
+    }
+    val initialText = remember(currentMood) {
+        val rest = if (currentMood.trim().contains(" ")) currentMood.trim().substringAfter(" ").trim() else ""
+        rest
+    }
+    var customEmoji by remember(currentMood) { mutableStateOf(initialEmoji) }
+    var customText by remember(currentMood) { mutableStateOf(initialText) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -382,9 +668,16 @@ fun LiveMoodPickerDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 CHAT_MOOD_OPTIONS.forEachIndexed { idx, mood ->
                     val selected = mood == currentMood
+                    val presetEmoji = mood.substringBefore(" ").trim()
+                    val presetText = mood.substringAfter(" ").trim()
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -395,7 +688,7 @@ fun LiveMoodPickerDialog(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                onSelectMood(mood)
+                                onSelectMood(presetEmoji, presetText)
                                 onDismiss()
                             }
                             .testTag("mood_option_$idx")
@@ -403,7 +696,7 @@ fun LiveMoodPickerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -423,9 +716,83 @@ fun LiveMoodPickerDialog(
                         }
                     }
                 }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text(
+                    text = "Ya Koi Bhi Custom Emoji & Mood Status Chunein ✨",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    maxItemsInEachRow = 6
+                ) {
+                    CUSTOM_MOOD_EMOJIS.forEachIndexed { idx, emoji ->
+                        val picked = customEmoji == emoji
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (picked) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = if (picked) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { customEmoji = emoji }
+                                .testTag("custom_mood_emoji_$idx")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = emoji, fontSize = 20.sp)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customEmoji,
+                        onValueChange = { if (it.length <= 16) customEmoji = it },
+                        label = { Text("Emoji") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .width(96.dp)
+                            .testTag("custom_mood_emoji_input")
+                    )
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { if (it.length <= 45) customText = it },
+                        label = { Text("Mood status") },
+                        placeholder = { Text("e.g. Miss You") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_mood_text_input")
+                    )
+                }
             }
         },
         confirmButton = {
+            Button(
+                onClick = {
+                    val finalEmoji = customEmoji.trim().take(16).ifBlank { "✨" }
+                    val finalText = customText.trim().take(45)
+                    onSelectMood(finalEmoji, finalText)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("save_custom_mood_button")
+            ) {
+                Text("Update Mood ✨", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close")
             }

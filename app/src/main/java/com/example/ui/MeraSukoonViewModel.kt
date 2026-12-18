@@ -6,11 +6,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatHelper
 import com.example.notifications.SukoonNotificationHelper
+import com.example.data.ChatGestureOption
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
 import com.example.data.DilKiBaatPost
 import com.example.data.FREE_DAILY_AI_LIMIT
 import com.example.data.FREE_DAILY_POST_LIMIT
+import com.example.data.GlobalNotice
 import com.example.data.GuestSessionStore
 import com.example.data.HostChatMessage
 import com.example.data.HostChatThread
@@ -19,6 +21,7 @@ import com.example.data.LiveListenerRequest
 import com.example.data.MIN_REWARD_WITHDRAWAL_RS
 import com.example.data.MeraSukoonRepository
 import com.example.data.OWNER_EMAIL
+import com.example.data.OwnerEscalationNotification
 import com.example.data.PrivateChat
 import com.example.data.PrivateMessage
 import com.example.data.RewardClaim
@@ -203,6 +206,17 @@ class MeraSukoonViewModel(
 
     private var humanFallbackJob: Job? = null
 
+    private val themePrefs: ThemePreferences? = appContext?.let { ThemePreferences(it.applicationContext) }
+    private val _chatReadTimestamps = MutableStateFlow(themePrefs?.loadChatReadTimestamps(currentUserId).orEmpty())
+    val chatReadTimestamps: StateFlow<Map<String, Long>> = _chatReadTimestamps.asStateFlow()
+
+    fun markChatRead(chatId: String, timestampMs: Long = System.currentTimeMillis()) {
+        if (chatId.isBlank()) return
+        val prefs = themePrefs ?: return
+        prefs.markChatRead(currentUserId, chatId, timestampMs)
+        _chatReadTimestamps.value = prefs.chatReadTimestamps.value
+    }
+
     init {
         runBootstrapCheck()
         if (!isGuestMode && appContext != null) {
@@ -292,7 +306,7 @@ class MeraSukoonViewModel(
                         if (item.id.isNotBlank() && handledNotifIds.add(item.id)) {
                             prefs.markNotificationAlerted(currentUserId, item.id)
                             // Chat messages already trigger showPrivateMessageNotification with PrivateChat deep link
-                            if (item.type != "CHAT_MESSAGE" && item.title.isNotBlank() && item.body.isNotBlank()) {
+                            if (item.type != "CHAT_MESSAGE" && item.type != "STORY_REPLY" && item.title.isNotBlank() && item.body.isNotBlank()) {
                                 SukoonNotificationHelper.showGeneralAlertNotification(
                                     context = context,
                                     notifId = item.id,
@@ -303,6 +317,48 @@ class MeraSukoonViewModel(
                         }
                     }
                 }
+        }
+
+        // 3. Owner Priority Listener Escalation Alerts
+        if (isOwner) {
+            viewModelScope.launch {
+                val prefs = ThemePreferences(context)
+                val alertedEscIds = prefs.getAlertedNotificationIds("${currentUserId}_esc").toMutableSet()
+                var initialized = false
+                repository.observeOwnerEscalations()
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Owner escalations listener error", error)
+                    }
+                    .collect { escalations ->
+                        if (!initialized) {
+                            initialized = true
+                            escalations.filter { !it.isRead }.forEach { esc ->
+                                if (esc.id.isNotBlank() && alertedEscIds.add(esc.id)) {
+                                    prefs.markNotificationAlerted("${currentUserId}_esc", esc.id)
+                                    SukoonNotificationHelper.showGeneralAlertNotification(
+                                        context = context,
+                                        notifId = "esc_${esc.id}",
+                                        title = esc.title.ifBlank { "🔔 Direct Listener Request" },
+                                        body = esc.message
+                                    )
+                                }
+                            }
+                            return@collect
+                        }
+                        escalations.filter { !it.isRead }.forEach { esc ->
+                            if (esc.id.isNotBlank() && alertedEscIds.add(esc.id)) {
+                                prefs.markNotificationAlerted("${currentUserId}_esc", esc.id)
+                                SukoonNotificationHelper.showGeneralAlertNotification(
+                                    context = context,
+                                    notifId = "esc_${esc.id}",
+                                    title = esc.title.ifBlank { "🔔 Direct Listener Request" },
+                                    body = esc.message
+                                )
+                            }
+                        }
+                    }
+            }
         }
     }
 
@@ -488,6 +544,86 @@ class MeraSukoonViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = 0
+        )
+
+    val unreadChatIds: StateFlow<Set<String>> = combine(
+        privateChats,
+        chatReadTimestamps,
+        myPrivateInfo
+    ) { chatsState, readMap, privState ->
+        val blocked = (privState as? UiState.Success)?.data?.blockedUserIds.orEmpty().toSet()
+        val chats = (chatsState as? UiState.Success)?.data.orEmpty()
+        chats.mapNotNull { chat ->
+            val friendId = if (chat.user1Id == currentUserId) chat.user2Id else chat.user1Id
+            val isIncoming = friendId !in blocked &&
+                chat.lastSenderId.isNotBlank() &&
+                chat.lastSenderId != currentUserId &&
+                chat.lastMessage.isNotBlank()
+            if (!isIncoming) return@mapNotNull null
+            val msgMs = chat.updatedAt?.toDate()?.time ?: chat.createdAt?.toDate()?.time ?: 0L
+            val readMs = readMap[chat.id] ?: 0L
+            if (msgMs > readMs) chat.id else null
+        }.toSet()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = emptySet()
+    )
+
+    val globalNotice: StateFlow<GlobalNotice?> = repository.observeGlobalNotice()
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = null
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val ownerEscalations: StateFlow<List<OwnerEscalationNotification>> = myPublicProfile
+        .flatMapLatest {
+            if (isOwner) repository.observeOwnerEscalations() else flowOf(emptyList())
+        }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allUsersForOwner: StateFlow<List<UserPublicProfile>> = myPublicProfile
+        .flatMapLatest {
+            if (isOwner) repository.observeAllUsersForOwner() else flowOf(emptyList())
+        }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allRewardClaimsForOwner: StateFlow<List<RewardClaim>> = myPublicProfile
+        .flatMapLatest {
+            if (isOwner) repository.observeAllRewardClaimsForOwner() else flowOf(emptyList())
+        }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
         )
 
     fun markNotificationAsRead(notificationId: String) {
@@ -1189,11 +1325,22 @@ class MeraSukoonViewModel(
         }
     }
 
-    fun updateMyLiveMood(mood: String) {
+    fun updateMyLiveMood(
+        mood: String,
+        chatId: String? = null,
+        emoji: String = "",
+        moodText: String = ""
+    ) {
         viewModelScope.launch {
-            repository.updateUserLiveMood(mood)
+            repository.updateUserLiveMood(
+                mood = mood,
+                chatId = chatId,
+                moodEmoji = emoji,
+                moodText = moodText
+            )
                 .onSuccess {
-                    _statusBannerMessage.value = "Live Mood updated: $mood"
+                    val display = mood.trim().ifBlank { "$emoji $moodText".trim() }
+                    _statusBannerMessage.value = "Live Mood updated: $display"
                 }
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Mood update nahi ho paaya."
@@ -1202,22 +1349,54 @@ class MeraSukoonViewModel(
     }
 
     fun sendHeartbeatTouch(chatId: String, participantIds: List<String>) {
+        sendChatGesture(
+            chatId = chatId,
+            participantIds = participantIds,
+            gesture = com.example.data.CHAT_GESTURE_OPTIONS.first()
+        )
+    }
+
+    fun sendCustomEmojiTouch(
+        chatId: String,
+        participantIds: List<String>,
+        emoji: String,
+        label: String = "Favorite Touch"
+    ) {
+        val cleanEmoji = emoji.trim().take(16).ifBlank { "❤️" }
+        val cleanLabel = label.trim().take(40).ifBlank { "Favorite Touch" }
+        sendChatGesture(
+            chatId = chatId,
+            participantIds = participantIds,
+            gesture = ChatGestureOption(
+                id = "custom_emoji",
+                emoji = cleanEmoji,
+                label = cleanLabel,
+                messageText = "$cleanEmoji Sent a Special Touch"
+            )
+        )
+    }
+
+    fun sendChatGesture(
+        chatId: String,
+        participantIds: List<String>,
+        gesture: ChatGestureOption
+    ) {
         val myProfile = effectiveProfile()
         val messageId = UUID.randomUUID().toString()
         val nowMs = System.currentTimeMillis()
-        val hbText = "💓 Sent a Heartbeat Touch"
+        val msgType = if (gesture.id == "heartbeat") "heartbeat" else "gesture"
         val optimisticMsg = PrivateMessage(
             id = messageId,
             chatId = chatId,
             participantIds = participantIds,
             senderId = currentUserId,
-            senderName = myProfile.nickname.ifBlank { "Dost" },
-            text = hbText,
+            senderName = myProfile.publicDisplayName(),
+            text = gesture.messageText,
             timestamp = nowMs,
             isSeen = false,
             seenAt = 0L,
             reaction = "",
-            messageType = "heartbeat",
+            messageType = msgType,
             createdAt = Timestamp.now()
         )
         val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
@@ -1225,12 +1404,12 @@ class MeraSukoonViewModel(
         _optimisticPrivateMessages.value = mapCopy
 
         viewModelScope.launch {
-            repository.sendHeartbeatTouch(chatId, participantIds, myProfile, messageId)
+            repository.sendChatGesture(chatId, participantIds, myProfile, gesture, messageId)
                 .onFailure { err ->
                     val updated = _optimisticPrivateMessages.value.toMutableMap()
                     updated[chatId] = updated[chatId].orEmpty().filter { it.id != messageId }
                     _optimisticPrivateMessages.value = updated
-                    _statusBannerMessage.value = err.localizedMessage ?: "Heartbeat bhejne mein error aaya."
+                    _statusBannerMessage.value = err.localizedMessage ?: "Gesture bhejne mein error aaya."
                 }
         }
     }
@@ -1452,6 +1631,104 @@ class MeraSukoonViewModel(
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Failed to send reply."
                 }
+        }
+    }
+
+    fun markOwnerEscalationRead(notifId: String) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.markOwnerEscalationRead(notifId)
+        }
+    }
+
+    fun setUserBlockedByOwner(targetUserId: String, blocked: Boolean) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.setUserBlockedByOwner(targetUserId, blocked)
+                .onSuccess {
+                    _statusBannerMessage.value = if (blocked) "User blocked by Owner." else "User unblocked."
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Block status update nahi ho saka."
+                }
+        }
+    }
+
+    fun setUserListenerByOwner(targetUserId: String, enabled: Boolean) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.setUserListenerByOwner(targetUserId, enabled)
+                .onSuccess {
+                    _statusBannerMessage.value = if (enabled) {
+                        "🎧 Listener Status ON kar diya gaya."
+                    } else {
+                        "🎧 Listener Status OFF kar diya gaya."
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Listener status update nahi ho saka."
+                }
+        }
+    }
+
+    fun updateRewardClaimStatus(claimId: String, newStatus: String) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.updateRewardClaimStatus(claimId, newStatus)
+                .onSuccess {
+                    _statusBannerMessage.value = "Payout status updated to ${newStatus.uppercase()} ✓"
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Status update failed."
+                }
+        }
+    }
+
+    fun publishGlobalNotice(message: String, onDone: () -> Unit = {}) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.publishGlobalNotice(message)
+                .onSuccess {
+                    _statusBannerMessage.value = "📢 Live Notice sabhi users ke liye publish ho gaya!"
+                    onDone()
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Notice publish failed."
+                }
+        }
+    }
+
+    fun clearGlobalNotice() {
+        if (!isOwner) return
+        viewModelScope.launch {
+            repository.clearGlobalNotice()
+                .onSuccess {
+                    _statusBannerMessage.value = "Live Notice hata diya gaya."
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Notice clear failed."
+                }
+        }
+    }
+
+    fun escalateListenerChatToOwner(
+        listenerProfile: UserPublicProfile?,
+        userMessagePreview: String,
+        mood: String,
+        chatId: String
+    ) {
+        if (isGuestMode) return
+        val myProfile = effectiveProfile()
+        viewModelScope.launch {
+            repository.escalateListenerChatToOwner(
+                myProfile = myProfile,
+                listenerProfile = listenerProfile,
+                userMessagePreview = userMessagePreview,
+                mood = mood,
+                chatId = chatId
+            ).onSuccess {
+                _statusBannerMessage.value = "🔔 Official Host ko live request bhej di gayi hai!"
+            }
         }
     }
 
@@ -1757,15 +2034,6 @@ class MeraSukoonViewModel(
                             val (status, _) = connectionStateFor(story.authorId)
                             if (status == ConnectionStatus.NONE) {
                                 runCatching { repository.sendChatRequest(myProfile, targetProfile) }
-                            }
-                            if (story.authorId.isNotBlank() && story.authorId != currentUserId) {
-                                launch(Dispatchers.IO) {
-                                    repository.sendStoryReplyNotification(
-                                        targetUserId = story.authorId,
-                                        senderProfile = myProfile,
-                                        replyText = trimmed
-                                    )
-                                }
                             }
                         }
                         .onFailure { err ->

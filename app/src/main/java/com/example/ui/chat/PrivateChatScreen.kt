@@ -1,6 +1,11 @@
 package com.example.ui.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -77,6 +82,7 @@ fun PrivateChatScreen(
 
     LaunchedEffect(chatId) {
         viewModel.setActivePrivateChat(chatId)
+        viewModel.markChatRead(chatId)
     }
     DisposableEffect(chatId) {
         onDispose { viewModel.setActivePrivateChat(null) }
@@ -129,9 +135,14 @@ fun PrivateChatScreen(
 
     var showMoodPickerDialog by remember { mutableStateOf(false) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
+    var showTouchTray by remember { mutableStateOf(false) }
+    var showCustomTouchEmojiDialog by remember { mutableStateOf(false) }
     var selectedWallpaper by remember(chatId) { mutableStateOf(themePrefs.getChatWallpaper(chatId)) }
     var heartbeatPulseTrigger by remember { mutableIntStateOf(0) }
-    var lastHandledHeartbeatAt by remember(chatId) { mutableLongStateOf(-1L) }
+    var pulseEmoji by remember { mutableStateOf("💓") }
+    var lastHandledGestureAt by remember(chatId) { mutableLongStateOf(-1L) }
+    var lastHandledMoodAt by remember(chatId) { mutableLongStateOf(-1L) }
+    var friendMoodAlertBanner by remember(chatId) { mutableStateOf<String?>(null) }
 
     // 5-Minute Free Listener Session Timer & AdMob Unlock
     var freeSessionSecondsLeft by remember(chatId) { mutableIntStateOf(300) }
@@ -145,40 +156,93 @@ fun PrivateChatScreen(
         }
     }
 
-    // Listen for live incoming Heartbeat Touch signals on private_chats/{chatId}
-    val chatHeartbeatAt = currentChat?.lastHeartbeatAt ?: 0L
-    val chatHeartbeatFrom = currentChat?.heartbeatFromUid.orEmpty()
-    LaunchedEffect(chatHeartbeatAt, chatHeartbeatFrom, viewModel.currentUserId) {
-        if (chatHeartbeatAt <= 0L) {
-            if (lastHandledHeartbeatAt < 0L) lastHandledHeartbeatAt = 0L
+    // Listen for live incoming Heartbeat / Custom Emoji Touch signals on private_chats/{chatId}
+    val chatGestureAt = maxOf(currentChat?.lastGestureAt ?: 0L, currentChat?.lastHeartbeatAt ?: 0L)
+    val chatGestureFrom = currentChat?.gestureFromUid?.ifBlank { currentChat?.heartbeatFromUid.orEmpty() }
+        ?: currentChat?.heartbeatFromUid.orEmpty()
+    val chatLastGestureEmoji = currentChat?.lastGestureEmoji.orEmpty()
+    LaunchedEffect(chatGestureAt, chatGestureFrom, chatLastGestureEmoji, viewModel.currentUserId) {
+        if (chatGestureAt <= 0L) {
+            if (lastHandledGestureAt < 0L) lastHandledGestureAt = 0L
             return@LaunchedEffect
         }
-        val prev = lastHandledHeartbeatAt
-        lastHandledHeartbeatAt = chatHeartbeatAt
-        val isFromFriend = chatHeartbeatFrom.isNotBlank() && chatHeartbeatFrom != viewModel.currentUserId
-        val isRecent = (System.currentTimeMillis() - chatHeartbeatAt) < 12_000L
-        if (isFromFriend && ((prev >= 0L && chatHeartbeatAt > prev) || (prev < 0L && isRecent))) {
+        val prev = lastHandledGestureAt
+        lastHandledGestureAt = chatGestureAt
+        val isFromFriend = chatGestureFrom.isNotBlank() && chatGestureFrom != viewModel.currentUserId
+        val isRecent = (System.currentTimeMillis() - chatGestureAt) < 12_000L
+        if (isFromFriend && ((prev >= 0L && chatGestureAt > prev) || (prev < 0L && isRecent))) {
+            pulseEmoji = chatLastGestureEmoji.ifBlank { "💓" }
             triggerHeartbeatLubDubVibration(context)
             heartbeatPulseTrigger++
         }
     }
 
-    // 30-second listener no-reply fallback notice
-    val successMessages = (messagesState as? UiState.Success)?.data.orEmpty()
-    val lastUserMsgMs = remember(successMessages, viewModel.currentUserId) {
-        successMessages.lastOrNull { it.senderId == viewModel.currentUserId }?.effectiveTimestampMs() ?: 0L
+    // Listen for real-time Friend Live Mood changes on private_chats/{chatId}
+    val resolvedFriendDisplayName = friendProfile?.publicDisplayName()?.takeIf { it.isNotBlank() } ?: friendName
+    val chatMoodAt = currentChat?.lastMoodAt ?: 0L
+    val chatMoodFrom = currentChat?.moodFromUid.orEmpty()
+    val chatMoodEmoji = currentChat?.lastMoodEmoji.orEmpty()
+    val chatMoodText = currentChat?.lastMoodText.orEmpty()
+    LaunchedEffect(chatMoodAt, chatMoodFrom, chatMoodEmoji, chatMoodText, viewModel.currentUserId, resolvedFriendDisplayName) {
+        if (chatMoodAt <= 0L) {
+            if (lastHandledMoodAt < 0L) lastHandledMoodAt = 0L
+            return@LaunchedEffect
+        }
+        val prev = lastHandledMoodAt
+        lastHandledMoodAt = chatMoodAt
+        val isFromFriend = chatMoodFrom.isNotBlank() && chatMoodFrom != viewModel.currentUserId
+        val isRecent = (System.currentTimeMillis() - chatMoodAt) < 15_000L
+        if (isFromFriend && ((prev >= 0L && chatMoodAt > prev) || (prev < 0L && isRecent))) {
+            triggerGentleMoodVibration(context)
+            val moodSummary = listOf(chatMoodEmoji, chatMoodText)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { "✨ New Mood" }
+            friendMoodAlertBanner = "✨ $resolvedFriendDisplayName changed live mood to $moodSummary"
+        }
     }
+    LaunchedEffect(friendMoodAlertBanner) {
+        if (friendMoodAlertBanner != null) {
+            delay(5500L)
+            friendMoodAlertBanner = null
+        }
+    }
+
+    // Immediate offline escalation + 30-second listener no-reply fallback & auto-route to Owner
+    val successMessages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val lastUserMsg = remember(successMessages, viewModel.currentUserId) {
+        successMessages.lastOrNull { it.senderId == viewModel.currentUserId }
+    }
+    val lastUserMsgMs = lastUserMsg?.effectiveTimestampMs() ?: 0L
     val hasFriendRepliedAfter = remember(successMessages, lastUserMsgMs, friendId) {
         lastUserMsgMs > 0L && successMessages.any {
             it.senderId == friendId && it.effectiveTimestampMs() >= lastUserMsgMs
         }
     }
     var showNoReplyFallbackBanner by remember { mutableStateOf(false) }
-    LaunchedEffect(isListenerSession, lastUserMsgMs, hasFriendRepliedAfter) {
+    var escalatedForMsgMs by remember(chatId) { mutableLongStateOf(0L) }
+    LaunchedEffect(isListenerSession, friendProfile?.online, lastUserMsgMs, hasFriendRepliedAfter) {
         showNoReplyFallbackBanner = false
         if (isListenerSession && lastUserMsgMs > 0L && !hasFriendRepliedAfter) {
-            delay(30_000L)
+            val isListenerOffline = friendProfile != null && !friendProfile.online
+            if (!isListenerOffline) {
+                delay(30_000L)
+            }
             showNoReplyFallbackBanner = true
+            if (escalatedForMsgMs < lastUserMsgMs) {
+                escalatedForMsgMs = lastUserMsgMs
+                viewModel.escalateListenerChatToOwner(
+                    listenerProfile = friendProfile ?: UserPublicProfile(
+                        userId = friendId,
+                        nickname = friendName,
+                        uniqueId = friendUniqueId,
+                        online = false
+                    ),
+                    userMessagePreview = lastUserMsg?.text.orEmpty(),
+                    mood = currentChat?.listenerMood.orEmpty(),
+                    chatId = chatId
+                )
+            }
         }
     }
 
@@ -217,8 +281,35 @@ fun PrivateChatScreen(
     if (showMoodPickerDialog) {
         LiveMoodPickerDialog(
             currentMood = myLiveMood,
-            onSelectMood = { viewModel.updateMyLiveMood(it) },
+            onSelectMood = { emoji, moodText ->
+                val combined = listOf(emoji, moodText).filter { it.isNotBlank() }.joinToString(" ")
+                viewModel.updateMyLiveMood(
+                    mood = combined,
+                    chatId = chatId,
+                    emoji = emoji,
+                    moodText = moodText
+                )
+            },
             onDismiss = { showMoodPickerDialog = false }
+        )
+    }
+
+    if (showCustomTouchEmojiDialog) {
+        val participants = remember(viewModel.currentUserId, friendId) {
+            listOf(viewModel.currentUserId, friendId).sorted()
+        }
+        CustomEmojiTouchDialog(
+            onSendCustomEmoji = { pickedEmoji ->
+                triggerHeartbeatLubDubVibration(context)
+                pulseEmoji = pickedEmoji
+                heartbeatPulseTrigger++
+                viewModel.sendCustomEmojiTouch(
+                    chatId = chatId,
+                    participantIds = participants,
+                    emoji = pickedEmoji
+                )
+            },
+            onDismiss = { showCustomTouchEmojiDialog = false }
         )
     }
 
@@ -634,6 +725,25 @@ fun PrivateChatScreen(
                     val participants = remember(viewModel.currentUserId, friendId) {
                         listOf(viewModel.currentUserId, friendId).sorted()
                     }
+                    AnimatedVisibility(
+                        visible = showTouchTray,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        RelationshipGestureBar(
+                            onSendGesture = { option ->
+                                triggerHeartbeatLubDubVibration(context)
+                                pulseEmoji = option.emoji
+                                heartbeatPulseTrigger++
+                                showTouchTray = false
+                                viewModel.sendChatGesture(chatId, participants, option)
+                            },
+                            onOpenCustomEmojiPicker = {
+                                showTouchTray = false
+                                showCustomTouchEmojiDialog = true
+                            }
+                        )
+                    }
                     QuickIcebreakerBar(
                         onSendIcebreaker = { starter ->
                             viewModel.sendPrivateMessage(chatId, participants, starter)
@@ -666,9 +776,12 @@ fun PrivateChatScreen(
                         showHeartbeatButton = true,
                         onSendHeartbeat = {
                             triggerHeartbeatLubDubVibration(context)
+                            pulseEmoji = "💓"
                             heartbeatPulseTrigger++
                             viewModel.sendHeartbeatTouch(chatId, participants)
-                        }
+                        },
+                        isTouchTrayOpen = showTouchTray,
+                        onOpenTouchTray = { showTouchTray = !showTouchTray }
                     )
                 } else {
                     Surface(
@@ -736,13 +849,28 @@ fun PrivateChatScreen(
                 .padding(padding)
         ) {
             if (!viewModel.isGuestMode) {
+                val effectiveFriendMood = if (chatMoodFrom == friendId && chatMoodAt > 0L) {
+                    listOf(chatMoodEmoji, chatMoodText).filter { it.isNotBlank() }.joinToString(" ").ifBlank { friendLiveMood }
+                } else {
+                    friendLiveMood
+                }
                 LiveMoodChatBar(
-                    friendName = friendProfile?.nickname ?: friendName,
-                    friendMood = friendLiveMood,
+                    friendName = resolvedFriendDisplayName,
+                    friendMood = effectiveFriendMood,
                     myMood = myLiveMood,
                     isDarkSurface = isDarkAppTheme || selectedWallpaper.isDarkWallpaper(),
                     onClickMyMood = { showMoodPickerDialog = true }
                 )
+                AnimatedVisibility(
+                    visible = friendMoodAlertBanner != null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    FriendMoodChangeBanner(
+                        bannerText = friendMoodAlertBanner.orEmpty(),
+                        onDismiss = { friendMoodAlertBanner = null }
+                    )
+                }
             }
             if (isListenerSession && !viewModel.isGuestMode) {
                 Surface(
@@ -846,11 +974,14 @@ fun PrivateChatScreen(
                                 (it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: System.currentTimeMillis()) >= clearedAfter
                         }
 
-                        // Automatically mark incoming unseen messages as Seen once chat is open
+                        // Automatically mark incoming unseen messages as Seen and update local read timestamp
                         val unseenIncomingIds = remember(visible, viewModel.currentUserId) {
                             visible.filter { it.senderId != viewModel.currentUserId && !it.isSeen }.map { it.id }
                         }
-                        LaunchedEffect(chatId, unseenIncomingIds) {
+                        LaunchedEffect(chatId, visible.size, unseenIncomingIds) {
+                            val latestMsgMs = visible.lastOrNull()?.effectiveTimestampMs()
+                                ?.takeIf { it > 0L } ?: System.currentTimeMillis()
+                            viewModel.markChatRead(chatId, maxOf(latestMsgMs, System.currentTimeMillis()))
                             if (unseenIncomingIds.isNotEmpty()) {
                                 viewModel.markPrivateMessagesSeen(chatId, visible)
                             }
@@ -935,6 +1066,7 @@ fun PrivateChatScreen(
 
                 HeartbeatPulseOverlay(
                     pulseTrigger = heartbeatPulseTrigger,
+                    emoji = pulseEmoji,
                     modifier = Modifier.matchParentSize()
                 )
             }
@@ -953,7 +1085,9 @@ private fun PrivateMessageBubbleItem(
     onLongPress: () -> Unit,
     onTapReactionBadge: () -> Unit
 ) {
-    val isHeartbeat = msg.messageType == "heartbeat" || msg.text == "💓 Sent a Heartbeat Touch"
+    val isHeartbeat = msg.messageType == "heartbeat" ||
+        msg.messageType == "gesture" ||
+        msg.text == "💓 Sent a Heartbeat Touch"
     val timeMs = msg.effectiveTimestampMs()
     val clockLabel = remember(timeMs) {
         formatChatClockTime(timeMs).ifBlank { "Now" }

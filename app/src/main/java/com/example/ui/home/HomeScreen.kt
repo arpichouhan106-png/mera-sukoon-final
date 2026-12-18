@@ -50,11 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.R
-import com.example.ai.SaathiStyle
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
 import com.example.data.LISTENER_MOOD_TOPICS
 import com.example.data.LiveListenerRequest
+import com.example.data.OWNER_PUBLIC_DISPLAY_NAME
 import com.example.data.PUBLIC_CHAT_ROOMS
 import com.example.data.PrivateChat
 import com.example.data.UiState
@@ -161,6 +161,8 @@ fun HomeScreen(
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
+    val globalNotice by viewModel.globalNotice.collectAsState()
+    val unreadChatIds by viewModel.unreadChatIds.collectAsState()
 
     val onlineListeners by viewModel.onlineListeners.collectAsState()
     val waitingListenerRequests by viewModel.waitingListenerRequests.collectAsState()
@@ -173,6 +175,7 @@ fun HomeScreen(
     LaunchedEffect(matchedNavTarget) {
         val target = matchedNavTarget ?: return@LaunchedEffect
         viewModel.consumeMatchedListenerNavigation()
+        viewModel.markChatRead(target.chatId)
         onOpenPrivateChat(
             target.chatId,
             target.friendId,
@@ -643,10 +646,13 @@ fun HomeScreen(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = {
+                            val chatsBadgeCount = incomingRequests.size + unreadChatIds.size
                             BadgedBox(
                                 badge = {
-                                    if (incomingRequests.isNotEmpty()) {
-                                        Badge { Text("${incomingRequests.size}") }
+                                    if (chatsBadgeCount > 0) {
+                                        Badge {
+                                            Text(if (chatsBadgeCount > 99) "99+" else "$chatsBadgeCount")
+                                        }
                                     }
                                 }
                             ) {
@@ -719,6 +725,36 @@ fun HomeScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            val activeNotice = globalNotice?.takeIf { it.isActive && it.message.isNotBlank() }
+            if (activeNotice != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("global_notice_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("📢", fontSize = 18.sp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = activeNotice.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             if (!viewModel.isGuestMode && myProfile?.listenerMode == true && waitingListenerRequests.isNotEmpty()) {
                 val topLiveReq = waitingListenerRequests.first()
                 IncomingLiveListenerBanner(
@@ -734,184 +770,88 @@ fun HomeScreen(
             ) {
                 when (selectedTab) {
                 3 -> {
-                    // Tab 3: Single Live Public Room ('GupShup Room')
-                    LazyColumn(
+                    // Tab 3: Centered Single Live Public Room ('GupShup Room')
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 16.dp)
+                        contentAlignment = Alignment.Center
                     ) {
-                        item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("🫖", fontSize = 28.sp)
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = strings.livePublicAddaTitle,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = strings.livePublicAddaSubtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        items(PUBLIC_CHAT_ROOMS, key = { it.id }) { room ->
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("room_card_${room.id}")
-                                    .clickable {
-                                        onOpenChatRoom(room.id, room.title)
-                                    },
-                                shape = RoundedCornerShape(22.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-                            ) {
-                                Column(modifier = Modifier.padding(18.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(60.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(room.emoji, fontSize = 28.sp)
-                                        }
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = room.title,
-                                                    style = MaterialTheme.typography.titleLarge,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Surface(
-                                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                                    shape = RoundedCornerShape(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = room.badge,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = room.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    Button(
-                                        onClick = {
-                                            onOpenChatRoom(room.id, room.title)
-                                        },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        Text(strings.joinGupShupCta, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            // Warm, soothing Welcome Card with soft glowing pastel/teal gradient border
-                            Card(
-                                shape = RoundedCornerShape(22.dp),
-                                border = BorderStroke(
-                                    width = 1.6.dp,
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                            Color(0xFF7AD7C9).copy(alpha = 0.7f),
-                                            Color(0xFFC5B4E3).copy(alpha = 0.65f)
-                                        )
-                                    )
-                                ),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surface
-                                ),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("home_welcome_card")
-                            ) {
-                                Box(
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            PUBLIC_CHAT_ROOMS.forEach { room ->
+                                Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                                                    Color(0xFFE6F4F1).copy(alpha = if (isDarkTheme) 0.08f else 0.7f),
-                                                    Color(0xFFF3ECFA).copy(alpha = if (isDarkTheme) 0.10f else 0.65f)
-                                                )
-                                            )
-                                        )
-                                        .padding(18.dp)
+                                        .widthIn(max = 520.dp)
+                                        .testTag("room_card_${room.id}")
+                                        .clickable {
+                                            onOpenChatRoom(room.id, room.title)
+                                        },
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    Brush.radialGradient(
-                                                        colors = listOf(
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
-                                                        )
-                                                    )
-                                                ),
-                                            contentAlignment = Alignment.Center
+                                    Column(modifier = Modifier.padding(18.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("💚", fontSize = 22.sp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(60.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(room.emoji, fontSize = 28.sp)
+                                            }
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = room.title,
+                                                        style = MaterialTheme.typography.titleLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Surface(
+                                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = room.badge,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = room.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.outline
+                                                )
+                                            }
                                         }
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Dil Se Swagat Hai ✨",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = "Yahan koi bheed nahi, koi judge nahi karta—bas dil ki baatein, pyari gupshup aur ek sachcha saathi jo hamesha aapke saath hai. Aapka har pal sukoon bhara rahe! 🌿",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                lineHeight = 19.sp
-                                            )
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Button(
+                                            onClick = {
+                                                onOpenChatRoom(room.id, room.title)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("join_gupshup_room_button"),
+                                            shape = RoundedCornerShape(14.dp)
+                                        ) {
+                                            Text(strings.joinGupShupCta, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -1027,7 +967,7 @@ fun HomeScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = "Arpita • Official Host 👑",
+                                                    text = OWNER_PUBLIC_DISPLAY_NAME,
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color(0xFF0E7C61)
@@ -1503,7 +1443,9 @@ fun HomeScreen(
                                     val friendId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
                                     friendId !in blockedIds
                                 }
-                                val filteredSearchUsers = searchResults.filter { it.userId !in blockedIds }
+                                val filteredSearchUsers = searchResults.filter {
+                                    it.userId !in blockedIds && !it.isOwnerAccount()
+                                }
 
                                 LazyColumn(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1739,9 +1681,11 @@ fun HomeScreen(
                                         }
                                     } else {
                                         items(visibleChats, key = { it.id }) { chat ->
+                                            val isUnread = chat.id in unreadChatIds
                                             PrivateChatRow(
                                                 chat = chat,
                                                 myUid = viewModel.currentUserId,
+                                                isUnread = isUnread,
                                                 cachedFriendProfile = friendProfiles[
                                                     if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
                                                 ],
@@ -1753,6 +1697,7 @@ fun HomeScreen(
                                                     }
                                                 },
                                                 onClick = { fid, fName, fAvatar, fUnique ->
+                                                    viewModel.markChatRead(chat.id)
                                                     onOpenPrivateChat(chat.id, fid, fName, fAvatar, fUnique)
                                                 },
                                                 onUnfollow = { fid, fName ->
@@ -1969,6 +1914,7 @@ private fun SentRequestCard(
 private fun PrivateChatRow(
     chat: PrivateChat,
     myUid: String,
+    isUnread: Boolean,
     cachedFriendProfile: UserPublicProfile?,
     onLoadFriendStatus: (String) -> Unit,
     onClick: (String, String, Long, String) -> Unit,
@@ -1994,7 +1940,11 @@ private fun PrivateChatRow(
             .testTag("private_chat_card_$friendId")
             .clickable { onClick(friendId, friendName, friendAvatar, friendUniqueId) },
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        border = if (isUnread) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUnread) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            else MaterialTheme.colorScheme.surface
+        )
     ) {
         Row(
             modifier = Modifier
@@ -2031,13 +1981,27 @@ private fun PrivateChatRow(
                     )
                 }
                 Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = chat.lastMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isUnread) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                    Text(
+                        text = chat.lastMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Box {
                 IconButton(onClick = { showRowMenu = true }) {

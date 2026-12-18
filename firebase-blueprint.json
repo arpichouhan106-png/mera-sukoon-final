@@ -114,6 +114,12 @@
         "heartbeatFromUid": { "type": "string", "description": "Sender userId of latest heartbeat touch" },
         "lastGestureEmoji": { "type": "string", "description": "Latest gesture emoji" },
         "lastGestureLabel": { "type": "string", "description": "Latest gesture label" },
+        "lastGestureAt": { "type": "integer", "description": "Epoch ms of latest interactive touch gesture" },
+        "gestureFromUid": { "type": "string", "description": "Sender userId of latest gesture" },
+        "lastMoodEmoji": { "type": "string", "description": "Latest live mood emoji in chat" },
+        "lastMoodText": { "type": "string", "description": "Latest live mood status text in chat" },
+        "lastMoodAt": { "type": "integer", "description": "Epoch ms of latest mood change in chat" },
+        "moodFromUid": { "type": "string", "description": "Sender userId of latest mood update" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

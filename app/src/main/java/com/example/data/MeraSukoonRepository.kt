@@ -213,7 +213,54 @@ class MeraSukoonRepository(
             val userSnap = runCatching { userRef.get(Source.SERVER).await() }
                 .getOrElse { userRef.get().await() }
 
+            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }.lowercase()
+            val isAdminEmail = cleanEmail.equals(OWNER_EMAIL, ignoreCase = true) || uid == "owner_uid_999"
+
             if (!userSnap.exists()) {
+                if (isAdminEmail) {
+                    val adminNick = OWNER_PUBLIC_DISPLAY_NAME
+                    val adminHandle = "official_host"
+                    val adminPayload = mutableMapOf<String, Any>(
+                        "uid" to uid,
+                        "userId" to uid,
+                        "ownerUid" to authUid,
+                        "name" to adminNick,
+                        "nickname" to adminNick,
+                        "nicknameLower" to adminNick.lowercase(),
+                        "username" to adminHandle,
+                        "uniqueId" to "@$adminHandle",
+                        "usernameLower" to adminHandle,
+                        "avatarIndex" to 0L,
+                        "online" to false,
+                        "listenerMode" to false,
+                        "listenerStatus" to "BUSY",
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanEmail.isNotBlank()) {
+                        adminPayload["email"] = cleanEmail.take(200)
+                    }
+                    userRef.set(adminPayload).await()
+                    val privateRef = userRef.collection("private").document("info")
+                    if (!privateRef.get().await().exists()) {
+                        privateRef.set(
+                            mapOf(
+                                "userId" to uid,
+                                "email" to cleanEmail.take(200),
+                                "googleName" to googleName.take(120),
+                                "blockedUserIds" to emptyList<String>(),
+                                "sukoonUnlocked" to true,
+                                "extraMessagesUnlocked" to true,
+                                "dailyAiCount" to 0L,
+                                "dailyAiDate" to todayDateString(),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    return Result.success(false)
+                }
                 // Brand-new Google user: do NOT pre-create Dost_XXX / #SUK... yet;
                 // open ProfileSetupScreen first so they choose their own Nickname, Custom Username, and DP.
                 return Result.success(true)
@@ -222,12 +269,15 @@ class MeraSukoonRepository(
             // Returning Google user: preserve existing Nickname, Custom Username, DP, and chats!
             val existingNick = userSnap.getString("nickname").orEmpty()
             val existingUnique = userSnap.getString("uniqueId").orEmpty()
-            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }.lowercase()
             val loginUpdates = mutableMapOf<String, Any>(
-                "online" to true,
+                "online" to !isAdminEmail,
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (isAdminEmail) {
+                loginUpdates["listenerMode"] = false
+                loginUpdates["listenerStatus"] = "BUSY"
+            }
             if (userSnap.getString("uid").isNullOrBlank()) {
                 loginUpdates["uid"] = uid
             }
@@ -918,9 +968,11 @@ class MeraSukoonRepository(
         if (isGuestMode || db == null) {
             val pool = (guestDemoUsers + listOfNotNull(guestPublicProfile.value)).distinctBy { it.userId }
             val matches = pool.filter { user ->
-                user.nickname.contains(trimmed, ignoreCase = true) ||
-                    user.uniqueId.contains(cleanHandle, ignoreCase = true) ||
-                    user.usernameLower.contains(cleanHandle, ignoreCase = true)
+                !user.isOwnerAccount() && (
+                    user.nickname.contains(trimmed, ignoreCase = true) ||
+                        user.uniqueId.contains(cleanHandle, ignoreCase = true) ||
+                        user.usernameLower.contains(cleanHandle, ignoreCase = true)
+                    )
             }
             return Result.success(matches)
         }
@@ -1031,21 +1083,23 @@ class MeraSukoonRepository(
                 throw lastListError!!
             }
 
-            val sorted = merged.values.sortedWith(
-                compareBy<UserPublicProfile>(
-                    { profile ->
-                        val handleOnly = profile.uniqueId.removePrefix("@").removePrefix("#").lowercase()
-                        when {
-                            handleOnly == cleanHandle -> 0
-                            profile.nickname.equals(trimmed, ignoreCase = true) -> 1
-                            handleOnly.startsWith(cleanHandle) || profile.nickname.startsWith(trimmed, ignoreCase = true) -> 2
-                            else -> 3
-                        }
-                    },
-                    { !it.online },
-                    { it.nickname.lowercase() }
+            val sorted = merged.values
+                .filterNot { it.isOwnerAccount() }
+                .sortedWith(
+                    compareBy<UserPublicProfile>(
+                        { profile ->
+                            val handleOnly = profile.uniqueId.removePrefix("@").removePrefix("#").lowercase()
+                            when {
+                                handleOnly == cleanHandle -> 0
+                                profile.nickname.equals(trimmed, ignoreCase = true) -> 1
+                                handleOnly.startsWith(cleanHandle) || profile.nickname.startsWith(trimmed, ignoreCase = true) -> 2
+                                else -> 3
+                            }
+                        },
+                        { !it.online },
+                        { it.nickname.lowercase() }
+                    )
                 )
-            )
             Result.success(sorted)
         } catch (e: CancellationException) {
             throw e
@@ -1200,7 +1254,7 @@ class MeraSukoonRepository(
             val newMsg = RoomMessage(
                 id = messageId,
                 senderId = uid,
-                senderName = profile.nickname.ifBlank { "Dost" },
+                senderName = profile.publicDisplayName(),
                 senderUniqueId = profile.uniqueId,
                 senderAvatarIndex = profile.avatarIndex,
                 senderAvatarBase64 = profile.avatarBase64,
@@ -1223,7 +1277,7 @@ class MeraSukoonRepository(
             path = msgRef.path
             val payload = mutableMapOf<String, Any>(
                 "senderId" to uid,
-                "senderName" to profile.nickname.ifBlank { "Dost" },
+                "senderName" to profile.publicDisplayName(),
                 "senderUniqueId" to profile.uniqueId,
                 "senderAvatarIndex" to profile.avatarIndex,
                 "text" to trimmed,
@@ -1315,6 +1369,9 @@ class MeraSukoonRepository(
         if (targetProfile.userId == myProfile.userId) {
             return Result.failure(IllegalArgumentException("Aap khud ko request nahi bhej sakte."))
         }
+        if (targetProfile.isOwnerAccount()) {
+            return Result.failure(IllegalArgumentException("Official Host se baat karne ke liye Dil Se Sukoon ❤️ tab use karein."))
+        }
         if (isGuestMode || db == null) {
             val sortedIds = listOf(GUEST_UID, targetProfile.userId).sorted()
             val pairId = "${sortedIds[0]}_${sortedIds[1]}"
@@ -1389,13 +1446,13 @@ class MeraSukoonRepository(
             reqRef.set(payload).await()
             if (targetProfile.userId.isNotBlank() && targetProfile.userId != uid) {
                 val resolved = resolveSenderProfileForNotification(myProfile)
-                val handle = formatSenderHandle(resolved)
+                val handle = if (resolved?.isOwnerAccount() == true) OWNER_PUBLIC_DISPLAY_NAME else "@${formatSenderHandle(resolved)}"
                 sendUserNotification(
                     targetUserId = targetProfile.userId,
                     type = "FOLLOW_REQUEST",
                     senderProfile = resolved,
                     title = "New Follow Request 🤝",
-                    body = "@$handle sent you a chat/follow request"
+                    body = "$handle sent you a chat/follow request"
                 )
             }
             Result.success("PENDING")
@@ -1468,13 +1525,13 @@ class MeraSukoonRepository(
                         .toObject(UserPublicProfile::class.java)
                 }.getOrNull()
                 val resolved = resolveSenderProfileForNotification(myProfileSnap)
-                val handle = formatSenderHandle(resolved)
+                val handle = if (resolved?.isOwnerAccount() == true) OWNER_PUBLIC_DISPLAY_NAME else "@${formatSenderHandle(resolved)}"
                 sendUserNotification(
                     targetUserId = request.requesterId,
                     type = "NEW_FOLLOWER",
                     senderProfile = resolved,
                     title = "New Follower / Accepted 🎉",
-                    body = "@$handle accepted your follow request"
+                    body = "$handle accepted your follow request"
                 )
             }
             Result.success(pairId)
@@ -1598,6 +1655,9 @@ class MeraSukoonRepository(
     ): Result<String> {
         if (friendProfile.userId == myProfile.userId) {
             return Result.failure(IllegalArgumentException("Aap khud ke saath private chat nahi shuru kar sakte."))
+        }
+        if (friendProfile.isOwnerAccount()) {
+            return Result.failure(IllegalArgumentException("Official Host se baat karne ke liye Dil Se Sukoon ❤️ tab use karein."))
         }
         if (isGuestMode || db == null) {
             val sortedIds = listOf(GUEST_UID, friendProfile.userId).sorted()
@@ -1877,24 +1937,68 @@ class MeraSukoonRepository(
         }
     }
 
-    suspend fun updateUserLiveMood(mood: String): Result<Unit> {
-        val cleanMood = mood.trim().take(80).ifBlank { "🌿 Sukoon" }
+    suspend fun updateUserLiveMood(
+        mood: String,
+        chatId: String? = null,
+        moodEmoji: String = "",
+        moodText: String = ""
+    ): Result<Unit> {
+        val cleanEmoji = moodEmoji.trim().take(16)
+        val cleanText = moodText.trim().take(50)
+        val combinedFromParts = listOf(cleanEmoji, cleanText).filter { it.isNotBlank() }.joinToString(" ")
+        val cleanMood = mood.trim().ifBlank { combinedFromParts }.take(80).ifBlank { "🌿 Sukoon" }
+        val resolvedEmoji = cleanEmoji.ifBlank {
+            val firstToken = cleanMood.substringBefore(" ").trim()
+            if (firstToken.isNotEmpty() && !firstToken[0].isLetterOrDigit()) firstToken.take(16) else "✨"
+        }
+        val resolvedText = cleanText.ifBlank {
+            val remainder = if (cleanMood.contains(" ")) cleanMood.substringAfter(" ").trim() else ""
+            remainder.ifBlank { if (resolvedEmoji == cleanMood) "Mood" else cleanMood }.take(50)
+        }
+        val nowMs = System.currentTimeMillis()
         if (isGuestMode || db == null) {
             guestPublicProfile.value = guestPublicProfile.value?.copy(
                 liveMood = cleanMood,
                 updatedAt = Timestamp.now()
             )
+            if (!chatId.isNullOrBlank()) {
+                guestPrivateChats.value = guestPrivateChats.value.map { chat ->
+                    if (chat.id == chatId) {
+                        chat.copy(
+                            lastMoodEmoji = resolvedEmoji,
+                            lastMoodText = resolvedText,
+                            lastMoodAt = nowMs,
+                            moodFromUid = GUEST_UID,
+                            updatedAt = Timestamp.now()
+                        )
+                    } else chat
+                }
+            }
             return Result.success(Unit)
         }
         val uid = requireUserId()
         val path = "users/$uid"
         return try {
-            requireDb().collection("users").document(uid).update(
+            val firestore = requireDb()
+            firestore.collection("users").document(uid).update(
                 mapOf(
                     "liveMood" to cleanMood,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (!chatId.isNullOrBlank()) {
+                runCatching {
+                    firestore.collection("private_chats").document(chatId).update(
+                        mapOf(
+                            "lastMoodEmoji" to resolvedEmoji,
+                            "lastMoodText" to resolvedText,
+                            "lastMoodAt" to nowMs,
+                            "moodFromUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1934,6 +2038,8 @@ class MeraSukoonRepository(
                         heartbeatFromUid = GUEST_UID,
                         lastGestureEmoji = gesture.emoji,
                         lastGestureLabel = gesture.label,
+                        lastGestureAt = nowMs,
+                        gestureFromUid = GUEST_UID,
                         lastMessage = gesture.messageText,
                         lastSenderId = GUEST_UID,
                         updatedAt = Timestamp.now()
@@ -1959,6 +2065,8 @@ class MeraSukoonRepository(
                     "heartbeatFromUid" to uid,
                     "lastGestureEmoji" to gesture.emoji.take(16),
                     "lastGestureLabel" to gesture.label.take(40),
+                    "lastGestureAt" to nowMs,
+                    "gestureFromUid" to uid,
                     "lastMessage" to gesture.messageText,
                     "lastSenderId" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -2856,7 +2964,7 @@ class MeraSukoonRepository(
             val item = StoryItem(
                 id = storyId,
                 authorId = uid,
-                authorName = myProfile.nickname.ifBlank { "Dost" },
+                authorName = myProfile.publicDisplayName(),
                 authorUniqueId = myProfile.uniqueId.ifBlank { "#SUK0000" },
                 authorAvatarIndex = myProfile.avatarIndex,
                 authorAvatarBase64 = myProfile.avatarBase64,
@@ -2907,7 +3015,7 @@ class MeraSukoonRepository(
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "ownerUid" to currentOwnerUid,
-                "authorName" to myProfile.nickname.ifBlank { "Dost" },
+                "authorName" to myProfile.publicDisplayName(),
                 "authorUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
                 "authorAvatarIndex" to myProfile.avatarIndex,
                 "authorVipUntilMs" to myProfile.vipFrameUntilMs.coerceAtLeast(0L),
@@ -3039,13 +3147,13 @@ class MeraSukoonRepository(
                 val authorId = snapshot.getString("authorId").orEmpty()
                 if (authorId.isNotBlank() && authorId != uid) {
                     val resolved = resolveSenderProfileForNotification(senderProfile)
-                    val handle = formatSenderHandle(resolved)
+                    val handle = if (resolved?.isOwnerAccount() == true) OWNER_PUBLIC_DISPLAY_NAME else "@${formatSenderHandle(resolved)}"
                     sendUserNotification(
                         targetUserId = authorId,
                         type = "STORY_LIKE",
                         senderProfile = resolved,
                         title = "Story Liked ❤️",
-                        body = "@$handle liked your story"
+                        body = "$handle liked your story"
                     )
                 }
                 Result.success(true)
@@ -4091,9 +4199,9 @@ class MeraSukoonRepository(
             .snapshots()
             .map { snap ->
                 snap.toObjects(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filterNot { it.isOwnerAccount() }
                     .sortedWith(
-                        compareByDescending<UserPublicProfile> { it.isOwnerAccount() }
-                            .thenByDescending { it.online && it.listenerStatus == "ONLINE" }
+                        compareByDescending<UserPublicProfile> { it.online && it.listenerStatus == "ONLINE" }
                             .thenByDescending { it.computedListenerRating() }
                             .thenByDescending { it.listenerSessionsCount }
                     )
@@ -4503,6 +4611,28 @@ class MeraSukoonRepository(
                 .update(
                     mapOf(
                         "blockedByOwner" to blocked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserListenerByOwner(targetUserId: String, enabled: Boolean): Result<Unit> {
+        if (targetUserId.isBlank() || isGuestMode || db == null) return Result.success(Unit)
+        val path = "users/$targetUserId"
+        return try {
+            requireUserId()
+            requireDb().collection("users").document(targetUserId)
+                .update(
+                    mapOf(
+                        "listenerMode" to enabled,
+                        "listenerStatus" to (if (enabled) "ONLINE" else "BUSY"),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
