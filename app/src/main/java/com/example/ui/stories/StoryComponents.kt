@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -20,7 +21,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1003,6 +1008,53 @@ fun StoryViewerDialog(
         audioPlayer.setPaused(isPaused)
     }
 
+    // Full 7-minute (0..420s) dynamic synced lyrics timeline for story playback
+    val storyTimedLyrics = remember(
+        currentStory.id,
+        currentStory.musicTitle,
+        currentStory.musicArtist,
+        currentStory.musicStartMs,
+        currentStory.musicDurationMs
+    ) {
+        if (currentStory.musicShowLyrics && (!currentStory.musicTitle.isNullOrBlank() || !currentStory.musicLyricsText.isNullOrBlank())) {
+            buildTimedLyricLines(
+                title = currentStory.musicTitle.orEmpty().ifBlank { "Sukoon Melody" },
+                artist = currentStory.musicArtist.orEmpty(),
+                totalDurationMs = maxOf(
+                    MAX_DYNAMIC_LYRICS_DURATION_MS,
+                    currentStory.musicStartMs + currentStory.musicDurationMs
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+    var currentMusicPosMs by remember(currentStory.id) {
+        mutableLongStateOf(currentStory.musicStartMs.coerceAtLeast(0L))
+    }
+    LaunchedEffect(currentStory.id, isPaused, hasMusic, currentStory.musicStartMs, currentStory.musicDurationMs) {
+        if (!currentStory.musicShowLyrics || storyTimedLyrics.isEmpty()) return@LaunchedEffect
+        val baseStartMs = currentStory.musicStartMs.coerceAtLeast(0L)
+        val clipSpanMs = currentStory.musicDurationMs.takeIf { it > 0L } ?: 15_000L
+        while (true) {
+            if (!isPaused) {
+                val playerPos = audioPlayer.getCurrentPositionMs()
+                currentMusicPosMs = if (playerPos > baseStartMs) {
+                    playerPos.coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+                } else {
+                    (baseStartMs + (progress * clipSpanMs).toLong())
+                        .coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+                }
+            }
+            delay(120L)
+        }
+    }
+    val activeStoryLyricIdx = remember(storyTimedLyrics, currentMusicPosMs) {
+        findTimedLyricIndex(storyTimedLyrics, currentMusicPosMs)
+    }
+    val activeStoryLyricLine = storyTimedLyrics.getOrNull(activeStoryLyricIdx)?.text
+        ?: currentStory.musicLyricsText.orEmpty()
+
     // Video Story Resolution + ExoPlayer Setup
     var resolvedVideoFile by remember(currentStory.id) { mutableStateOf<File?>(null) }
     var isLoadingVideo by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
@@ -1409,32 +1461,73 @@ fun StoryViewerDialog(
                     }
                 }
 
-                // Optional Floating Music Lyrics (lyrics-only text on canvas; tap reveals Song Bottom Sheet)
-                if (currentStory.musicShowLyrics && !currentStory.musicLyricsText.isNullOrBlank()) {
+                // Optional Floating Live Synced Music Lyrics (0..420s timeline synced to playback)
+                if (currentStory.musicShowLyrics && storyTimedLyrics.isNotEmpty()) {
                     val lyricStyle = MusicLyricFontStyle.fromId(currentStory.musicFontStyle)
                     val bottomOffsetDp = if (currentStory.storyType != "TEXT" && currentStory.caption.isNotBlank()) 176.dp else 120.dp
                     val baseStyle = lyricStyle.toTextStyle(18f)
-                    Text(
-                        text = currentStory.musicLyricsText,
-                        style = baseStyle.copy(
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.85f),
-                                offset = Offset(0f, 2f),
-                                blurRadius = 10f
-                            )
-                        ),
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
+                    val prevLine = storyTimedLyrics.getOrNull(activeStoryLyricIdx - 1)?.text
+                    val nextLine = storyTimedLyrics.getOrNull(activeStoryLyricIdx + 1)?.text
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(start = 24.dp, end = 24.dp, bottom = bottomOffsetDp)
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { showSongBottomSheet = true }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("story_viewer_lyrics_overlay")
-                    )
+                    ) {
+                        if (!prevLine.isNullOrBlank()) {
+                            Text(
+                                text = prevLine,
+                                style = baseStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                                color = Color.White.copy(alpha = 0.42f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        AnimatedContent(
+                            targetState = activeStoryLyricIdx,
+                            transitionSpec = {
+                                (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
+                                    (fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 2 })
+                            },
+                            label = "storySyncedLyricLine"
+                        ) { lineIdx ->
+                            val lineText = storyTimedLyrics.getOrNull(lineIdx)?.text
+                                ?: currentStory.musicLyricsText.orEmpty()
+                            Text(
+                                text = lineText,
+                                style = baseStyle.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    shadow = Shadow(
+                                        color = Color.Black.copy(alpha = 0.88f),
+                                        offset = Offset(0f, 2f),
+                                        blurRadius = 10f
+                                    )
+                                ),
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                        if (!nextLine.isNullOrBlank()) {
+                            Text(
+                                text = nextLine,
+                                style = baseStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                                color = Color.White.copy(alpha = 0.48f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
                 // Bottom Caption for Photo / Video Stories
@@ -1890,7 +1983,7 @@ fun StoryViewerDialog(
             title = currentStory.musicTitle.orEmpty(),
             artist = currentStory.musicArtist.orEmpty(),
             coverUrl = currentStory.musicCoverUrl,
-            lyrics = currentStory.musicLyricsText,
+            lyrics = activeStoryLyricLine.ifBlank { currentStory.musicLyricsText },
             isMuted = isMuted,
             onToggleMute = { isMuted = !isMuted },
             onDismiss = { showSongBottomSheet = false }

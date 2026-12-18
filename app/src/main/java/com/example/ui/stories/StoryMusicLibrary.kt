@@ -1245,20 +1245,358 @@ enum class ReelsLyricStyle(
     }
 }
 
-fun getReelsLyricLines(title: String, artist: String, @Suppress("UNUSED_PARAMETER") startMs: Long, @Suppress("UNUSED_PARAMETER") totalDurationMs: Long): List<String> {
-    val cleanTitle = title.trim().ifBlank { "Sukoon Melody" }
-    val cleanArtist = artist.trim().ifBlank { "Artist" }
-    return listOf(
-        "Hawaon mein ghul rahi hai dhun...",
+const val MAX_DYNAMIC_LYRICS_DURATION_MS = 420_000L // 7 minutes
+private const val DYNAMIC_LYRICS_LINE_STEP_MS = 3_800L // ~111 timed lines across 7 minutes
+
+data class TimedLyricLine(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+private enum class SongLyricMood {
+    ROMANTIC,
+    SAD_HEALING,
+    SUFI_DEVOTIONAL,
+    ENERGETIC_FUN,
+    SUKOON_DEFAULT
+}
+
+private fun inferSongLyricMood(title: String, artist: String): SongLyricMood {
+    val haystack = "$title $artist".lowercase()
+    return when {
+        listOf("maula", "khuda", "rab", "dua", "sajda", "sufi", "allah", "krishna", "radha", "ram", "shiv", "bhajan", "aarti", "qawwali", "ibadat", "noor", "fakeer", "kun").any { it in haystack } ->
+            SongLyricMood.SUFI_DEVOTIONAL
+        listOf("dard", "judai", "yaad", "aansu", "tanha", "khamosh", "alvida", "bhool", "toot", "zakhm", "akela", "bekhudi", "gila", "sad", "bewafa", "rooh", "intezaar", "khona", "adhoore").any { it in haystack } ->
+            SongLyricMood.SAD_HEALING
+        listOf("party", "dance", "nach", "dhoom", "beat", "masti", "jashn", "rock", "disco", "dj", "bum", "swag", "groove", "bhangra", "pataka", "chamak", "josh", "celebrat").any { it in haystack } ->
+            SongLyricMood.ENERGETIC_FUN
+        listOf("pyar", "pyaar", "ishq", "dil", "mohabbat", "tum", "jaan", "tere", "mere", "saath", "chahat", "naina", "aashiqui", "sanam", "chaand", "chand", "love", "romantic", "mil", "humsafar", "mehboob", "sajni", "kesariya", "raanjhan").any { it in haystack } ->
+            SongLyricMood.ROMANTIC
+        else -> SongLyricMood.SUKOON_DEFAULT
+    }
+}
+
+private fun moodLyricPool(mood: SongLyricMood, cleanTitle: String, cleanArtist: String): List<String> = when (mood) {
+    SongLyricMood.ROMANTIC -> listOf(
+        "Hawaon mein ghul rahi hai ek meethi si dhun...",
         "“$cleanTitle” — $cleanArtist",
-        "Dil ke sabse kareeb yeh lamha...",
-        "Khamoshiyan bhi gungunane lagin",
-        "Har saans mein tera hi sukoon...",
-        "Chaandni si bikhri hai yeh raat",
+        "Jab se tu mila, har subah roshan hui hai",
+        "Teri muskaan pe dil yeh haara hai baar baar",
+        "Aankhon ke darpe tera hi aks utar aaya",
+        "Saanson mein khushboo ki tarah bas gaya hai tu",
+        "Duniya ki bheed mein bas tera hi haath thaama",
+        "Chaandni si bikhri hai yeh pyaari si raat",
+        "Tere bina har khushi adhoori si lagti hai",
+        "Dil ki dhadkan mein sirf tera hi naam goonje",
+        "Baarish ki boondon jaisi hai teri hansi",
+        "Lamhe tham jaayein jab tu paas baithe",
+        "Khwabon ke shehar mein apna ek aashiyana ho",
+        "Chupke se kaanon mein kuch pyaara keh do na",
+        "Har mod pe tere saath chalne ka vaada hai",
+        "Tu hi meri manzil, tu hi mera sukoon hai",
+        "Dil ke kone mein teri chahat mehfooz hai",
+        "Waqt ki raftaar bhi tere aage ruk si gayi",
+        "Sitaron ne bhi aaj hamari kahani sun li",
+        "Shaam ki laali mein tera chehra dikhta hai",
+        "Na koi shart, na koi doori ab darmiyaan",
+        "Ishq ki iss dastaan ka har panna khaas hai",
+        "Tere sang guzre har pal ko sambhaal rakha hai",
+        "Halki si hawa mein tera ehsaas aata hai",
+        "Meri har dua mein sabse pehle tera zikr hai",
+        "Door hoke bhi dil ke bilkul kareeb ho tum",
+        "Jheel si gehri aankhon mein kho jaane do mujhe",
+        "Pyaar ke sur mein saara jahaan gaane laga",
+        "Ek halki si muskaan sab kuch keh jaati hai",
+        "Tujhse milna jaise kismat ka sabse bada tohfa",
+        "Raaton ke sannate mein teri awaaz sunai de",
+        "Har dard bhula de bas ek tera aagosh",
+        "Mohabbat ke rang mein range hain yeh din",
+        "Phoolon ki mehfil mein sabse pyaara tera saath",
+        "Kal ki fikar chhodo, aaj ko jee lein saath",
+        "Dhadkanein tez hain jab naam tera liya jaaye",
+        "Bas yahi tamanna hai, tu sadaa khush rahe",
+        "Zindagi ke safar mein tu mera humsafar hai",
+        "Aasmaan ke neeche tere sang chalna hai",
+        "Suna hai sacha pyaar waqt se pare hota hai",
+        "Tere bina adhoora sa lagta hai yeh geet",
+        "Chalo dono milkar naye khwaab bun lein",
+        "Yeh raat aur teri baatein kabhi khatam na hon",
+        "Har sardi ki dhoop jaisi narm hai teri baatein",
+        "Dil ne chuna hai tujhko bina kuch soche",
+        "Khamoshi bhi tere saath bolti si lagti hai",
+        "Tere pyaar ne mujhe jeene ka hunar diya",
+        "Jahaan bhi dekhoon, sirf tera chehra muskuraye"
+    )
+    SongLyricMood.SAD_HEALING -> listOf(
+        "Khamoshiyon mein bhi ek kahaani chhupi hai...",
+        "“$cleanTitle” — $cleanArtist",
+        "Yaadon ka saavan phir se barasne laga hai",
+        "Toote hue lamhon ko bhi sukoon mil jaayega",
+        "Aaj dil thoda bhaari hai, par kal halka hoga",
+        "Purani tasveerein dekh kar palkein bheeg gayin",
+        "Kuch baatein ankahi hi khoobsurat reh jaati hain",
+        "Tanhai mein chaand bhi humse baat karta hai",
+        "Waqt ka marham har zakhm ko bhar dega",
+        "Chalte chalte raaste kabhi judaa ho jaate hain",
+        "Phir bhi dil mein teri achhi yaadein zinda hain",
+        "Raat kitni bhi gehri ho, savera zaroor aayega",
+        "Aansuon ne aaj dil ka bojh halka kar diya",
+        "Khud ko sambhaalna bhi ek gehri mohabbat hai",
+        "Jo chala gaya, usse duaon mein vida kiya",
+        "Hawaon ne kaha — ab aage badhne ka waqt hai",
+        "Har dard ne mujhe thoda aur mazboot banaya",
+        "Dil ke shor mein apni hi dhadkan sun raha hoon",
+        "Kabhi kabhi door rehna bhi zaroori hota hai",
+        "Bheegi hui shaam mein purana gana baj raha hai",
+        "Khaali kamre mein teri mehek ab bhi baki hai",
+        "Maine shikwe chhod kar sukoon chun liya hai",
+        "Har girne ke baad nayi udaan milti hai",
+        "Aaj ki khamoshi kal ka naya geet banegi",
+        "Apne hi saaye se milkar baat kar li maine",
+        "Palkon ke kinaare ek halki si aas abhi hai",
+        "Beete hue dinon ko shukriya keh kar aage badhein",
+        "Toot kar bhi chaand aasmaan mein chamakta hai",
+        "Muskurane ki wajah phir se dhoondh lenge hum",
+        "Thoda thehar jaao, apni saanson ko mehsoos karo",
+        "Har dastak pe darwaza kholna zaroori nahi",
+        "Kuch khwaab sirf samajh aane ke liye aate hain",
+        "Chalte raho, naye savere tumhara intezaar karte hain",
+        "Dil ki gehraiyon mein shanti ki ek kiran hai",
+        "Jo apna hoga, woh bina bulaaye laut aayega",
+        "Halki si baarish dho degi saari thakaan",
+        "Aaj khud se pyaar karne ka pehla din hai",
+        "Khoya hua chain ab dheere dheere laut raha hai",
+        "Har patjhad ke baad naya bahaar aata hai",
+        "Teri yaad ek halki dhun ki tarah reh jaayegi",
+        "Dard ko likh kar hawaon mein uda diya hai",
+        "Apne aap pe bharosa rakh, yeh daur guzar jaayega",
+        "Khule aasmaan ne kaha — tu akela nahi hai",
+        "Har tooti hui dor se nayi kahaani judti hai",
+        "Aaj bas sukoon ki ek lambi saans le lein",
+        "Andhere ke us paar roshni khadi hai",
+        "Dil halka hua jab sach ko apna liya",
+        "Phir milenge kisi naye mod pe muskurate hue"
+    )
+    SongLyricMood.SUFI_DEVOTIONAL -> listOf(
+        "Rooh ke aangan mein noor ki baarish hai...",
+        "“$cleanTitle” — $cleanArtist",
+        "Har zarre mein bas usi ki mehar dikhti hai",
+        "Sajde mein jhuka sar toh dil ko sukoon mila",
+        "Duaon ke pankh laga kar khwaab udne lage",
+        "Jo maanga tha, usse kahin behtar mila hai",
+        "Shukr ke sur mein aaj saari kaaynaat gaaye",
+        "Man ke andhere mein bhakti ka deep jala",
+        "Sabr ka meetha phal hamesha samay pe aata hai",
+        "Hawaon mein ik ilaahi si khushboo beh rahi hai",
+        "Dil saaf ho toh raaste khud bante chale jaate hain",
+        "Har mushkil ke saath aasani bhi judi hai",
+        "Na koi gham, na koi dar jab bharosa pakka ho",
+        "Chupke se nikli hui dua aasmaan tak jaati hai",
+        "Uski rehmat ke saaye mein hum sab mehfooz hain",
+        "Khud ko bhool kar jab usko yaad kiya",
+        "Har saans mein shukriya ka geet gunj raha hai",
+        "Duniya ki daud se door ek shaant sa kinaara",
+        "Noorani si subah ne rooh ko jagaya hai",
+        "Sabke bhale ki dua se man halka hota hai",
+        "Prem aur daya hi sabse badi ibaadat hai",
+        "Jo toot jaata hai, wahi sabse gehra judta hai",
+        "Bharose ki lau kabhi tez hawa se nahi bujhti",
+        "Sufi suron mein dil behak kar shaant ho jaaye",
+        "Har kankar mein uski kala ka rang bhara hai",
+        "Aaj ka din bhi uski khoobsurat naimat hai",
+        "Maaf kar do sabko, dil mein jagah banaao",
+        "Roohani si shanti chaaro taraf fail gayi hai",
+        "Jab raasta na dikhe, bas vishwas thaam lo",
+        "Aakash aur dharti dono usi ki dhun mein hain",
+        "Har aarti, har azaan mein ek hi pyaar hai",
+        "Chaand sitare sab uske ishaare pe chalte hain",
+        "Dil ki mehfil mein roshni hi roshni hai",
+        "Chhoti si khushi mein bhi bada shukr chhupa hai",
+        "Bina kahe jo samajh le, wahi saccha saathi hai",
+        "Har pal uske naam ka ujala phail raha hai",
+        "Apne kirdaar mein sadgi aur sachchai rakho",
+        "Mohabbat hi duniya ka sabse ooncha dharam hai",
+        "Mann ko sukoon mila jab ahankaar chhod diya",
+        "Sangeet ke har sur mein bhakti ghuli hui hai",
+        "Subah ki pehli kiran ek nayi umeed laayi",
+        "Sab theek ho jaayega, bas dil shaant rakho",
+        "Rehmat ki chhaon mein har thakaan mit gayi",
+        "Har dil mein sukoon ka samandar behta rahe",
+        "Sacche man se ki gayi pukaar zaroor suni jaati hai",
+        "Zindagi ek khubsurat amanat hai — muskurate raho",
+        "Har mod pe uska haath hamare kandhe pe hai",
+        "Alvida chintaon ko, swagat hai shanti ka"
+    )
+    SongLyricMood.ENERGETIC_FUN -> listOf(
+        "Beat drops! Chalo sab milke jhoom uthein!",
+        "“$cleanTitle” — $cleanArtist",
+        "Aaj ki raat bas masti aur muskaan ke naam!",
+        "Doston ki mehfil aur full volume pe yeh gaana",
+        "Tension ko maaro goli, chalo dance floor pe aao",
+        "Har dhadkan mein rhythm hai, har kadam mein Josh!",
+        "Shehar ki lights aur apni yaari ka jashn",
+        "Haath uthao hawa mein, gungunaao yeh dhun!",
+        "Zindagi chhoti hai yaaron, khul ke jee lo aaj",
+        "Road trip ki vibe aur hawaon mein shor",
+        "Rukna mana hai jab tak bass baj raha hai!",
+        "Har muskaan double ho jaaye jab saath ho team",
+        "Naya din, nayi energy, naye goals ready!",
+        "Thodi si shararat aur dher saari hansi",
+        "Camera ready rakho — yeh moment epic hai!",
+        "Sapne bade hain aur iraade rocket jaise tez",
+        "Khul ke naacho jaise koi dekh nahi raha",
+        "Chai ke cup se lekar party ke top tak!",
+        "Beat pe thumka aur dil mein poori azaadi",
+        "Chamak rahi hai shaam, abhi toh party shuru hui hai",
+        "Good vibes only — no stress allowed tonight!",
+        "Yaaron ke saath har boring din festival ban jaaye",
+        "Aasmaan chhoone ka josh har rag mein daud raha hai",
+        "Taaliyon ki goonj aur hansi ka fawara",
+        "Ek aur baar rewind karo yeh zabardast hook!",
+        "High energy, bright smiles, full confidence!",
+        "Galiyon mein swag, chehre pe unstoppable glow",
+        "Khushiyan baantne se aur badh jaati hain yaara",
+        "Sur aur taal ka yeh dhamaka sabko pasand aayega",
+        "Apni kahaani ke hero hum khud hi hain!",
+        "Aaj ka din history mein likha jaayega",
+        "Dil khol ke gao, aawaaz door tak jaaye",
+        "Speed badhao sapnon ki, manzil ab paas hai",
+        "Har pal ko festival bana do apni muskaan se",
+        "Chalte raho, duniya tumhari beat pe nachegi",
+        "Full power vibe, zero tension zone!",
+        "Yaariyan zindabad — har safar lajawab!",
+        "Lights, music, laughter — perfect combo!",
+        "Aaj har sapna sach hone ko tayar hai",
+        "Ek shot khushi ka, do shot positivity ka!",
+        "Rangon se bhari hai apni duniya aaj",
+        "Bajaao dhol, nacho dil khol!",
+        "Udaan bharo bina kisi darr ke dost!",
+        "Shining bright like city lights tonight!",
+        "Every beat feels like pure freedom!",
+        "Smile wide, sing loud, live free!",
+        "Kamaal ki shaam aur bemisaal log!",
+        "Encore! Yeh vibe kabhi rukni nahi chahiye!"
+    )
+    SongLyricMood.SUKOON_DEFAULT -> listOf(
+        "Hawaon mein ghul rahi hai ek sukoon bhari dhun...",
+        "“$cleanTitle” — $cleanArtist",
+        "Dil ke sabse kareeb yeh khubsurat lamha hai",
+        "Khamoshiyan bhi aaj gungunane lagi hain",
+        "Har saans mein bas halka sa sukoon hai",
+        "Chaandni si bikhri hai yeh shaant si raat",
         "Yaadon ke darmiyaan ek halki si muskaan",
-        "Bas yahi pal tham jaaye yahin..."
+        "Bas yahi pal tham jaaye yahin thodi der",
+        "Khidki ke bahar hawa ne paigham diya",
+        "Dhoop aur chhaon ka yeh pyaara sa sangam",
+        "Chhoti chhoti khushiyon mein poori duniya basti hai",
+        "Safar kitna hi lamba ho, dhun saath chalti hai",
+        "Shaam ki chai aur mann ko chhoone wala sangeet",
+        "Aaj ke din ko bina jaldi ke mehsoos karo",
+        "Neela aasmaan aur befikr udte hue baadal",
+        "Dil ki baatein kabhi kabhi suron mein milti hain",
+        "Thodi si shaanti, thoda sa pyaar — kaafi hai",
+        "Har naye mod pe ek pyaari umeed khadi hai",
+        "Raat ki hawa mein purane kisse yaad aaye",
+        "Man ko halka kar de bas ek achha sa gaana",
+        "Khud ke saath waqt bitana bhi zaroori hai",
+        "Bahaaron ki tarah mehke har subah tumhari",
+        "Sitare jaag rahe hain, duniya so rahi hai",
+        "Ek halki si roshni poore dil ko bhar deti hai",
+        "Na koi shor, na koi bhaag-daud — sirf aaram",
+        "Lamhon ki kitab mein yeh pal sunehra hoga",
+        "Nadi ki lehron sa beh raha hai yeh waqt",
+        "Hothon pe halki si hansi aur aankhon mein chamak",
+        "Sapnon ko khule aasmaan mein saans lene do",
+        "Geet ki har line dil ke taar chhoo rahi hai",
+        "Aaj sab kuch bilkul sahi lag raha hai",
+        "Apnon ki yaad aur ek sukoon bhara ehsaas",
+        "Jheel ke paani sa theher gaya hai mann",
+        "Chalte raho dheere dheere apni hi raftaar se",
+        "Har sur mein apnapan aur meethas ghuli hai",
+        "Waqt ka yeh tohfa khul kar swikar karo",
+        "Subah ki taazgi aur raat ka gehra sukoon",
+        "Gungunate raho, zindagi aur khoobsurat lagti hai",
+        "Har kahani ka ek haseen hissa zaroor aata hai",
+        "Dil ne kaha — bas yahin kho jaaun is dhun mein",
+        "Meethi hawa, halki baarish aur pyari si yaad",
+        "Duniya ko thoda mute karke apna dil suno",
+        "Sukoon milta hai jab sab kuch dil se hota hai",
+        "Kisi ke saath hansi baantna sabse bada sukoon hai",
+        "Aasmaan ke neeche ek pyaara sa ehsaas",
+        "Har mod pe roshni, har pal mein geet",
+        "Chhota sa break, lamba sa smile!",
+        "Bas yahi pal yaadgar ban jaane do..."
     )
 }
+
+fun buildTimedLyricLines(
+    title: String,
+    artist: String,
+    totalDurationMs: Long = MAX_DYNAMIC_LYRICS_DURATION_MS
+): List<TimedLyricLine> {
+    val cleanTitle = title.trim().ifBlank { "Sukoon Melody" }
+    val cleanArtist = artist.trim().ifBlank { "Artist" }
+    val mood = inferSongLyricMood(cleanTitle, cleanArtist)
+    val pool = moodLyricPool(mood, cleanTitle, cleanArtist)
+    val seed = (cleanTitle.lowercase() + "|" + cleanArtist.lowercase()).hashCode().and(0x7fffffff)
+    val rotationOffset = if (pool.size > 4) (seed % (pool.size - 2)) else 0
+
+    // Always generate at least full 7 minutes (420s) so scrubbing anywhere 0:00..7:00 has live lines
+    val targetSpanMs = maxOf(totalDurationMs.coerceAtLeast(MAX_DYNAMIC_LYRICS_DURATION_MS), MAX_DYNAMIC_LYRICS_DURATION_MS)
+        .coerceAtMost(600_000L) // cap safely at 10 min
+
+    val chorusHooks = listOf(
+        "♪ “$cleanTitle” — $cleanArtist ♪",
+        "Har sur mein “$cleanTitle” ka jaadu ghula hai",
+        "Goonj raha hai dil mein bas “$cleanTitle”...",
+        "Yeh lamha, yeh dhun, aur $cleanArtist ki aawaaz"
+    )
+    val sectionBridges = listOf(
+        "~ Instrumental Interlude • Mehsoos karo ~",
+        "~ Halka sa sangeet aur gehra sukoon ~",
+        "~ Aankhein band karke dhun mein kho jaao ~",
+        "~ Beat ke saath dhadkan mil rahi hai ~"
+    )
+
+    val lineCount = ((targetSpanMs + DYNAMIC_LYRICS_LINE_STEP_MS - 1L) / DYNAMIC_LYRICS_LINE_STEP_MS).toInt()
+        .coerceAtLeast(105)
+
+    val result = ArrayList<TimedLyricLine>(lineCount)
+    var poolCursor = rotationOffset
+    for (i in 0 until lineCount) {
+        val startMs = i * DYNAMIC_LYRICS_LINE_STEP_MS
+        val endMs = startMs + DYNAMIC_LYRICS_LINE_STEP_MS
+        val lineText = when {
+            i == 0 -> pool[0]
+            i == 1 -> "“$cleanTitle” — $cleanArtist"
+            i == lineCount - 1 -> "♪ “$cleanTitle” — sukoon sadaa rahe... ♪"
+            i % 16 == 8 -> chorusHooks[(i / 16) % chorusHooks.size]
+            i % 24 == 15 -> sectionBridges[(i / 24) % sectionBridges.size]
+            else -> {
+                val idx = 2 + (poolCursor % (pool.size - 2).coerceAtLeast(1))
+                poolCursor++
+                pool[idx]
+            }
+        }
+        result.add(TimedLyricLine(startMs = startMs, endMs = endMs, text = lineText))
+    }
+    return result
+}
+
+fun findTimedLyricIndex(lines: List<TimedLyricLine>, positionMs: Long): Int {
+    if (lines.isEmpty()) return 0
+    val safePos = positionMs.coerceAtLeast(0L)
+    val idx = lines.indexOfLast { safePos >= it.startMs }
+    return idx.coerceIn(0, lines.lastIndex)
+}
+
+fun getReelsLyricLines(
+    title: String,
+    artist: String,
+    @Suppress("UNUSED_PARAMETER") startMs: Long,
+    totalDurationMs: Long
+): List<String> = buildTimedLyricLines(title, artist, totalDurationMs).map { it.text }
 
 @Composable
 fun InstagramFullTrimmerOverlay(
@@ -1311,9 +1649,14 @@ fun InstagramFullTrimmerOverlay(
         currentPlaybackMs.coerceIn(safeStartMs, endMs.coerceAtLeast(safeStartMs))
     }
 
-    val lyricLines = remember(target.title, target.artist, resolvedTotalDurationMs) {
-        getReelsLyricLines(target.title, target.artist, 0L, resolvedTotalDurationMs)
+    val timedLyrics = remember(target.title, target.artist, resolvedTotalDurationMs) {
+        buildTimedLyricLines(
+            title = target.title,
+            artist = target.artist,
+            totalDurationMs = maxOf(resolvedTotalDurationMs, MAX_DYNAMIC_LYRICS_DURATION_MS)
+        )
     }
+    val lyricLines = remember(timedLyrics) { timedLyrics.map { it.text } }
 
     var manualLyricOverrideIdx by remember(target.id) { mutableStateOf<Int?>(null) }
     var lastUserLyricScrollMs by remember(target.id) { mutableLongStateOf(0L) }
@@ -1321,16 +1664,14 @@ fun InstagramFullTrimmerOverlay(
 
     val activeClipSpanMs = (endMs - safeStartMs).coerceAtLeast(5_000L)
     val effectivePlayheadInClip = (displayPlaybackMs - safeStartMs).coerceIn(0L, activeClipSpanMs)
-    val playbackProgressInClip = if (isPlaying && !waveformListState.isScrollInProgress && effectivePlayheadInClip == 0L) {
-        ((synthClockMs % activeClipSpanMs).toFloat() / activeClipSpanMs.toFloat()).coerceIn(0f, 1f)
-    } else if (waveformListState.isScrollInProgress) {
-        (safeStartMs.toFloat() / maxStartMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-    } else {
-        (effectivePlayheadInClip.toFloat() / activeClipSpanMs.toFloat()).coerceIn(0f, 1f)
-    }
-    val karaokeLyricIdx = (playbackProgressInClip * lyricLines.size)
-        .toInt()
-        .coerceIn(0, lyricLines.lastIndex)
+    val absoluteLyricPositionMs = when {
+        waveformListState.isScrollInProgress -> safeStartMs
+        isPlaying && effectivePlayheadInClip > 0L -> displayPlaybackMs
+        isPlaying -> safeStartMs + (synthClockMs % activeClipSpanMs)
+        else -> displayPlaybackMs
+    }.coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+
+    val karaokeLyricIdx = findTimedLyricIndex(timedLyrics, absoluteLyricPositionMs)
     val activeLyricIdx = manualLyricOverrideIdx?.coerceIn(0, lyricLines.lastIndex) ?: karaokeLyricIdx
 
     // When the user manually scrolls the lyrics list with their finger, pause auto-scroll briefly
@@ -1374,7 +1715,11 @@ fun InstagramFullTrimmerOverlay(
             val baseSynthMs = synthClockMs
             while (isActive) {
                 val pos = audioController.getCurrentPositionMs()
-                currentPlaybackMs = if (pos in safeStartMs..endMs) pos else safeStartMs
+                currentPlaybackMs = if (pos in 0L..MAX_DYNAMIC_LYRICS_DURATION_MS && pos >= safeStartMs) {
+                    pos.coerceAtMost(endMs.coerceAtLeast(safeStartMs))
+                } else {
+                    safeStartMs
+                }
                 synthClockMs = baseSynthMs + (System.currentTimeMillis() - startedAtMs)
                 delay(80L)
             }
@@ -1665,7 +2010,7 @@ fun InstagramFullTrimmerOverlay(
                                 }
 
                                 Text(
-                                    text = "♪ ${target.title} • ${formatMusicTime(displayPlaybackMs)}",
+                                    text = "♪ ${target.title} • ${formatMusicTime(absoluteLyricPositionMs)} / ${formatMusicTime(maxOf(resolvedTotalDurationMs, MAX_DYNAMIC_LYRICS_DURATION_MS))}",
                                     color = Color(0xFFFFD54F),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
