@@ -88,6 +88,7 @@ import com.example.ui.settings.LanguageSettingsScreen
 import com.example.ui.settings.PrivacyPolicyScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.splash.AnimatedSplashScreen
+import com.example.ui.support.HelpCenterScreen
 import com.example.ui.theme.MeraSukoonTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -908,7 +909,25 @@ private fun AuthenticatedApp(
                 },
                 onOpenEarningsWallet = {
                     navController.navigate("earnings_wallet")
+                },
+                onOpenHelpCenter = {
+                    navController.navigate("help_center")
                 }
+            )
+        }
+
+        composable("help_center") {
+            HelpCenterScreen(
+                onSubmitTicket = { categoryTag, message, onResult ->
+                    viewModel.submitHelpCenterTicket(categoryTag, message, onResult)
+                },
+                onOpenSupportChat = {
+                    val encStyle = Uri.encode("Dil Se Sukoon")
+                    navController.navigate("ai_chat?style=$encStyle") {
+                        launchSingleTop = true
+                    }
+                },
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -970,6 +989,9 @@ private fun AuthenticatedApp(
                 },
                 onOpenPrivacyPolicy = {
                     navController.navigate("privacy_policy")
+                },
+                onOpenHelpCenter = {
+                    navController.navigate("help_center")
                 },
                 onOpenProfile = {
                     navController.navigate("profile_settings")

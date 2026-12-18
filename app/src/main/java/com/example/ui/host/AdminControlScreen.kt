@@ -60,10 +60,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class AdminTab(val label: String) {
-    PAYOUTS("💰 UPI Payouts"),
-    INBOX("💬 Host Inbox"),
-    MODERATION("👥 Users & Mod")
+    PAYOUTS("💰 Payouts"),
+    INBOX("💬 Inbox"),
+    SUPPORT("🆘 Help"),
+    MODERATION("👥 Users")
 }
+
+private fun OwnerEscalationNotification.isHelpCenterTicket(): Boolean =
+    title.startsWith("🆘") ||
+        chatId == "help_center" ||
+        listenerName.equals("Help Center", ignoreCase = true)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,8 +179,17 @@ fun AdminControlScreen(
     val pendingPayoutsCount = remember(allClaims) {
         allClaims.count { it.status.equals("pending", ignoreCase = true) }
     }
-    val unreadInboxCount = remember(escalations, threads) {
-        escalations.count { !it.isRead } + threads.count { it.unreadForOwner > 0L || it.lastMessageBy == "USER" }
+    val helpTickets = remember(escalations) {
+        escalations.filter { it.isHelpCenterTicket() }.sortedByDescending { it.timestamp }
+    }
+    val listenerEscalations = remember(escalations) {
+        escalations.filterNot { it.isHelpCenterTicket() }.sortedByDescending { it.timestamp }
+    }
+    val unreadHelpTicketsCount = remember(helpTickets) {
+        helpTickets.count { !it.isRead }
+    }
+    val unreadInboxCount = remember(listenerEscalations, threads) {
+        listenerEscalations.count { !it.isRead } + threads.count { it.unreadForOwner > 0L || it.lastMessageBy == "USER" }
     }
 
     postToDelete?.let { post ->
@@ -423,6 +438,7 @@ fun AdminControlScreen(
                     val badgeCount = when (tab) {
                         AdminTab.PAYOUTS -> pendingPayoutsCount
                         AdminTab.INBOX -> unreadInboxCount
+                        AdminTab.SUPPORT -> unreadHelpTicketsCount
                         AdminTab.MODERATION -> 0
                     }
                     Tab(
@@ -484,16 +500,16 @@ fun AdminControlScreen(
                     AdminTab.INBOX -> {
                         item(key = "hdr_escalations") {
                             AdminSectionHeader(
-                                title = "🔔 Listener Escalations (${escalations.size})",
+                                title = "🔔 Listener Escalations (${listenerEscalations.size})",
                                 subtitle = "Offline ya 20s unresponsive listeners ke chats yahan escalate hote hain"
                             )
                         }
-                        if (escalations.isEmpty()) {
+                        if (listenerEscalations.isEmpty()) {
                             item(key = "empty_escalations") {
                                 AdminEmptyCard("Abhi koi listener escalation alert nahi hai.")
                             }
                         } else {
-                            items(escalations, key = { "esc_${it.id}" }) { esc ->
+                            items(listenerEscalations, key = { "esc_${it.id}" }) { esc ->
                                 AdminEscalationCard(
                                     escalation = esc,
                                     onMarkRead = { viewModel.markOwnerEscalationRead(esc.id) },
@@ -542,6 +558,34 @@ fun AdminControlScreen(
                                             thread.userId,
                                             if (enabled) "AI" else "HUMAN"
                                         )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    AdminTab.SUPPORT -> {
+                        item(key = "hdr_help_bug_reports") {
+                            AdminSectionHeader(
+                                title = "🆘 Help & Bug Reports (${helpTickets.size})",
+                                subtitle = "Users ke report & suggestions — 24–48 ghante ke andar reply karein"
+                            )
+                        }
+                        if (helpTickets.isEmpty()) {
+                            item(key = "empty_help_tickets") {
+                                AdminEmptyCard("Abhi koi Help Center ticket ya bug report nahi aaya hai.")
+                            }
+                        } else {
+                            items(helpTickets, key = { "help_${it.id}" }) { ticket ->
+                                AdminHelpTicketCard(
+                                    ticket = ticket,
+                                    onMarkRead = { viewModel.markOwnerEscalationRead(ticket.id) },
+                                    onReplyInThread = {
+                                        viewModel.markOwnerEscalationRead(ticket.id)
+                                        if (ticket.userId.isNotBlank()) {
+                                            viewModel.setSelectedHostUser(ticket.userId)
+                                            selectedUserId = ticket.userId
+                                        }
                                     }
                                 )
                             }
@@ -1300,6 +1344,169 @@ private fun AdminConfessionModerationCard(
                     Icon(Icons.Default.Delete, contentDescription = "Delete Post", modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("🗑️ Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminHelpTicketCard(
+    ticket: OwnerEscalationNotification,
+    onMarkRead: () -> Unit,
+    onReplyInThread: () -> Unit
+) {
+    val isUnread = !ticket.isRead
+    val categoryLabel = ticket.mood.ifBlank { "🐛 Report & Help" }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUnread) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = if (isUnread) {
+            BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isUnread) 2.dp else 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_help_ticket_card_${ticket.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = if (isUnread) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = categoryLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isUnread) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isUnread) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.error,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "NEW",
+                                color = MaterialTheme.colorScheme.onError,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = formatChatClockTime(ticket.timestamp).ifBlank { "Recent" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "${ticket.userName.ifBlank { "Dost" }}${
+                        if (ticket.userUniqueId.isNotBlank()) " (${ticket.userUniqueId})" else ""
+                    }",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (ticket.title.isNotBlank()) {
+                    Text(
+                        text = ticket.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Text(
+                text = ticket.message.ifBlank { "User ne support report bheja hai." },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onReplyInThread,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_reply_help_ticket_${ticket.id}")
+                ) {
+                    Text(
+                        text = "Reply (24–48h)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isUnread) {
+                    OutlinedButton(
+                        onClick = onMarkRead,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_mark_read_help_${ticket.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Mark Read",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Mark Read",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

@@ -1859,6 +1859,26 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun submitHelpCenterTicket(
+        categoryTag: String,
+        message: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val myProfile = effectiveProfile()
+        viewModelScope.launch {
+            val res = repository.submitHelpCenterTicket(
+                myProfile = myProfile,
+                categoryTag = categoryTag,
+                rawMessage = message
+            )
+            res.onSuccess {
+                _statusBannerMessage.value =
+                    "⏳ Aapka message darj ho gaya hai — Official Host 👑 24 se 48 ghante ke andar aapko jawab denge."
+            }
+            onResult(res)
+        }
+    }
+
     fun blockUser(targetUserId: String) {
         viewModelScope.launch {
             repository.blockUser(targetUserId)

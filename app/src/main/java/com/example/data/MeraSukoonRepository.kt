@@ -4654,6 +4654,150 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun submitHelpCenterTicket(
+        myProfile: UserPublicProfile,
+        categoryTag: String,
+        rawMessage: String
+    ): Result<Unit> {
+        val cleanTag = categoryTag.trim().ifBlank { "🐛 App mein Kami / Bug" }.take(60)
+        val trimmed = rawMessage.trim().take(1000)
+        if (trimmed.length < 6) {
+            return Result.failure(IllegalArgumentException("Kripya apni samasya kam se kam 6 characters mein likhein."))
+        }
+        val nowMs = System.currentTimeMillis()
+        val displayName = myProfile.publicDisplayName().ifBlank { "Dost" }.take(60)
+        val safeThreadName = myProfile.nickname.trim().ifBlank { "Dost" }.let {
+            if (it.length < 2) "Dost" else it.take(30)
+        }
+        val safeSenderName = displayName.let { if (it.length < 2) "Dost" else it.take(40) }
+        val safeUniqueId = myProfile.uniqueId.ifBlank { "#SUK0000" }.take(40)
+        val ticketText = "🆘 [Help Center • $cleanTag]: $trimmed".take(1950)
+        val ackText = "⏳ Aapka message darj ho gaya hai — Official Host 👑 24 se 48 ghante ke andar aapko jawab denge."
+
+        if (isGuestMode || db == null) {
+            val esc = OwnerEscalationNotification(
+                id = UUID.randomUUID().toString(),
+                toEmail = OWNER_EMAIL,
+                type = "owner_listener_escalation",
+                title = "🆘 Help & Bug • ${cleanTag.take(40)}",
+                message = "$displayName: $trimmed".take(500),
+                isRead = false,
+                timestamp = nowMs,
+                userId = myProfile.userId,
+                userName = displayName,
+                userUniqueId = safeUniqueId,
+                chatId = "help_center",
+                listenerId = "support",
+                listenerName = "Help Center",
+                mood = cleanTag.take(80),
+                createdAt = Timestamp.now()
+            )
+            guestOwnerEscalations.value = listOf(esc) + guestOwnerEscalations.value
+            return Result.success(Unit)
+        }
+
+        val uid = requireUserId()
+        val firestore = requireDb()
+        var path = "host_chats/$uid"
+        return try {
+            val threadRef = firestore.collection("host_chats").document(uid)
+            val threadSnap = runCatching { threadRef.get().await() }.getOrNull()
+            if (threadSnap == null || !threadSnap.exists()) {
+                threadRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "userName" to safeThreadName,
+                        "userUniqueId" to safeUniqueId,
+                        "userAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
+                        "mode" to "HUMAN",
+                        "aiStyle" to "Dil Se Sukoon",
+                        "lastMessage" to ticketText,
+                        "lastMessageBy" to "USER",
+                        "lastUserMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadForOwner" to 1L,
+                        "escalatedFromListener" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                threadRef.update(
+                    mapOf(
+                        "userName" to safeThreadName,
+                        "userUniqueId" to safeUniqueId,
+                        "userAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
+                        "mode" to "HUMAN",
+                        "lastMessage" to ticketText,
+                        "lastMessageBy" to "USER",
+                        "lastUserMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadForOwner" to FieldValue.increment(1L),
+                        "escalatedFromListener" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // 1. User's Help Center ticket message
+            val userMsgRef = threadRef.collection("messages").document()
+            path = userMsgRef.path
+            userMsgRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "senderId" to uid,
+                    "senderName" to safeSenderName,
+                    "senderRole" to "USER",
+                    "style" to "Dil Se Sukoon",
+                    "text" to ticketText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 2. Automatic 24-48h acknowledgment message (senderRole=AI complies with Firestore rules)
+            val ackMsgRef = threadRef.collection("messages").document()
+            path = ackMsgRef.path
+            ackMsgRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "senderId" to "official_host_ack",
+                    "senderName" to "Official Host 👑",
+                    "senderRole" to "AI",
+                    "style" to "Dil Se Sukoon",
+                    "text" to ackText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 3. Dedicated Owner alert routed into Help & Bug Reports section
+            val notifRef = firestore.collection("owner_notifications").document()
+            path = notifRef.path
+            notifRef.set(
+                mapOf(
+                    "toEmail" to OWNER_EMAIL,
+                    "type" to "owner_listener_escalation",
+                    "title" to "🆘 Help & Bug • ${cleanTag.take(40)}",
+                    "message" to "$displayName: $trimmed".take(500),
+                    "isRead" to false,
+                    "timestamp" to nowMs,
+                    "userId" to uid,
+                    "userName" to displayName,
+                    "userUniqueId" to safeUniqueId,
+                    "chatId" to "help_center",
+                    "listenerId" to "support",
+                    "listenerName" to "Help Center",
+                    "mood" to cleanTag.take(80),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "submitHelpCenterTicket error ($path): ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     fun observeOwnerEscalations(): Flow<List<OwnerEscalationNotification>> {
         if (isGuestMode || db == null) return guestOwnerEscalations
         return requireDb().collection("owner_notifications")

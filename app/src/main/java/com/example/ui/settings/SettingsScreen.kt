@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -129,6 +130,7 @@ fun SettingsScreen(
     onOpenLanguageSettings: () -> Unit,
     onOpenCommunityRules: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
+    onOpenHelpCenter: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER")
     onOpenProfile: (() -> Unit)? = null,
     hasActiveVipFrame: Boolean = false,
@@ -637,6 +639,16 @@ fun SettingsScreen(
                             subtitle = strings.privacyPolicySubtitle,
                             testTag = "settings_privacy_policy_row",
                             onClick = onOpenPrivacyPolicy
+                        )
+
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
+
+                        SettingsItemRow(
+                            icon = Icons.Default.SupportAgent,
+                            title = "🎧 Help Center & Support",
+                            subtitle = "FAQs, bug report & contact Official Host (24–48h)",
+                            testTag = "settings_help_center_row",
+                            onClick = onOpenHelpCenter
                         )
                     }
                 }
