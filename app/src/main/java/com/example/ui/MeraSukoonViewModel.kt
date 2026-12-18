@@ -38,6 +38,7 @@ import com.example.data.VOICE_MAX_SECONDS
 import com.example.data.formatAudioDuration
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -97,13 +98,14 @@ class MeraSukoonViewModel(
     val isOwner: Boolean
         get() {
             if (isGuestMode) return false
+            if (FirebaseAuth.getInstance().currentUser?.email?.equals(OWNER_EMAIL, ignoreCase = true) == true) return true
             if (currentUserEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
             val authEmail = runCatching { Firebase.auth.currentUser?.email }.getOrNull().orEmpty()
             if (authEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
             if (currentUserId == "owner_uid_999") return true
-            val privEmail = (myPrivateInfo.value as? UiState.Success)?.data?.email.orEmpty()
+            val privEmail = runCatching { (myPrivateInfo.value as? UiState.Success)?.data?.email }.getOrNull().orEmpty()
             if (privEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
-            val profEmail = (myPublicProfile.value as? UiState.Success)?.data?.email.orEmpty()
+            val profEmail = runCatching { (myPublicProfile.value as? UiState.Success)?.data?.email }.getOrNull().orEmpty()
             if (profEmail.trim().equals(OWNER_EMAIL, ignoreCase = true)) return true
             return false
         }
@@ -163,6 +165,392 @@ class MeraSukoonViewModel(
     val searchUsersError: StateFlow<String?> = _searchUsersError.asStateFlow()
 
     private var searchJob: Job? = null
+    private var humanFallbackJob: Job? = null
+
+    private val themePrefs: ThemePreferences? = appContext?.let { ThemePreferences(it.applicationContext) }
+    private val _chatReadTimestamps = MutableStateFlow(themePrefs?.loadChatReadTimestamps(currentUserId).orEmpty())
+    val chatReadTimestamps: StateFlow<Map<String, Long>> = _chatReadTimestamps.asStateFlow()
+
+    private val _optimisticRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
+    private val _optimisticPrivateMessages = MutableStateFlow<Map<String, List<PrivateMessage>>>(emptyMap())
+    private val _optimisticHostMessages = MutableStateFlow<List<HostChatMessage>>(emptyList())
+
+    private val _activeRoomId = MutableStateFlow<String?>(null)
+    private val _activePrivateChatId = MutableStateFlow<String?>(null)
+    private val _selectedHostUserId = MutableStateFlow<String?>(null)
+
+    private val _selectedListenerMood = MutableStateFlow(LISTENER_MOOD_TOPICS.last())
+    val selectedListenerMood: StateFlow<String> = _selectedListenerMood.asStateFlow()
+
+    private val _activeLiveRequestId = MutableStateFlow<String?>(null)
+    val activeLiveRequestId: StateFlow<String?> = _activeLiveRequestId.asStateFlow()
+
+    private val _isSearchingLiveListener = MutableStateFlow(false)
+    val isSearchingLiveListener: StateFlow<Boolean> = _isSearchingLiveListener.asStateFlow()
+
+    private val _liveCountdownSec = MutableStateFlow(0)
+    val liveCountdownSec: StateFlow<Int> = _liveCountdownSec.asStateFlow()
+
+    private val _matchedListenerNavigation = MutableStateFlow<MatchedListenerNavTarget?>(null)
+    val matchedListenerNavigation: StateFlow<MatchedListenerNavTarget?> = _matchedListenerNavigation.asStateFlow()
+
+    private val _fallbackToHostAiSignal = MutableStateFlow<String?>(null)
+    val fallbackToHostAiSignal: StateFlow<String?> = _fallbackToHostAiSignal.asStateFlow()
+
+    private var liveMatchObserveJob: Job? = null
+    private var liveMatchCountdownJob: Job? = null
+
+    private val markedSeenMessageIds = mutableSetOf<String>()
+
+    private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Stream error", rootError)
+                emit(UiState.Error(rootError.localizedMessage ?: "Data load error"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = initial
+            )
+
+    val myPublicProfile: StateFlow<UiState<UserPublicProfile?>> =
+        repository.observePublicProfile(currentUserId).toUiStateFlow()
+
+    val myPrivateInfo: StateFlow<UiState<UserPrivateInfo?>> =
+        repository.observePrivateInfo(currentUserId).toUiStateFlow()
+
+    val privateChats: StateFlow<UiState<List<PrivateChat>>> =
+        repository.observeMyPrivateChats().toUiStateFlow()
+
+    val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
+        repository.observeChatRequests().toUiStateFlow()
+
+    val activeStories: StateFlow<UiState<List<StoryItem>>> =
+        repository.observeActiveStories().toUiStateFlow(UiState.Success(emptyList()))
+
+    val confessions: StateFlow<UiState<List<DilKiBaatPost>>> =
+        repository.observeConfessions().toUiStateFlow()
+
+    val notificationsList: StateFlow<UiState<List<UserNotificationItem>>> =
+        repository.observeAllNotifications().toUiStateFlow(UiState.Success(emptyList()))
+
+    val onlineListeners: StateFlow<List<UserPublicProfile>> =
+        repository.observeOnlineListeners()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+
+    val myRewardClaims: StateFlow<List<RewardClaim>> =
+        repository.observeMyRewardClaims()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+
+    val myDilKiBaatLikes: StateFlow<Long> = confessions
+        .map { state ->
+            (state as? UiState.Success)?.data
+                ?.filter { it.authorId == currentUserId }
+                ?.sumOf { it.heartUserIds.size.toLong() }
+                ?: 0L
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0L
+        )
+
+    val estimatedRewardBalance: StateFlow<Long> = combine(myPublicProfile, myDilKiBaatLikes) { profState, likes ->
+        val sessions = (profState as? UiState.Success)?.data?.listenerSessionsCount ?: 0L
+        val sessionRs = sessions * 2L
+        val milestoneRs = (likes / 1000L) * 100L
+        sessionRs + milestoneRs
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = 0L
+    )
+
+    val waitingListenerRequests: StateFlow<List<LiveListenerRequest>> =
+        combine(
+            repository.observeWaitingListenerRequests().catch { emit(emptyList()) },
+            myPublicProfile
+        ) { requests, profState ->
+            val profile = (profState as? UiState.Success)?.data
+            if (profile == null || !profile.listenerMode || profile.listenerStatus == "BUSY") {
+                emptyList()
+            } else {
+                val myTopics = profile.listenerTopics
+                if (myTopics.isEmpty()) requests
+                else {
+                    val matched = requests.filter { it.mood in myTopics }
+                    if (matched.isNotEmpty()) matched else requests
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val unreadNotificationCount: StateFlow<Int> = notificationsList
+        .map { state -> (state as? UiState.Success)?.data?.count { !it.isRead } ?: 0 }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0
+        )
+
+    val unreadChatIds: StateFlow<Set<String>> = combine(
+        privateChats,
+        chatReadTimestamps,
+        myPrivateInfo
+    ) { chatsState, readMap, privState ->
+        val blocked = (privState as? UiState.Success)?.data?.blockedUserIds.orEmpty().toSet()
+        val chats = (chatsState as? UiState.Success)?.data.orEmpty()
+        chats.mapNotNull { chat ->
+            val friendId = if (chat.user1Id == currentUserId) chat.user2Id else chat.user1Id
+            val isIncoming = friendId !in blocked &&
+                chat.lastSenderId.isNotBlank() &&
+                chat.lastSenderId != currentUserId &&
+                chat.lastMessage.isNotBlank()
+            if (!isIncoming) return@mapNotNull null
+            val msgMs = chat.updatedAt?.toDate()?.time ?: chat.createdAt?.toDate()?.time ?: 0L
+            val readMs = readMap[chat.id] ?: 0L
+            if (msgMs > readMs) chat.id else null
+        }.toSet()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = emptySet()
+    )
+
+    val globalNotice: StateFlow<GlobalNotice?> = repository.observeGlobalNotice()
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = null
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val ownerEscalations: StateFlow<List<OwnerEscalationNotification>> = myPublicProfile
+        .flatMapLatest {
+            if (isOwner) repository.observeOwnerEscalations() else flowOf(emptyList())
+        }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allUsersForOwner: StateFlow<List<UserPublicProfile>> = myPublicProfile
+        .flatMapLatest {
+            if (isOwner) repository.observeAllUsersForOwner() else flowOf(emptyList())
+        }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allRewardClaimsForOwner: StateFlow<List<RewardClaim>> = myPublicProfile
+        .flatMapLatest {
+            if (isOwner) repository.observeAllRewardClaimsForOwner() else flowOf(emptyList())
+        }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val myHostThread: StateFlow<UiState<HostChatThread?>> =
+        repository.observeHostThread(currentUserId).toUiStateFlow()
+
+    val myHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
+        combine(
+            repository.observeHostMessages(currentUserId)
+                .map<List<HostChatMessage>, UiState<List<HostChatMessage>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                },
+            _optimisticHostMessages
+        ) { serverState, optimistic ->
+            when (serverState) {
+                is UiState.Success -> {
+                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val pending = optimistic.filter { it.id !in serverIds }
+                    UiState.Success(serverState.data + pending)
+                }
+                else -> {
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    val allHostThreads: StateFlow<UiState<List<HostChatThread>>> =
+        repository.observeAllHostThreads()
+            .map<List<HostChatThread>, UiState<List<HostChatThread>>> { UiState.Success(it) }
+            .catch { err ->
+                Log.w(TAG, "allHostThreads error: ${err.message}", err)
+                emit(UiState.Success(emptyList()))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeRoomMessages: StateFlow<UiState<List<RoomMessage>>> =
+        combine(
+            _activeRoomId.flatMapLatest { roomId ->
+                if (roomId == null) flowOf<UiState<List<RoomMessage>>>(UiState.Success(emptyList()))
+                else repository.observeRoomMessages(roomId)
+                    .map<List<RoomMessage>, UiState<List<RoomMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                    }
+            },
+            _activeRoomId,
+            _optimisticRoomMessages
+        ) { serverState, roomId, optimisticMap ->
+            val optimistic = if (roomId != null) optimisticMap[roomId].orEmpty() else emptyList()
+            when (serverState) {
+                is UiState.Success -> {
+                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val pending = optimistic.filter { it.id !in serverIds }
+                    UiState.Success(serverState.data + pending)
+                }
+                else -> {
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activePrivateMessages: StateFlow<UiState<List<PrivateMessage>>> =
+        combine(
+            _activePrivateChatId.flatMapLatest { chatId ->
+                if (chatId == null) flowOf<UiState<List<PrivateMessage>>>(UiState.Success(emptyList()))
+                else repository.observePrivateMessages(chatId)
+                    .map<List<PrivateMessage>, UiState<List<PrivateMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                    }
+            },
+            _activePrivateChatId,
+            _optimisticPrivateMessages
+        ) { serverState, chatId, optimisticMap ->
+            val optimistic = if (chatId != null) optimisticMap[chatId].orEmpty() else emptyList()
+            when (serverState) {
+                is UiState.Success -> {
+                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val pending = optimistic.filter { it.id !in serverIds }
+                    UiState.Success(serverState.data + pending)
+                }
+                else -> {
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectedHostThread: StateFlow<UiState<HostChatThread?>> =
+        _selectedHostUserId.flatMapLatest { targetUid ->
+            if (targetUid == null) flowOf<UiState<HostChatThread?>>(UiState.Success(null))
+            else repository.observeHostThread(targetUid)
+                .map<HostChatThread?, UiState<HostChatThread?>> { UiState.Success(it) }
+                .catch { err ->
+                    Log.w(TAG, "selectedHostThread error: ${err.message}", err)
+                    emit(UiState.Success(null))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectedHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
+        _selectedHostUserId.flatMapLatest { targetUid ->
+            if (targetUid == null) flowOf<UiState<List<HostChatMessage>>>(UiState.Success(emptyList()))
+            else repository.observeHostMessages(targetUid)
+                .map<List<HostChatMessage>, UiState<List<HostChatMessage>>> { UiState.Success(it) }
+                .catch { err ->
+                    Log.w(TAG, "selectedHostMessages error: ${err.message}", err)
+                    emit(UiState.Success(emptyList()))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
+
+    init {
+        runBootstrapCheck()
+        if (!isGuestMode && appContext != null) {
+            startRealTimeNotificationObservers(appContext.applicationContext)
+        }
+    }
 
     fun deleteMessageForMe(messageId: String) {
         _locallyDeletedMessageIds.value = _locallyDeletedMessageIds.value + messageId
@@ -204,24 +592,11 @@ class MeraSukoonViewModel(
         }
     }
 
-    private var humanFallbackJob: Job? = null
-
-    private val themePrefs: ThemePreferences? = appContext?.let { ThemePreferences(it.applicationContext) }
-    private val _chatReadTimestamps = MutableStateFlow(themePrefs?.loadChatReadTimestamps(currentUserId).orEmpty())
-    val chatReadTimestamps: StateFlow<Map<String, Long>> = _chatReadTimestamps.asStateFlow()
-
     fun markChatRead(chatId: String, timestampMs: Long = System.currentTimeMillis()) {
         if (chatId.isBlank()) return
         val prefs = themePrefs ?: return
         prefs.markChatRead(currentUserId, chatId, timestampMs)
         _chatReadTimestamps.value = prefs.chatReadTimestamps.value
-    }
-
-    init {
-        runBootstrapCheck()
-        if (!isGuestMode && appContext != null) {
-            startRealTimeNotificationObservers(appContext.applicationContext)
-        }
     }
 
     fun setAppInForeground(inForeground: Boolean) {
@@ -408,224 +783,6 @@ class MeraSukoonViewModel(
         }
         return null
     }
-
-    private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
-        map<T, UiState<T>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Stream error", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "Data load error"))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = initial
-            )
-
-    val myPublicProfile: StateFlow<UiState<UserPublicProfile?>> =
-        repository.observePublicProfile(currentUserId).toUiStateFlow()
-
-    val myPrivateInfo: StateFlow<UiState<UserPrivateInfo?>> =
-        repository.observePrivateInfo(currentUserId).toUiStateFlow()
-
-    val privateChats: StateFlow<UiState<List<PrivateChat>>> =
-        repository.observeMyPrivateChats().toUiStateFlow()
-
-    val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
-        repository.observeChatRequests().toUiStateFlow()
-
-    val activeStories: StateFlow<UiState<List<StoryItem>>> =
-        repository.observeActiveStories().toUiStateFlow(UiState.Success(emptyList()))
-
-    val confessions: StateFlow<UiState<List<DilKiBaatPost>>> =
-        repository.observeConfessions().toUiStateFlow()
-
-    val notificationsList: StateFlow<UiState<List<UserNotificationItem>>> =
-        repository.observeAllNotifications().toUiStateFlow(UiState.Success(emptyList()))
-
-    val onlineListeners: StateFlow<List<UserPublicProfile>> =
-        repository.observeOnlineListeners()
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(emptyList())
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = emptyList()
-            )
-
-    val myRewardClaims: StateFlow<List<RewardClaim>> =
-        repository.observeMyRewardClaims()
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(emptyList())
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = emptyList()
-            )
-
-    val myDilKiBaatLikes: StateFlow<Long> = confessions
-        .map { state ->
-            (state as? UiState.Success)?.data
-                ?.filter { it.authorId == currentUserId }
-                ?.sumOf { it.heartUserIds.size.toLong() }
-                ?: 0L
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = 0L
-        )
-
-    val estimatedRewardBalance: StateFlow<Long> = combine(myPublicProfile, myDilKiBaatLikes) { profState, likes ->
-        val sessions = (profState as? UiState.Success)?.data?.listenerSessionsCount ?: 0L
-        val sessionRs = sessions * 2L
-        val milestoneRs = (likes / 1000L) * 100L
-        sessionRs + milestoneRs
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = 0L
-    )
-
-    val waitingListenerRequests: StateFlow<List<LiveListenerRequest>> =
-        combine(
-            repository.observeWaitingListenerRequests().catch { emit(emptyList()) },
-            myPublicProfile
-        ) { requests, profState ->
-            val profile = (profState as? UiState.Success)?.data
-            if (profile == null || !profile.listenerMode || profile.listenerStatus == "BUSY") {
-                emptyList()
-            } else {
-                val myTopics = profile.listenerTopics
-                if (myTopics.isEmpty()) requests
-                else {
-                    val matched = requests.filter { it.mood in myTopics }
-                    if (matched.isNotEmpty()) matched else requests
-                }
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
-
-    private val _selectedListenerMood = MutableStateFlow(LISTENER_MOOD_TOPICS.last())
-    val selectedListenerMood: StateFlow<String> = _selectedListenerMood.asStateFlow()
-
-    private val _activeLiveRequestId = MutableStateFlow<String?>(null)
-    val activeLiveRequestId: StateFlow<String?> = _activeLiveRequestId.asStateFlow()
-
-    private val _isSearchingLiveListener = MutableStateFlow(false)
-    val isSearchingLiveListener: StateFlow<Boolean> = _isSearchingLiveListener.asStateFlow()
-
-    private val _liveCountdownSec = MutableStateFlow(0)
-    val liveCountdownSec: StateFlow<Int> = _liveCountdownSec.asStateFlow()
-
-    private val _matchedListenerNavigation = MutableStateFlow<MatchedListenerNavTarget?>(null)
-    val matchedListenerNavigation: StateFlow<MatchedListenerNavTarget?> = _matchedListenerNavigation.asStateFlow()
-
-    private val _fallbackToHostAiSignal = MutableStateFlow<String?>(null)
-    val fallbackToHostAiSignal: StateFlow<String?> = _fallbackToHostAiSignal.asStateFlow()
-
-    private var liveMatchObserveJob: Job? = null
-    private var liveMatchCountdownJob: Job? = null
-
-    val unreadNotificationCount: StateFlow<Int> = notificationsList
-        .map { state -> (state as? UiState.Success)?.data?.count { !it.isRead } ?: 0 }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = 0
-        )
-
-    val unreadChatIds: StateFlow<Set<String>> = combine(
-        privateChats,
-        chatReadTimestamps,
-        myPrivateInfo
-    ) { chatsState, readMap, privState ->
-        val blocked = (privState as? UiState.Success)?.data?.blockedUserIds.orEmpty().toSet()
-        val chats = (chatsState as? UiState.Success)?.data.orEmpty()
-        chats.mapNotNull { chat ->
-            val friendId = if (chat.user1Id == currentUserId) chat.user2Id else chat.user1Id
-            val isIncoming = friendId !in blocked &&
-                chat.lastSenderId.isNotBlank() &&
-                chat.lastSenderId != currentUserId &&
-                chat.lastMessage.isNotBlank()
-            if (!isIncoming) return@mapNotNull null
-            val msgMs = chat.updatedAt?.toDate()?.time ?: chat.createdAt?.toDate()?.time ?: 0L
-            val readMs = readMap[chat.id] ?: 0L
-            if (msgMs > readMs) chat.id else null
-        }.toSet()
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = emptySet()
-    )
-
-    val globalNotice: StateFlow<GlobalNotice?> = repository.observeGlobalNotice()
-        .catch { err ->
-            if (err is CancellationException) throw err
-            emit(null)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = null
-        )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val ownerEscalations: StateFlow<List<OwnerEscalationNotification>> = myPublicProfile
-        .flatMapLatest {
-            if (isOwner) repository.observeOwnerEscalations() else flowOf(emptyList())
-        }
-        .catch { err ->
-            if (err is CancellationException) throw err
-            emit(emptyList())
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val allUsersForOwner: StateFlow<List<UserPublicProfile>> = myPublicProfile
-        .flatMapLatest {
-            if (isOwner) repository.observeAllUsersForOwner() else flowOf(emptyList())
-        }
-        .catch { err ->
-            if (err is CancellationException) throw err
-            emit(emptyList())
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val allRewardClaimsForOwner: StateFlow<List<RewardClaim>> = myPublicProfile
-        .flatMapLatest {
-            if (isOwner) repository.observeAllRewardClaimsForOwner() else flowOf(emptyList())
-        }
-        .catch { err ->
-            if (err is CancellationException) throw err
-            emit(emptyList())
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
-
     fun markNotificationAsRead(notificationId: String) {
         viewModelScope.launch {
             repository.markNotificationRead(notificationId)
@@ -637,11 +794,6 @@ class MeraSukoonViewModel(
             repository.markAllNotificationsRead()
         }
     }
-
-    private val _optimisticRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
-    private val _optimisticPrivateMessages = MutableStateFlow<Map<String, List<PrivateMessage>>>(emptyMap())
-    private val _optimisticHostMessages = MutableStateFlow<List<HostChatMessage>>(emptyList())
-
     fun connectionStateFor(targetUserId: String): Pair<ConnectionStatus, ChatRequest?> {
         val requests = (chatRequests.value as? UiState.Success)?.data.orEmpty()
         val pairId = repository.pairIdFor(currentUserId, targetUserId)
@@ -668,169 +820,13 @@ class MeraSukoonViewModel(
         )
     }
 
-    val myHostThread: StateFlow<UiState<HostChatThread?>> =
-        repository.observeHostThread(currentUserId).toUiStateFlow()
-
-    val myHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
-        combine(
-            repository.observeHostMessages(currentUserId)
-                .map<List<HostChatMessage>, UiState<List<HostChatMessage>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
-                },
-            _optimisticHostMessages
-        ) { serverState, optimistic ->
-            when (serverState) {
-                is UiState.Success -> {
-                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
-                    val pending = optimistic.filter { it.id !in serverIds }
-                    UiState.Success(serverState.data + pending)
-                }
-                else -> {
-                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
-                }
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
-
-    val allHostThreads: StateFlow<UiState<List<HostChatThread>>> =
-        repository.observeAllHostThreads()
-            .map<List<HostChatThread>, UiState<List<HostChatThread>>> { UiState.Success(it) }
-            .catch { err ->
-                Log.w(TAG, "allHostThreads error: ${err.message}", err)
-                emit(UiState.Success(emptyList()))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = UiState.Loading
-            )
-
-    // Active room observation
-    private val _activeRoomId = MutableStateFlow<String?>(null)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val activeRoomMessages: StateFlow<UiState<List<RoomMessage>>> =
-        combine(
-            _activeRoomId.flatMapLatest { roomId ->
-                if (roomId == null) flowOf<UiState<List<RoomMessage>>>(UiState.Success(emptyList()))
-                else repository.observeRoomMessages(roomId)
-                    .map<List<RoomMessage>, UiState<List<RoomMessage>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
-                    }
-            },
-            _activeRoomId,
-            _optimisticRoomMessages
-        ) { serverState, roomId, optimisticMap ->
-            val optimistic = if (roomId != null) optimisticMap[roomId].orEmpty() else emptyList()
-            when (serverState) {
-                is UiState.Success -> {
-                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
-                    val pending = optimistic.filter { it.id !in serverIds }
-                    UiState.Success(serverState.data + pending)
-                }
-                else -> {
-                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
-                }
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
-
     fun setActiveRoom(roomId: String?) {
         _activeRoomId.value = roomId
     }
 
-    // Active private chat observation
-    private val _activePrivateChatId = MutableStateFlow<String?>(null)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val activePrivateMessages: StateFlow<UiState<List<PrivateMessage>>> =
-        combine(
-            _activePrivateChatId.flatMapLatest { chatId ->
-                if (chatId == null) flowOf<UiState<List<PrivateMessage>>>(UiState.Success(emptyList()))
-                else repository.observePrivateMessages(chatId)
-                    .map<List<PrivateMessage>, UiState<List<PrivateMessage>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
-                    }
-            },
-            _activePrivateChatId,
-            _optimisticPrivateMessages
-        ) { serverState, chatId, optimisticMap ->
-            val optimistic = if (chatId != null) optimisticMap[chatId].orEmpty() else emptyList()
-            when (serverState) {
-                is UiState.Success -> {
-                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
-                    val pending = optimistic.filter { it.id !in serverIds }
-                    UiState.Success(serverState.data + pending)
-                }
-                else -> {
-                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
-                }
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
-
     fun setActivePrivateChat(chatId: String?) {
         _activePrivateChatId.value = chatId
     }
-
-    // Host panel selected user observation
-    private val _selectedHostUserId = MutableStateFlow<String?>(null)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val selectedHostThread: StateFlow<UiState<HostChatThread?>> =
-        _selectedHostUserId.flatMapLatest { targetUid ->
-            if (targetUid == null) flowOf<UiState<HostChatThread?>>(UiState.Success(null))
-            else repository.observeHostThread(targetUid)
-                .map<HostChatThread?, UiState<HostChatThread?>> { UiState.Success(it) }
-                .catch { err ->
-                    Log.w(TAG, "selectedHostThread error: ${err.message}", err)
-                    emit(UiState.Success(null))
-                }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val selectedHostMessages: StateFlow<UiState<List<HostChatMessage>>> =
-        _selectedHostUserId.flatMapLatest { targetUid ->
-            if (targetUid == null) flowOf<UiState<List<HostChatMessage>>>(UiState.Success(emptyList()))
-            else repository.observeHostMessages(targetUid)
-                .map<List<HostChatMessage>, UiState<List<HostChatMessage>>> { UiState.Success(it) }
-                .catch { err ->
-                    Log.w(TAG, "selectedHostMessages error: ${err.message}", err)
-                    emit(UiState.Success(emptyList()))
-                }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
 
     fun setSelectedHostUser(userId: String?) {
         _selectedHostUserId.value = userId
@@ -1197,8 +1193,6 @@ class MeraSukoonViewModel(
             }
         }
     }
-
-    private val markedSeenMessageIds = mutableSetOf<String>()
 
     fun observeFriendProfile(friendId: String): Flow<UserPublicProfile?> =
         repository.observeUserPublicProfile(friendId)
