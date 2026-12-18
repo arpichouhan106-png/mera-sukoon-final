@@ -14,8 +14,10 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
@@ -3409,13 +3411,22 @@ class MeraSukoonRepository(
 
     suspend fun deleteConfession(confessionId: String): Result<Unit> {
         if (isGuestMode || db == null) {
+            val target = guestConfessions.value.firstOrNull { it.id == confessionId }
+            if (target?.rewardClaimed == true) {
+                return Result.failure(IllegalStateException("🏆 Featured Winner post ko delete nahi kiya ja sakta."))
+            }
             guestConfessions.value = guestConfessions.value.filter { it.id != confessionId }
             return Result.success(Unit)
         }
         val path = "confessions/$confessionId"
         return try {
             requireUserId()
-            requireDb().collection("confessions").document(confessionId).delete().await()
+            val ref = requireDb().collection("confessions").document(confessionId)
+            val snap = ref.get().await()
+            if (snap.getBoolean("rewardClaimed") == true) {
+                return Result.failure(IllegalStateException("🏆 Featured Winner post ko delete nahi kiya ja sakta."))
+            }
+            ref.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3623,34 +3634,46 @@ class MeraSukoonRepository(
         if (isGuestMode || db == null) {
             return flowOf(emptyList())
         }
-        return flow {
-            val uid = requireUserId()
-            val path = "notifications/$uid/items"
-            emitAll(
-                requireDb().collection("notifications")
-                    .document(uid)
-                    .collection("items")
-                    .whereEqualTo("isRead", false)
-                    .snapshots()
-                    .map { snap ->
-                        snap.documents.mapNotNull { doc ->
-                            val isRead = doc.getBoolean("isRead") ?: false
-                            val type = doc.getString("type").orEmpty()
-                            if (isRead || type == "CHAT_MESSAGE" || type == "STORY_REPLY") return@mapNotNull null
-                            UserNotificationItem(
-                                id = doc.id,
-                                type = type,
-                                senderUid = doc.getString("senderUid").orEmpty(),
-                                senderName = doc.getString("senderName").orEmpty(),
-                                title = doc.getString("title").orEmpty(),
-                                body = doc.getString("body").orEmpty(),
-                                timestamp = doc.getTimestamp("timestamp"),
-                                isRead = false
-                            )
-                        }
+        return callbackFlow {
+            val uid = effectiveUidOrNull()
+            if (uid.isNullOrBlank()) {
+                trySend(emptyList())
+                close()
+                return@callbackFlow
+            }
+            val registration = requireDb().collection("notifications")
+                .document(uid)
+                .collection("items")
+                .whereEqualTo("isRead", false)
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.EXCLUDE) { snap, error ->
+                    if (error != null) {
+                        Log.w(REPO_TAG, "observeUnreadNotifications error: ${error.message}")
+                        return@addSnapshotListener
                     }
-                    .handleStreamErrors(OperationType.LIST, path, uid)
-            )
+                    val items = snap?.documents.orEmpty().mapNotNull { doc ->
+                        val isRead = doc.getBoolean("isRead") ?: false
+                        val type = doc.getString("type").orEmpty()
+                        val title = doc.getString("title").orEmpty()
+                        if (isRead ||
+                            type == "CHAT_MESSAGE" ||
+                            type == "STORY_REPLY" ||
+                            title.contains("New Message", ignoreCase = true) ||
+                            title.contains("New Story Reply", ignoreCase = true)
+                        ) return@mapNotNull null
+                        UserNotificationItem(
+                            id = doc.id,
+                            type = type,
+                            senderUid = doc.getString("senderUid").orEmpty(),
+                            senderName = doc.getString("senderName").orEmpty(),
+                            title = title,
+                            body = doc.getString("body").orEmpty(),
+                            timestamp = doc.getTimestamp("timestamp"),
+                            isRead = false
+                        )
+                    }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
+                    trySend(items)
+                }
+            awaitClose { registration.remove() }
         }
     }
 
@@ -3658,33 +3681,44 @@ class MeraSukoonRepository(
         if (isGuestMode || db == null) {
             return flowOf(emptyList())
         }
-        return flow {
-            val uid = requireUserId()
-            val path = "notifications/$uid/items"
-            emitAll(
-                requireDb().collection("notifications")
-                    .document(uid)
-                    .collection("items")
-                    .limit(100)
-                    .snapshots()
-                    .map { snap ->
-                        snap.documents.mapNotNull { doc ->
-                            val type = doc.getString("type").orEmpty()
-                            if (type == "CHAT_MESSAGE" || type == "STORY_REPLY") return@mapNotNull null
-                            UserNotificationItem(
-                                id = doc.id,
-                                type = type,
-                                senderUid = doc.getString("senderUid").orEmpty(),
-                                senderName = doc.getString("senderName").orEmpty(),
-                                title = doc.getString("title").orEmpty(),
-                                body = doc.getString("body").orEmpty(),
-                                timestamp = doc.getTimestamp("timestamp"),
-                                isRead = doc.getBoolean("isRead") ?: false
-                            )
-                        }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
+        return callbackFlow {
+            val uid = effectiveUidOrNull()
+            if (uid.isNullOrBlank()) {
+                trySend(emptyList())
+                close()
+                return@callbackFlow
+            }
+            val registration = requireDb().collection("notifications")
+                .document(uid)
+                .collection("items")
+                .limit(100)
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.EXCLUDE) { snap, error ->
+                    if (error != null) {
+                        Log.w(REPO_TAG, "observeAllNotifications error: ${error.message}")
+                        return@addSnapshotListener
                     }
-                    .handleStreamErrors(OperationType.LIST, path, uid)
-            )
+                    val items = snap?.documents.orEmpty().mapNotNull { doc ->
+                        val type = doc.getString("type").orEmpty()
+                        val title = doc.getString("title").orEmpty()
+                        if (type == "CHAT_MESSAGE" ||
+                            type == "STORY_REPLY" ||
+                            title.contains("New Message", ignoreCase = true) ||
+                            title.contains("New Story Reply", ignoreCase = true)
+                        ) return@mapNotNull null
+                        UserNotificationItem(
+                            id = doc.id,
+                            type = type,
+                            senderUid = doc.getString("senderUid").orEmpty(),
+                            senderName = doc.getString("senderName").orEmpty(),
+                            title = title,
+                            body = doc.getString("body").orEmpty(),
+                            timestamp = doc.getTimestamp("timestamp"),
+                            isRead = doc.getBoolean("isRead") ?: false
+                        )
+                    }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
+                    trySend(items)
+                }
+            awaitClose { registration.remove() }
         }
     }
 
@@ -3967,15 +4001,18 @@ class MeraSukoonRepository(
     suspend fun updateListenerSettings(
         listenerMode: Boolean,
         listenerStatus: String,
-        listenerTopics: List<String>
+        listenerTopics: List<String>,
+        listenerLanguages: List<String> = emptyList()
     ): Result<Unit> {
         val cleanStatus = if (listenerStatus == "BUSY") "BUSY" else "ONLINE"
         val cleanTopics = listenerTopics.distinct().take(10)
+        val cleanLanguages = listenerLanguages.distinct().take(5)
         if (isGuestMode || db == null) {
             guestPublicProfile.value = guestPublicProfile.value?.copy(
                 listenerMode = listenerMode,
                 listenerStatus = cleanStatus,
                 listenerTopics = cleanTopics,
+                listenerLanguages = cleanLanguages,
                 updatedAt = Timestamp.now()
             )
             return Result.success(Unit)
@@ -3988,6 +4025,7 @@ class MeraSukoonRepository(
                     "listenerMode" to listenerMode,
                     "listenerStatus" to cleanStatus,
                     "listenerTopics" to cleanTopics,
+                    "listenerLanguages" to cleanLanguages,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -4048,6 +4086,36 @@ class MeraSukoonRepository(
             requireDb().collection("users").document(uid).update(
                 mapOf(
                     "listenerSessionsCount" to FieldValue.increment(delta),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementOwnPaidTalkMinutes(delta: Long = 1L): Result<Unit> {
+        if (delta <= 0L) return Result.success(Unit)
+        if (isGuestMode || db == null) {
+            val cur = guestPublicProfile.value
+            if (cur != null) {
+                guestPublicProfile.value = cur.copy(
+                    paidTalkMinutes = cur.paidTalkMinutes + delta,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "paidTalkMinutes" to FieldValue.increment(delta),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -4135,14 +4203,18 @@ class MeraSukoonRepository(
         upiId: String,
         amount: Long,
         sessionsCount: Long,
-        likesCount: Long
+        likesCount: Long,
+        minWithdrawalRs: Long = MIN_REWARD_WITHDRAWAL_RS,
+        postIds: List<String> = emptyList(),
+        paidTalkMinutes: Long = 0L
     ): Result<String> {
         val cleanUpi = upiId.trim().take(120)
+        val cleanPostIds = postIds.filter { it.isNotBlank() }.distinct().take(50)
         if (cleanUpi.length < 3 || !cleanUpi.contains("@")) {
             return Result.failure(IllegalArgumentException("Pehle apni valid UPI ID save karein."))
         }
-        if (amount < MIN_REWARD_WITHDRAWAL_RS) {
-            return Result.failure(IllegalArgumentException("Minimum withdrawal ₹$MIN_REWARD_WITHDRAWAL_RS hai."))
+        if (amount < minWithdrawalRs) {
+            return Result.failure(IllegalArgumentException("Minimum withdrawal ₹$minWithdrawalRs hai."))
         }
         if (isGuestMode || db == null) {
             val claim = RewardClaim(
@@ -4154,18 +4226,28 @@ class MeraSukoonRepository(
                 amount = amount,
                 sessionsCount = sessionsCount,
                 likesCount = likesCount,
+                listenerRating = myProfile.computedListenerRating(),
+                postIds = cleanPostIds,
+                paidTalkMinutes = paidTalkMinutes,
                 status = "pending",
                 timestamp = Timestamp.now()
             )
             guestRewardClaims.value = listOf(claim) + guestRewardClaims.value
+            if (cleanPostIds.isNotEmpty()) {
+                val idSet = cleanPostIds.toSet()
+                guestConfessions.value = guestConfessions.value.map { post ->
+                    if (post.id in idSet) post.copy(rewardClaimed = true) else post
+                }
+            }
             return Result.success(claim.id)
         }
         val uid = requireUserId()
         val email = (myProfile.email.ifBlank { auth.currentUser?.email.orEmpty() }).take(200)
-        val docRef = requireDb().collection("reward_claims").document()
+        val firestore = requireDb()
+        val docRef = firestore.collection("reward_claims").document()
         val path = docRef.path
         return try {
-            val payload = mapOf(
+            val payload = hashMapOf<String, Any>(
                 "uid" to uid,
                 "username" to myProfile.uniqueId.ifBlank { myProfile.publicDisplayName() }.take(60),
                 "userName" to myProfile.publicDisplayName().take(60),
@@ -4175,10 +4257,19 @@ class MeraSukoonRepository(
                 "sessionsCount" to sessionsCount.coerceAtLeast(0L),
                 "likesCount" to likesCount.coerceAtLeast(0L),
                 "listenerRating" to myProfile.computedListenerRating(),
+                "postIds" to cleanPostIds,
+                "paidTalkMinutes" to paidTalkMinutes.coerceAtLeast(0L),
                 "status" to "pending",
                 "timestamp" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
+            cleanPostIds.forEach { postId ->
+                runCatching {
+                    firestore.collection("confessions").document(postId)
+                        .update("rewardClaimed", true)
+                        .await()
+                }
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -4678,17 +4769,43 @@ class MeraSukoonRepository(
             return Result.failure(IllegalArgumentException("Invalid payout status"))
         }
         if (isGuestMode || db == null) {
+            var postIdsToLock = emptyList<String>()
             guestRewardClaims.value = guestRewardClaims.value.map {
-                if (it.id == claimId) it.copy(status = cleanStatus) else it
+                if (it.id == claimId) {
+                    postIdsToLock = it.postIds
+                    it.copy(status = cleanStatus)
+                } else it
+            }
+            if (cleanStatus == "paid" && postIdsToLock.isNotEmpty()) {
+                val idSet = postIdsToLock.toSet()
+                guestConfessions.value = guestConfessions.value.map { post ->
+                    if (post.id in idSet) post.copy(rewardClaimed = true) else post
+                }
             }
             return Result.success(Unit)
         }
         val path = "reward_claims/$claimId"
         return try {
             requireUserId()
-            requireDb().collection("reward_claims").document(claimId)
-                .update("status", cleanStatus)
-                .await()
+            val firestore = requireDb()
+            val claimRef = firestore.collection("reward_claims").document(claimId)
+            claimRef.update("status", cleanStatus).await()
+            if (cleanStatus == "paid") {
+                runCatching {
+                    val claimSnap = claimRef.get().await()
+                    val claimedPostIds = (claimSnap.get("postIds") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty()
+                    claimedPostIds.forEach { postId ->
+                        runCatching {
+                            firestore.collection("confessions").document(postId)
+                                .update("rewardClaimed", true)
+                                .await()
+                        }
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4696,6 +4813,34 @@ class MeraSukoonRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    fun observeRewardsConfig(): Flow<RewardsConfig> {
+        if (isGuestMode || db == null) return flowOf(RewardsConfig())
+        return requireDb().collection("app_config").document("rewards")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) RewardsConfig()
+                else {
+                    val likeGoal = (snap.getLong("likeGoalPerPost") ?: DEFAULT_LIKE_GOAL_PER_POST).coerceAtLeast(1L)
+                    val postReward = (snap.getDouble("postRewardRs") ?: snap.getLong("postRewardRs")?.toDouble() ?: DEFAULT_POST_REWARD_RS).coerceAtLeast(0.0)
+                    val talkRate = (snap.getDouble("talkRatePerMinRs") ?: snap.getLong("talkRatePerMinRs")?.toDouble() ?: DEFAULT_TALK_RATE_PER_MIN_RS).coerceAtLeast(0.0)
+                    val minWithdraw = (snap.getLong("minWithdrawalRs") ?: MIN_REWARD_WITHDRAWAL_RS).coerceAtLeast(1L)
+                    val freeIntro = (snap.getLong("freeIntroMinutes") ?: DEFAULT_FREE_INTRO_MINUTES).coerceAtLeast(0L)
+                    RewardsConfig(
+                        likeGoalPerPost = likeGoal,
+                        postRewardRs = postReward,
+                        talkRatePerMinRs = talkRate,
+                        minWithdrawalRs = minWithdraw,
+                        freeIntroMinutes = freeIntro
+                    )
+                }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeRewardsConfig warning: ${err.message}")
+                emit(RewardsConfig())
+            }
     }
 
     fun observeGlobalNotice(): Flow<GlobalNotice?> {

@@ -12,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -27,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -40,7 +38,6 @@ import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
-import com.example.ui.stories.AlbumCoverArt
 import com.example.ui.stories.MusicLyricFontStyle
 import com.example.ui.stories.StoryAudioPlayerController
 
@@ -383,7 +380,8 @@ private fun ConfessionCard(
 ) {
     val isGold = post.isGoldHighlighted()
     val isAuthor = post.authorId.isNotBlank() && post.authorId == currentUid
-    val canDelete = post.authorId == currentUid
+    val isFeaturedWinner = post.rewardClaimed
+    val canDelete = isAuthor && !isFeaturedWinner
 
     val theme = remember(post.bgThemeId, post.customImageBase64) {
         if (post.bgThemeId.isBlank() && post.customImageBase64.isNullOrBlank()) {
@@ -489,7 +487,21 @@ private fun ConfessionCard(
                             }
                         }
 
-                        if (isGold) {
+                        if (isFeaturedWinner) {
+                            Surface(
+                                color = Color(0xFFFFB300),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("featured_winner_badge_${post.id}")
+                            ) {
+                                Text(
+                                    text = "🏆 Featured Winner",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black
+                                )
+                            }
+                        } else if (isGold) {
                             Surface(color = Color(0xFFFFB300), shape = RoundedCornerShape(10.dp)) {
                                 Text(
                                     text = "✨ Gold Pin",
@@ -552,45 +564,11 @@ private fun ConfessionCard(
                     }
                 }
 
-                // Bottom Footer: Song Ticker + Reactions & Gold Pin
+                // Bottom Footer: Reactions & Gold Pin (no song bar / cover strip)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (post.hasMusic()) {
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.38f),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AlbumCoverArt(coverUrl = post.musicCoverUrl, size = 26.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF80CBC4), modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = buildString {
-                                        append(post.musicTitle?.takeIf { it.isNotBlank() } ?: "Sukoon Melody")
-                                        if (!post.musicArtist.isNullOrBlank()) {
-                                            append(" • ")
-                                            append(post.musicArtist)
-                                        }
-                                    },
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

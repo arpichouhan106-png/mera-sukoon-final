@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ChatRequest
+import com.example.data.OwnerEscalationNotification
 import com.example.data.UiState
 import com.example.data.UserNotificationItem
 import com.example.data.UserPublicProfile
@@ -105,7 +107,12 @@ private fun visualMetaForType(type: String): NotificationVisualMeta {
         "FOLLOW_REQUEST", "NEW_FOLLOWER" -> NotificationVisualMeta(
             icon = Icons.Default.PersonAdd,
             badgeColor = Color(0xFF3949AB),
-            categoryLabel = "Follow Request"
+            categoryLabel = "Follow Alert"
+        )
+        "UNFOLLOWED" -> NotificationVisualMeta(
+            icon = Icons.Default.PersonRemove,
+            badgeColor = Color(0xFF78909C),
+            categoryLabel = "Unfollow"
         )
         else -> NotificationVisualMeta(
             icon = Icons.Default.Notifications,
@@ -136,18 +143,25 @@ fun NotificationsScreen(
     notificationsState: UiState<List<UserNotificationItem>>,
     unreadCount: Int,
     incomingRequests: List<ChatRequest> = emptyList(),
+    ownerEscalations: List<OwnerEscalationNotification> = emptyList(),
     onFetchUserProfile: (String, (UserPublicProfile?) -> Unit) -> Unit = { _, _ -> },
     onAcceptRequest: (ChatRequest) -> Unit = {},
     onRejectRequest: (ChatRequest) -> Unit = {},
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
+    onMarkEscalationRead: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf(NotificationFilter.ALL) }
     val resolvedProfiles = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
     val rawNotifications = (notificationsState as? UiState.Success)?.data.orEmpty()
-        .filter { it.type != "CHAT_MESSAGE" && it.type != "STORY_REPLY" }
+        .filter {
+            it.type != "CHAT_MESSAGE" &&
+                it.type != "STORY_REPLY" &&
+                !it.title.contains("New Message", ignoreCase = true) &&
+                !it.title.contains("New Story Reply", ignoreCase = true)
+        }
 
     LaunchedEffect(incomingRequests, rawNotifications) {
         val uids = (incomingRequests.map { it.requesterId } + rawNotifications.map { it.senderUid })
@@ -185,7 +199,8 @@ fun NotificationsScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        val totalAttention = unreadCount + incomingRequests.size
+                        val unreadEscCount = ownerEscalations.count { !it.isRead }
+                        val totalAttention = unreadCount + incomingRequests.size + unreadEscCount
                         if (totalAttention > 0) {
                             Text(
                                 text = "$totalAttention active notification${if (totalAttention == 1) "" else "s"}",
@@ -281,11 +296,15 @@ fun NotificationsScreen(
                         selectedFilter == NotificationFilter.REQUESTS
                     val visibleRequests = if (showPendingRequests) incomingRequests else emptyList()
 
+                    val visibleEscalations = if (selectedFilter == NotificationFilter.ALL) ownerEscalations else emptyList()
+
                     val filteredNotifs = remember(rawNotifications, selectedFilter) {
                         when (selectedFilter) {
                             NotificationFilter.ALL -> rawNotifications
                             NotificationFilter.REQUESTS -> rawNotifications.filter {
-                                it.type == "FOLLOW_REQUEST" || it.type == "NEW_FOLLOWER"
+                                it.type == "FOLLOW_REQUEST" ||
+                                    it.type == "NEW_FOLLOWER" ||
+                                    it.type == "UNFOLLOWED"
                             }
                             NotificationFilter.STORY_LIKES -> rawNotifications.filter {
                                 it.type == "STORY_LIKE"
@@ -296,7 +315,7 @@ fun NotificationsScreen(
                         }
                     }
 
-                    if (visibleRequests.isEmpty() && filteredNotifs.isEmpty()) {
+                    if (visibleRequests.isEmpty() && visibleEscalations.isEmpty() && filteredNotifs.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -433,6 +452,79 @@ fun NotificationsScreen(
                                                     Spacer(modifier = Modifier.width(4.dp))
                                                     Text("✕ Reject", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (visibleEscalations.isNotEmpty()) {
+                                item(key = "header_owner_escalations") {
+                                    Text(
+                                        text = "Owner Escalations (${visibleEscalations.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                    )
+                                }
+                                items(visibleEscalations, key = { "esc_${it.id}" }) { esc ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (!esc.isRead) {
+                                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                        },
+                                        border = if (!esc.isRead) {
+                                            BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
+                                        } else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                if (!esc.isRead && esc.id.isNotBlank()) {
+                                                    onMarkEscalationRead(esc.id)
+                                                }
+                                            }
+                                            .testTag("owner_escalation_item_${esc.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Notifications,
+                                                        contentDescription = "Owner Escalation",
+                                                        tint = MaterialTheme.colorScheme.onTertiary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = esc.title.ifBlank { "🔔 Priority Escalation" },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = if (!esc.isRead) FontWeight.Bold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = esc.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }

@@ -1253,7 +1253,10 @@ fun getReelsLyricLines(title: String, artist: String, @Suppress("UNUSED_PARAMETE
         "“$cleanTitle” — $cleanArtist",
         "Dil ke sabse kareeb yeh lamha...",
         "Khamoshiyan bhi gungunane lagin",
-        "Har saans mein tera hi sukoon..."
+        "Har saans mein tera hi sukoon...",
+        "Chaandni si bikhri hai yeh raat",
+        "Yaadon ke darmiyaan ek halki si muskaan",
+        "Bas yahi pal tham jaaye yahin..."
     )
 }
 
@@ -1311,24 +1314,69 @@ fun InstagramFullTrimmerOverlay(
     val lyricLines = remember(target.title, target.artist, resolvedTotalDurationMs) {
         getReelsLyricLines(target.title, target.artist, 0L, resolvedTotalDurationMs)
     }
-    val activeLyricIdx = ((displayPlaybackMs.toFloat() / resolvedTotalDurationMs.coerceAtLeast(1L).toFloat()) * lyricLines.size)
+
+    var manualLyricOverrideIdx by remember(target.id) { mutableStateOf<Int?>(null) }
+    var lastUserLyricScrollMs by remember(target.id) { mutableLongStateOf(0L) }
+    var synthClockMs by remember(target.id) { mutableLongStateOf(0L) }
+
+    val activeClipSpanMs = (endMs - safeStartMs).coerceAtLeast(5_000L)
+    val effectivePlayheadInClip = (displayPlaybackMs - safeStartMs).coerceIn(0L, activeClipSpanMs)
+    val playbackProgressInClip = if (isPlaying && !waveformListState.isScrollInProgress && effectivePlayheadInClip == 0L) {
+        ((synthClockMs % activeClipSpanMs).toFloat() / activeClipSpanMs.toFloat()).coerceIn(0f, 1f)
+    } else if (waveformListState.isScrollInProgress) {
+        (safeStartMs.toFloat() / maxStartMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    } else {
+        (effectivePlayheadInClip.toFloat() / activeClipSpanMs.toFloat()).coerceIn(0f, 1f)
+    }
+    val karaokeLyricIdx = (playbackProgressInClip * lyricLines.size)
         .toInt()
         .coerceIn(0, lyricLines.lastIndex)
+    val activeLyricIdx = manualLyricOverrideIdx?.coerceIn(0, lyricLines.lastIndex) ?: karaokeLyricIdx
 
-    LaunchedEffect(activeLyricIdx, showLyrics) {
-        if (showLyrics && selectedStyle != ReelsLyricStyle.NONE) {
-            lyricListState.animateScrollToItem(activeLyricIdx)
+    // When the user manually scrolls the lyrics list with their finger, pause auto-scroll briefly
+    LaunchedEffect(lyricListState.isScrollInProgress) {
+        if (lyricListState.isScrollInProgress) {
+            lastUserLyricScrollMs = System.currentTimeMillis()
+        } else if (lastUserLyricScrollMs > 0L) {
+            lastUserLyricScrollMs = System.currentTimeMillis()
+            val centerIdx = lyricListState.firstVisibleItemIndex.coerceIn(0, lyricLines.lastIndex)
+            manualLyricOverrideIdx = centerIdx
+        }
+    }
+
+    // Resume karaoke sync immediately when user scrubs the waveform
+    LaunchedEffect(waveformListState.isScrollInProgress) {
+        if (waveformListState.isScrollInProgress) {
+            manualLyricOverrideIdx = null
+            lastUserLyricScrollMs = 0L
+        }
+    }
+
+    // Auto-scroll lyrics smoothly in real time during playback or waveform scrubbing
+    LaunchedEffect(karaokeLyricIdx, showLyrics, selectedStyle, waveformListState.isScrollInProgress) {
+        if (!showLyrics || selectedStyle == ReelsLyricStyle.NONE) return@LaunchedEffect
+        if (lyricListState.isScrollInProgress) return@LaunchedEffect
+        val userRecentlyScrolled = lastUserLyricScrollMs > 0L &&
+            (System.currentTimeMillis() - lastUserLyricScrollMs) < 2_500L &&
+            !waveformListState.isScrollInProgress
+        if (!userRecentlyScrolled) {
+            manualLyricOverrideIdx = null
+            runCatching { lyricListState.animateScrollToItem(karaokeLyricIdx) }
         }
     }
 
     LaunchedEffect(target.id, isPlaying, waveformListState.isScrollInProgress, safeStartMs, endMs) {
         if (waveformListState.isScrollInProgress) {
             currentPlaybackMs = safeStartMs
+            synthClockMs = 0L
         } else if (isPlaying) {
+            val startedAtMs = System.currentTimeMillis()
+            val baseSynthMs = synthClockMs
             while (isActive) {
                 val pos = audioController.getCurrentPositionMs()
                 currentPlaybackMs = if (pos in safeStartMs..endMs) pos else safeStartMs
-                delay(120L)
+                synthClockMs = baseSynthMs + (System.currentTimeMillis() - startedAtMs)
+                delay(80L)
             }
         }
     }
@@ -1551,24 +1599,34 @@ fun InstagramFullTrimmerOverlay(
                             ) {
                                 LazyColumn(
                                     state = lyricListState,
-                                    userScrollEnabled = false,
+                                    userScrollEnabled = true,
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = PaddingValues(vertical = 46.dp),
+                                    contentPadding = PaddingValues(vertical = 72.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
+                                        .testTag("reels_karaoke_lyrics_list")
                                 ) {
                                     items(count = lyricLines.size) { idx ->
                                         val isCurrentLine = idx == activeLyricIdx
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = if (isCurrentLine && selectedStyle == ReelsLyricStyle.HIGHLIGHT_BOX) {
-                                                Color.White.copy(alpha = 0.20f)
+                                                Color.White.copy(alpha = 0.22f)
                                             } else {
                                                 Color.Transparent
                                             },
-                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                            modifier = Modifier
+                                                .padding(horizontal = 6.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    manualLyricOverrideIdx = idx
+                                                    lastUserLyricScrollMs = System.currentTimeMillis()
+                                                    scope.launch {
+                                                        runCatching { lyricListState.animateScrollToItem(idx) }
+                                                    }
+                                                }
                                         ) {
                                             Text(
                                                 text = lyricLines[idx],
@@ -1598,7 +1656,7 @@ fun InstagramFullTrimmerOverlay(
                                                         fontWeight = FontWeight.Normal
                                                     )
                                                 },
-                                                color = if (isCurrentLine) Color.White else Color.White.copy(alpha = 0.36f),
+                                                color = if (isCurrentLine) Color.White else Color.White.copy(alpha = 0.45f),
                                                 textAlign = TextAlign.Center,
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                             )

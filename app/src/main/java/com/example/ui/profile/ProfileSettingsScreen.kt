@@ -2,6 +2,7 @@ package com.example.ui.profile
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,10 +40,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -54,7 +53,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,8 +69,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LISTENER_LANGUAGE_OPTIONS
 import com.example.data.LISTENER_MOOD_TOPICS
-import com.example.data.MIN_REWARD_WITHDRAWAL_RS
 import com.example.data.RewardClaim
 import com.example.data.SavedAccount
 import com.example.data.UserPublicProfile
@@ -101,7 +99,7 @@ fun ProfileSettingsScreen(
     myDilKiBaatLikes: Long = 0L,
     estimatedRewardBalance: Long = 0L,
     myRewardClaims: List<RewardClaim> = emptyList(),
-    onSaveListenerSettings: (listenerMode: Boolean, listenerStatus: String, listenerTopics: List<String>) -> Unit = { _, _, _ -> },
+    onSaveListenerSettings: (listenerMode: Boolean, listenerStatus: String, listenerTopics: List<String>, listenerLanguages: List<String>) -> Unit = { _, _, _, _ -> },
     onSaveUpiId: (String) -> Unit = {},
     onWithdrawToUpi: (String) -> Unit = {},
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
@@ -134,7 +132,8 @@ fun ProfileSettingsScreen(
     onUnlockExtraPostsReward: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onBack: () -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenEarningsWallet: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -548,17 +547,12 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-                // All-in-One Listener Mode, Conversation Style & Earnings Wallet Card
+                // All-in-One Listener Mode & Conversation Style Card
                 ListenerWalletCard(
                     profile = profile,
                     isGuestMode = isGuestMode,
-                    myDilKiBaatLikes = myDilKiBaatLikes,
-                    estimatedRewardBalance = estimatedRewardBalance,
-                    myRewardClaims = myRewardClaims,
                     onRequireSignIn = { showGuestGoogleDialog = true },
                     onSaveListenerSettings = onSaveListenerSettings,
-                    onSaveUpiId = onSaveUpiId,
-                    onWithdrawToUpi = onWithdrawToUpi,
                     onShareListenerLink = {
                         val handle = profile?.uniqueId?.ifBlank { profile.nickname } ?: "@merasukoon"
                         val shareText = "Mere saath Mera Sukoon par dil ki baatein karein! 🎧✨\nMeri Live Listener ID search karein: $handle"
@@ -569,6 +563,55 @@ fun ProfileSettingsScreen(
                         context.startActivity(Intent.createChooser(shareIntent, "Share Listener Link"))
                     }
                 )
+
+                // Sleek Full-Width Action Card to open dedicated full-screen Earnings & UPI Wallet page
+                val ratingVal = profile?.computedListenerRating() ?: 0.0
+                val ratingCnt = profile?.ratingCount ?: 0L
+                val ratingBadge = if (ratingCnt > 0L) {
+                    "${String.format(Locale.US, "%.1f", ratingVal)} ★"
+                } else {
+                    "New ★"
+                }
+                Card(
+                    onClick = onOpenEarningsWallet,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_earnings_wallet_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "💰 My Earnings, Listener Stats & UPI Wallet ➔",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            val talkMins = profile?.paidTalkMinutes ?: 0L
+                            Text(
+                                text = "₹$estimatedRewardBalance • $ratingBadge • $talkMins Min • $myDilKiBaatLikes 🪙",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -579,42 +622,14 @@ fun ProfileSettingsScreen(
 private fun ListenerWalletCard(
     profile: UserPublicProfile?,
     isGuestMode: Boolean,
-    myDilKiBaatLikes: Long,
-    estimatedRewardBalance: Long,
-    myRewardClaims: List<RewardClaim>,
     onRequireSignIn: () -> Unit,
-    onSaveListenerSettings: (listenerMode: Boolean, listenerStatus: String, listenerTopics: List<String>) -> Unit,
-    onSaveUpiId: (String) -> Unit,
-    onWithdrawToUpi: (String) -> Unit,
+    onSaveListenerSettings: (listenerMode: Boolean, listenerStatus: String, listenerTopics: List<String>, listenerLanguages: List<String>) -> Unit,
     onShareListenerLink: () -> Unit
 ) {
     val isListenerMode = profile?.listenerMode == true
     val listenerStatus = profile?.listenerStatus?.ifBlank { "ONLINE" } ?: "ONLINE"
     val selectedTopics = profile?.listenerTopics.orEmpty()
-    val rating = profile?.computedListenerRating() ?: 0.0
-    val ratingCount = profile?.ratingCount ?: 0L
-    val sessionsCount = profile?.listenerSessionsCount ?: 0L
-
-    var upiInput by remember(profile?.upiId) { mutableStateOf(profile?.upiId.orEmpty()) }
-    LaunchedEffect(profile?.upiId) {
-        val saved = profile?.upiId.orEmpty()
-        if (saved.isNotBlank() && upiInput.isBlank()) {
-            upiInput = saved
-        }
-    }
-
-    val effectiveUpi = upiInput.trim().ifBlank { profile?.upiId.orEmpty().trim() }
-    val ratingText = if (ratingCount > 0L) {
-        "${String.format(Locale.US, "%.1f", rating)} ★"
-    } else {
-        "New ★"
-    }
-    val hasQualityEligibility = (ratingCount > 0L && rating >= 4.0) || myDilKiBaatLikes >= 1000L
-    val canWithdraw = !isGuestMode &&
-        estimatedRewardBalance >= MIN_REWARD_WITHDRAWAL_RS &&
-        hasQualityEligibility &&
-        effectiveUpi.contains("@") &&
-        effectiveUpi.length >= 3
+    val selectedLanguages = profile?.listenerLanguages.orEmpty()
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -637,7 +652,7 @@ private fun ListenerWalletCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "🎧 Listener Mode & 💰 Earnings Wallet",
+                        text = "🎧 Listener Mode & Styles",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -654,7 +669,7 @@ private fun ListenerWalletCard(
                         if (isGuestMode) {
                             onRequireSignIn()
                         } else {
-                            onSaveListenerSettings(enabled, listenerStatus, selectedTopics)
+                            onSaveListenerSettings(enabled, listenerStatus, selectedTopics, selectedLanguages)
                         }
                     },
                     modifier = Modifier.testTag("listener_mode_switch")
@@ -670,7 +685,7 @@ private fun ListenerWalletCard(
                     FilterChip(
                         selected = listenerStatus == "ONLINE",
                         onClick = {
-                            onSaveListenerSettings(true, "ONLINE", selectedTopics)
+                            onSaveListenerSettings(true, "ONLINE", selectedTopics, selectedLanguages)
                         },
                         label = { Text("🟢 Online", fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier
@@ -680,13 +695,56 @@ private fun ListenerWalletCard(
                     FilterChip(
                         selected = listenerStatus == "BUSY",
                         onClick = {
-                            onSaveListenerSettings(true, "BUSY", selectedTopics)
+                            onSaveListenerSettings(true, "BUSY", selectedTopics, selectedLanguages)
                         },
                         label = { Text("🟠 Busy", fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("listener_status_busy")
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Preferred Language (🗣️ Baat karne ki Bhasha):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LISTENER_LANGUAGE_OPTIONS.forEach { lang ->
+                            val isSelected = lang in selectedLanguages
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    if (isGuestMode) {
+                                        onRequireSignIn()
+                                    } else {
+                                        val updatedLangs = if (isSelected) {
+                                            selectedLanguages - lang
+                                        } else {
+                                            selectedLanguages + lang
+                                        }
+                                        onSaveListenerSettings(true, listenerStatus, selectedTopics, updatedLangs)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = lang,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("listener_lang_chip_${lang.hashCode()}")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -715,7 +773,7 @@ private fun ListenerWalletCard(
                                     } else {
                                         selectedTopics + topic
                                     }
-                                    onSaveListenerSettings(isListenerMode, listenerStatus, updated)
+                                    onSaveListenerSettings(isListenerMode, listenerStatus, updated, selectedLanguages)
                                 }
                             },
                             label = {
@@ -749,235 +807,6 @@ private fun ListenerWalletCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Share My Listener Link 🚀", fontWeight = FontWeight.Bold)
             }
-
-            HorizontalDivider()
-
-            Text(
-                text = "Live Earnings & Stats Dashboard",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatMiniCard(
-                    label = "Listener Rating",
-                    value = ratingText,
-                    sub = "$ratingCount reviews",
-                    modifier = Modifier.weight(1f)
-                )
-                StatMiniCard(
-                    label = "Ad Sessions",
-                    value = "$sessionsCount",
-                    sub = "₹2 / session",
-                    modifier = Modifier.weight(1f)
-                )
-                StatMiniCard(
-                    label = "Dil Ki Baat",
-                    value = "$myDilKiBaatLikes ❤️",
-                    sub = "₹100 / 1K likes",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val nextMilestone = if (myDilKiBaatLikes < 1000L) 1000L else 2000L
-                val milestoneProgress = (myDilKiBaatLikes.toFloat() / nextMilestone.toFloat()).coerceIn(0f, 1f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Likes Milestone (1,000 / 2,000 ❤️)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "$myDilKiBaatLikes / $nextMilestone",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { milestoneProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "💰 Estimated Reward Balance",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "₹$estimatedRewardBalance",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = {
-                            (estimatedRewardBalance.toFloat() / MIN_REWARD_WITHDRAWAL_RS.toFloat()).coerceIn(0f, 1f)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                    )
-                    Text(
-                        text = "Min Withdrawal: ₹$MIN_REWARD_WITHDRAWAL_RS • Eligibility: ₹149+ & (4.0★+ Rating ya 1,000+ Likes)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = upiInput,
-                    onValueChange = { upiInput = it },
-                    label = { Text("UPI ID (e.g. name@okaxis)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("upi_id_input")
-                )
-                OutlinedButton(
-                    onClick = {
-                        if (isGuestMode) onRequireSignIn() else onSaveUpiId(upiInput)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .height(52.dp)
-                        .testTag("save_upi_button")
-                ) {
-                    Text("Save UPI", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Button(
-                onClick = {
-                    if (isGuestMode) onRequireSignIn() else onWithdrawToUpi(effectiveUpi)
-                },
-                enabled = canWithdraw,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("withdraw_upi_button")
-            ) {
-                Text(
-                    text = if (canWithdraw) "Withdraw ₹$estimatedRewardBalance to UPI" else "Withdraw to UPI (Min ₹$MIN_REWARD_WITHDRAWAL_RS)",
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            if (myRewardClaims.isNotEmpty()) {
-                HorizontalDivider()
-                Text(
-                    text = "Recent Withdrawal Claims",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                myRewardClaims.take(3).forEach { claim ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "₹${claim.amount} • ${claim.upiId}",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = claim.status.uppercase(Locale.US),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatMiniCard(
-    label: String,
-    value: String,
-    sub: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.outline,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

@@ -1209,6 +1209,26 @@ fun HomeScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                    if (listener.listenerLanguages.isNotEmpty()) {
+                                                        val langLabel = listener.listenerLanguages.joinToString(" • ") { raw ->
+                                                            raw.substringAfter(" ").ifBlank { raw }
+                                                        }
+                                                        Spacer(modifier = Modifier.height(3.dp))
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                                                        ) {
+                                                            Text(
+                                                                text = "🗣️ $langLabel",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 FilledTonalButton(

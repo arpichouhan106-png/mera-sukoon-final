@@ -78,6 +78,7 @@ import com.example.ui.host.AdminControlScreen
 import com.example.ui.host.HostPanelScreen
 import com.example.ui.login.LoginScreen
 import com.example.ui.notifications.NotificationsScreen
+import com.example.ui.profile.EarningsWalletScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
 import com.example.ui.settings.AccountsSettingsScreen
@@ -762,15 +763,18 @@ private fun AuthenticatedApp(
                         it.requesterId !in blockedIds
                 }
             }
+            val ownerEscalations by viewModel.ownerEscalations.collectAsStateWithLifecycle()
             NotificationsScreen(
                 notificationsState = notificationsState,
                 unreadCount = unreadCount,
                 incomingRequests = pendingIncomingRequests,
+                ownerEscalations = if (viewModel.isOwner) ownerEscalations else emptyList(),
                 onFetchUserProfile = { uid, cb -> viewModel.fetchUserProfile(uid, cb) },
                 onAcceptRequest = { req -> viewModel.acceptFollowRequest(req) },
                 onRejectRequest = { req -> viewModel.declineOrCancelRequest(req.id) },
                 onMarkRead = { notifId -> viewModel.markNotificationAsRead(notifId) },
                 onMarkAllRead = { viewModel.markAllNotificationsAsRead() },
+                onMarkEscalationRead = { escId -> viewModel.markOwnerEscalationRead(escId) },
                 onBack = { navController.popBackStack() }
             )
         }
@@ -803,8 +807,8 @@ private fun AuthenticatedApp(
                 myDilKiBaatLikes = myDilKiBaatLikes,
                 estimatedRewardBalance = estimatedRewardBalance,
                 myRewardClaims = myRewardClaims,
-                onSaveListenerSettings = { mode, status, topics ->
-                    viewModel.saveListenerSettings(mode, status, topics)
+                onSaveListenerSettings = { mode, status, topics, languages ->
+                    viewModel.saveListenerSettings(mode, status, topics, languages)
                 },
                 onSaveUpiId = { upi ->
                     viewModel.saveUpiId(upi)
@@ -873,7 +877,32 @@ private fun AuthenticatedApp(
                 onBack = { navController.popBackStack() },
                 onOpenSettings = {
                     navController.navigate("settings")
+                },
+                onOpenEarningsWallet = {
+                    navController.navigate("earnings_wallet")
                 }
+            )
+        }
+
+        composable("earnings_wallet") {
+            val myDilKiBaatPosts by viewModel.myDilKiBaatPosts.collectAsStateWithLifecycle()
+            val likeGameCoins by viewModel.likeGameCoins.collectAsStateWithLifecycle()
+            val paidTalkMinutes by viewModel.paidTalkMinutes.collectAsStateWithLifecycle()
+            val estimatedRewardBalanceDouble by viewModel.estimatedRewardBalanceDouble.collectAsStateWithLifecycle()
+            val rewardsConfig by viewModel.rewardsConfig.collectAsStateWithLifecycle()
+            val myRewardClaims by viewModel.myRewardClaims.collectAsStateWithLifecycle()
+            EarningsWalletScreen(
+                profile = myProfile,
+                isGuestMode = false,
+                myDilKiBaatPosts = myDilKiBaatPosts,
+                likeGameCoins = likeGameCoins,
+                paidTalkMinutes = paidTalkMinutes,
+                estimatedRewardBalanceDouble = estimatedRewardBalanceDouble,
+                rewardsConfig = rewardsConfig,
+                myRewardClaims = myRewardClaims,
+                onSaveUpiId = { upi -> viewModel.saveUpiId(upi) },
+                onWithdrawToUpi = { upi -> viewModel.withdrawToUpi(upi) },
+                onBack = { navController.popBackStack() }
             )
         }
 

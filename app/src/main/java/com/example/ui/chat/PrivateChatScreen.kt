@@ -156,6 +156,23 @@ fun PrivateChatScreen(
         }
     }
 
+    // Track cumulative paid talking minutes after the first 3 free intro minutes (when current user is the Listener)
+    val amIListenerInThisChat = myProfile?.listenerMode == true &&
+        friendId != viewModel.currentUserId &&
+        currentChat?.listenerChat == true &&
+        (currentChat.listenerId.isBlank() || currentChat.listenerId == viewModel.currentUserId)
+    val rewardsCfg by viewModel.rewardsConfig.collectAsState()
+    LaunchedEffect(chatId, amIListenerInThisChat, rewardsCfg.freeIntroMinutes) {
+        if (amIListenerInThisChat) {
+            val introWaitMs = (rewardsCfg.freeIntroMinutes.coerceAtLeast(0L) * 60_000L)
+            if (introWaitMs > 0L) delay(introWaitMs)
+            while (true) {
+                delay(60_000L)
+                viewModel.recordPaidTalkMinute()
+            }
+        }
+    }
+
     // Listen for live incoming Heartbeat / Custom Emoji Touch signals on private_chats/{chatId}
     val chatGestureAt = maxOf(currentChat?.lastGestureAt ?: 0L, currentChat?.lastHeartbeatAt ?: 0L)
     val chatGestureFrom = currentChat?.gestureFromUid?.ifBlank { currentChat?.heartbeatFromUid.orEmpty() }
@@ -603,8 +620,14 @@ fun PrivateChatScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val listenerLangSuffix = if (isListenerTarget && !friendProfile?.listenerLanguages.isNullOrEmpty()) {
+                                val cleaned = friendProfile!!.listenerLanguages.joinToString(" • ") { raw ->
+                                    raw.substringAfter(" ").ifBlank { raw }
+                                }
+                                " • 🗣️ $cleaned"
+                            } else ""
                             Text(
-                                text = "$friendUniqueId • ${if (friendProfile?.online == true) "Online" else "Offline"} • $friendLiveMood",
+                                text = "$friendUniqueId • ${if (friendProfile?.online == true) "Online" else "Offline"} • $friendLiveMood$listenerLangSuffix",
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

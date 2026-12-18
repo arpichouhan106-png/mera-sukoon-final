@@ -21,7 +21,25 @@ const val VIP_FRAME_DURATION_MS = 24L * 60L * 60L * 1000L
 const val GOLD_POST_HIGHLIGHT_MS = 2L * 60L * 60L * 1000L
 const val VOICE_MAX_SECONDS = 25
 const val VOICE_MAX_BASE64_LEN = 180_000
-const val MIN_REWARD_WITHDRAWAL_RS = 149L
+const val MIN_REWARD_WITHDRAWAL_RS = 51L
+const val DEFAULT_LIKE_GOAL_PER_POST = 500L
+const val DEFAULT_POST_REWARD_RS = 51.0
+const val DEFAULT_TALK_RATE_PER_MIN_RS = 0.05
+const val DEFAULT_FREE_INTRO_MINUTES = 3L
+
+val LISTENER_LANGUAGE_OPTIONS = listOf(
+    "🇮🇳 Hindi",
+    "🔤 Hinglish",
+    "🇬🇧 English"
+)
+
+data class RewardsConfig(
+    val likeGoalPerPost: Long = DEFAULT_LIKE_GOAL_PER_POST,
+    val postRewardRs: Double = DEFAULT_POST_REWARD_RS,
+    val talkRatePerMinRs: Double = DEFAULT_TALK_RATE_PER_MIN_RS,
+    val minWithdrawalRs: Long = MIN_REWARD_WITHDRAWAL_RS,
+    val freeIntroMinutes: Long = DEFAULT_FREE_INTRO_MINUTES
+)
 
 val LISTENER_MOOD_TOPICS = listOf(
     "❤️ Love & Romance",
@@ -127,10 +145,12 @@ data class UserPublicProfile(
     val listenerMode: Boolean = false,
     val listenerStatus: String = "ONLINE", // "ONLINE" or "BUSY"
     val listenerTopics: List<String> = emptyList(),
+    val listenerLanguages: List<String> = emptyList(),
     val listenerRating: Double = 0.0,
     val ratingSum: Long = 0L,
     val ratingCount: Long = 0L,
     val listenerSessionsCount: Long = 0L,
+    val paidTalkMinutes: Long = 0L,
     val upiId: String = "",
     val liveMood: String = "🌿 Sukoon",
     val blockedByOwner: Boolean = false,
@@ -392,6 +412,7 @@ data class DilKiBaatPost(
     val hugUserIds: List<String> = emptyList(),
     val sparkleUserIds: List<String> = emptyList(),
     val goldHighlightUntilMs: Long = 0L,
+    val rewardClaimed: Boolean = false,
     val createdAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
@@ -425,6 +446,8 @@ data class RewardClaim(
     val sessionsCount: Long = 0L,
     val likesCount: Long = 0L,
     val listenerRating: Double = 0.0,
+    val postIds: List<String> = emptyList(),
+    val paidTalkMinutes: Long = 0L,
     val status: String = "pending",
     @ServerTimestamp val timestamp: Timestamp? = null
 )

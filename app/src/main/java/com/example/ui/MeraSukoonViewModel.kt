@@ -19,6 +19,7 @@ import com.example.data.HostChatThread
 import com.example.data.LISTENER_MOOD_TOPICS
 import com.example.data.LiveListenerRequest
 import com.example.data.MIN_REWARD_WITHDRAWAL_RS
+import com.example.data.RewardsConfig
 import com.example.data.MeraSukoonRepository
 import com.example.data.OWNER_EMAIL
 import com.example.data.OwnerEscalationNotification
@@ -41,7 +42,10 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -201,6 +205,7 @@ class MeraSukoonViewModel(
     private var liveMatchCountdownJob: Job? = null
 
     private val markedSeenMessageIds = mutableSetOf<String>()
+    private val notificationListenerRegistrations = mutableListOf<ListenerRegistration>()
 
     private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -264,29 +269,72 @@ class MeraSukoonViewModel(
                 initialValue = emptyList()
             )
 
-    val myDilKiBaatLikes: StateFlow<Long> = confessions
+    val rewardsConfig: StateFlow<RewardsConfig> =
+        repository.observeRewardsConfig()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(RewardsConfig())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = RewardsConfig()
+            )
+
+    val myDilKiBaatPosts: StateFlow<List<DilKiBaatPost>> = confessions
         .map { state ->
             (state as? UiState.Success)?.data
                 ?.filter { it.authorId == currentUserId }
-                ?.sumOf { it.heartUserIds.size.toLong() }
-                ?: 0L
+                ?.sortedByDescending { it.heartUserIds.size }
+                .orEmpty()
         }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val myDilKiBaatLikes: StateFlow<Long> = myDilKiBaatPosts
+        .map { posts -> posts.sumOf { it.heartUserIds.size.toLong() } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = 0L
         )
 
-    val estimatedRewardBalance: StateFlow<Long> = combine(myPublicProfile, myDilKiBaatLikes) { profState, likes ->
-        val sessions = (profState as? UiState.Success)?.data?.listenerSessionsCount ?: 0L
-        val sessionRs = sessions * 2L
-        val milestoneRs = (likes / 1000L) * 100L
-        sessionRs + milestoneRs
+    val likeGameCoins: StateFlow<Long> = myDilKiBaatLikes
+
+    val paidTalkMinutes: StateFlow<Long> = myPublicProfile
+        .map { profState -> (profState as? UiState.Success)?.data?.paidTalkMinutes ?: 0L }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0L
+        )
+
+    val estimatedRewardBalanceDouble: StateFlow<Double> = combine(
+        myPublicProfile,
+        myDilKiBaatPosts,
+        rewardsConfig
+    ) { profState, posts, cfg ->
+        val talkMins = (profState as? UiState.Success)?.data?.paidTalkMinutes ?: 0L
+        val talkEarnings = talkMins.toDouble() * cfg.talkRatePerMinRs
+        val eligibleUnclaimedCount = posts.count { !it.rewardClaimed && it.heartUserIds.size.toLong() >= cfg.likeGoalPerPost }
+        val postEarnings = eligibleUnclaimedCount.toDouble() * cfg.postRewardRs
+        talkEarnings + postEarnings
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = 0L
+        initialValue = 0.0
     )
+
+    val estimatedRewardBalance: StateFlow<Long> = estimatedRewardBalanceDouble
+        .map { kotlin.math.floor(it + 1e-6).toLong() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0L
+        )
 
     val waitingListenerRequests: StateFlow<List<LiveListenerRequest>> =
         combine(
@@ -607,133 +655,201 @@ class MeraSukoonViewModel(
         isMeriChatsOpen = isOpen
     }
 
+    private fun clearNotificationListeners() {
+        notificationListenerRegistrations.forEach { reg ->
+            runCatching { reg.remove() }
+        }
+        notificationListenerRegistrations.clear()
+    }
+
+    override fun onCleared() {
+        clearNotificationListeners()
+        super.onCleared()
+    }
+
     private fun startRealTimeNotificationObservers(context: Context) {
         SukoonNotificationHelper.ensureNotificationChannel(context)
         SukoonNotificationHelper.ensureAlertsNotificationChannel(context)
+        clearNotificationListeners()
 
-        // 1. Real-time personal chat messages & voice notes observer
-        viewModelScope.launch {
-            var initialized = false
-            val lastKnownChats = mutableMapOf<String, Pair<Long, String>>()
-            repository.observeMyPrivateChats()
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    Log.w(TAG, "Notification private chats listener error", error)
-                }
-                .collect { chats ->
-                    val blockedIds = (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
-                    if (!initialized) {
-                        chats.forEach { chat ->
-                            val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
-                            lastKnownChats[chat.id] = updatedMs to chat.lastMessage
-                        }
-                        initialized = true
-                        return@collect
-                    }
+        val firestore = repository.firestoreInstanceOrNull() ?: return
+        val authUid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
+            .ifBlank { currentUserId }
+        val prefs = ThemePreferences(context)
 
-                    chats.forEach { chat ->
-                        val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
-                        val prev = lastKnownChats[chat.id]
-                        val isIncoming = chat.lastSenderId.isNotBlank() &&
-                            chat.lastSenderId != currentUserId &&
-                            chat.lastSenderId !in blockedIds &&
-                            chat.lastMessage.isNotBlank()
-                        val hasChanged = prev == null ||
-                            updatedMs > prev.first ||
-                            (chat.lastMessage != prev.second && updatedMs >= prev.first)
-
-                        lastKnownChats[chat.id] = updatedMs to chat.lastMessage
-
-                        val isStoryReplyPreview = chat.lastMessage.startsWith("Story reply:", ignoreCase = true)
-                        if (isIncoming && hasChanged && !isStoryReplyPreview) {
-                            val isViewingThisChat = isAppInForeground && _activePrivateChatId.value == chat.id
-                            if (!isViewingThisChat) {
-                                val isUser1Sender = chat.user1Id == chat.lastSenderId
-                                val senderName = if (isUser1Sender) chat.user1Name else chat.user2Name
-                                val senderUniqueId = if (isUser1Sender) chat.user1UniqueId else chat.user2UniqueId
-                                val senderAvatar = if (isUser1Sender) chat.user1AvatarIndex else chat.user2AvatarIndex
-                                SukoonNotificationHelper.showPrivateMessageNotification(
-                                    context = context,
-                                    chatId = chat.id,
-                                    friendId = chat.lastSenderId,
-                                    senderName = senderName,
-                                    senderUniqueId = senderUniqueId,
-                                    friendAvatarIndex = senderAvatar,
-                                    rawPreview = chat.lastMessage
-                                )
-                            }
-                        }
-                    }
-                }
+        // 1. Instant direct snapshot listener for personal chat messages & voice notes (routed to Meri Chats, never Bell)
+        val chatsQuery = if (currentUserId == authUid) {
+            firestore.collection("private_chats").whereArrayContains("participantIds", currentUserId)
+        } else {
+            firestore.collection("private_chats").whereArrayContains("ownerUids", authUid)
         }
-
-        // 2. Central Firestore Real-Time Notification Listener (notifications/{currentUserUid}/items where isRead == false)
-        viewModelScope.launch {
-            val prefs = ThemePreferences(context)
-            val handledNotifIds = prefs.getAlertedNotificationIds(currentUserId).toMutableSet()
-            repository.observeUnreadNotifications()
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    Log.w(TAG, "Central notifications listener error", error)
-                }
-                .collect { items ->
-                    items.forEach { item ->
-                        if (item.id.isNotBlank() && handledNotifIds.add(item.id)) {
-                            prefs.markNotificationAlerted(currentUserId, item.id)
-                            // Chat messages already trigger showPrivateMessageNotification with PrivateChat deep link
-                            if (item.type != "CHAT_MESSAGE" && item.type != "STORY_REPLY" && item.title.isNotBlank() && item.body.isNotBlank()) {
-                                SukoonNotificationHelper.showGeneralAlertNotification(
-                                    context = context,
-                                    notifId = item.id,
-                                    title = item.title,
-                                    body = item.body
-                                )
-                            }
-                        }
-                    }
-                }
-        }
-
-        // 3. Owner Priority Listener Escalation Alerts
-        if (isOwner) {
-            viewModelScope.launch {
-                val prefs = ThemePreferences(context)
-                val alertedEscIds = prefs.getAlertedNotificationIds("${currentUserId}_esc").toMutableSet()
-                var initialized = false
-                repository.observeOwnerEscalations()
-                    .catch { error ->
-                        if (error is CancellationException) throw error
-                        Log.w(TAG, "Owner escalations listener error", error)
-                    }
-                    .collect { escalations ->
-                        if (!initialized) {
-                            initialized = true
-                            escalations.filter { !it.isRead }.forEach { esc ->
-                                if (esc.id.isNotBlank() && alertedEscIds.add(esc.id)) {
-                                    prefs.markNotificationAlerted("${currentUserId}_esc", esc.id)
-                                    SukoonNotificationHelper.showGeneralAlertNotification(
-                                        context = context,
-                                        notifId = "esc_${esc.id}",
-                                        title = esc.title.ifBlank { "🔔 Direct Listener Request" },
-                                        body = esc.message
-                                    )
-                                }
-                            }
-                            return@collect
-                        }
-                        escalations.filter { !it.isRead }.forEach { esc ->
-                            if (esc.id.isNotBlank() && alertedEscIds.add(esc.id)) {
-                                prefs.markNotificationAlerted("${currentUserId}_esc", esc.id)
-                                SukoonNotificationHelper.showGeneralAlertNotification(
-                                    context = context,
-                                    notifId = "esc_${esc.id}",
-                                    title = esc.title.ifBlank { "🔔 Direct Listener Request" },
-                                    body = esc.message
-                                )
-                            }
-                        }
-                    }
+        var chatsInitialized = false
+        val lastKnownChats = mutableMapOf<String, Pair<Long, String>>()
+        notificationListenerRegistrations += chatsQuery.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+            if (error != null) {
+                Log.w(TAG, "Instant private chats listener error: ${error.message}")
+                return@addSnapshotListener
             }
+            val chats = snap?.toObjects(PrivateChat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .orEmpty()
+                .filter { currentUserId in it.participantIds }
+                .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+
+            val blockedIds = runCatching {
+                (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+            }.getOrDefault(emptyList())
+
+            if (!chatsInitialized) {
+                chats.forEach { chat ->
+                    val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
+                    lastKnownChats[chat.id] = updatedMs to chat.lastMessage
+                }
+                chatsInitialized = true
+                return@addSnapshotListener
+            }
+
+            chats.forEach { chat ->
+                val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
+                val prev = lastKnownChats[chat.id]
+                val isIncoming = chat.lastSenderId.isNotBlank() &&
+                    chat.lastSenderId != currentUserId &&
+                    chat.lastSenderId !in blockedIds &&
+                    chat.lastMessage.isNotBlank()
+                val hasChanged = prev == null ||
+                    updatedMs > prev.first ||
+                    (chat.lastMessage != prev.second && updatedMs >= prev.first)
+
+                lastKnownChats[chat.id] = updatedMs to chat.lastMessage
+
+                if (isIncoming && hasChanged) {
+                    val isViewingThisChat = isAppInForeground && _activePrivateChatId.value == chat.id
+                    if (!isViewingThisChat) {
+                        val isUser1Sender = chat.user1Id == chat.lastSenderId
+                        val senderName = if (isUser1Sender) chat.user1Name else chat.user2Name
+                        val senderUniqueId = if (isUser1Sender) chat.user1UniqueId else chat.user2UniqueId
+                        val senderAvatar = if (isUser1Sender) chat.user1AvatarIndex else chat.user2AvatarIndex
+                        SukoonNotificationHelper.showPrivateMessageNotification(
+                            context = context,
+                            chatId = chat.id,
+                            friendId = chat.lastSenderId,
+                            senderName = senderName,
+                            senderUniqueId = senderUniqueId,
+                            friendAvatarIndex = senderAvatar,
+                            rawPreview = chat.lastMessage
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Instant direct snapshot listener for incoming Follow / Chat Requests
+        val requestsQuery = if (currentUserId == authUid) {
+            firestore.collection("chat_requests").whereArrayContains("participantIds", currentUserId)
+        } else {
+            firestore.collection("chat_requests").whereArrayContains("ownerUids", authUid)
+        }
+        val alertedReqIds = prefs.getAlertedNotificationIds("${currentUserId}_req").toMutableSet()
+        var requestsInitialized = false
+        notificationListenerRegistrations += requestsQuery.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+            if (error != null) {
+                Log.w(TAG, "Instant chat requests listener error: ${error.message}")
+                return@addSnapshotListener
+            }
+            val blockedIds = runCatching {
+                (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+            }.getOrDefault(emptyList())
+            val incoming = snap?.toObjects(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .orEmpty()
+                .filter {
+                    it.status == "PENDING" &&
+                        it.receiverId == currentUserId &&
+                        it.requesterId !in blockedIds
+                }
+            if (!requestsInitialized) {
+                incoming.forEach { req ->
+                    if (req.id.isNotBlank() && alertedReqIds.add(req.id)) {
+                        prefs.markNotificationAlerted("${currentUserId}_req", req.id)
+                    }
+                }
+                requestsInitialized = true
+                return@addSnapshotListener
+            }
+            incoming.forEach { req ->
+                if (req.id.isNotBlank() && alertedReqIds.add(req.id)) {
+                    prefs.markNotificationAlerted("${currentUserId}_req", req.id)
+                    SukoonNotificationHelper.showFollowRequestNotification(
+                        context = context,
+                        pairId = req.id,
+                        requesterName = req.requesterName.ifBlank { "Dost" },
+                        requesterUniqueId = req.requesterUniqueId
+                    )
+                }
+            }
+        }
+
+        // 3. Instant direct snapshot listener for central bell alerts (Follow/Unfollow, Story Like, Post Like ONLY)
+        val handledNotifIds = prefs.getAlertedNotificationIds(currentUserId).toMutableSet()
+        notificationListenerRegistrations += firestore.collection("notifications")
+            .document(currentUserId)
+            .collection("items")
+            .whereEqualTo("isRead", false)
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                if (error != null) {
+                    Log.w(TAG, "Instant central notifications listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                val docs = snap?.documents.orEmpty()
+                    .sortedByDescending { it.getTimestamp("timestamp")?.toDate()?.time ?: 0L }
+                docs.forEach { doc ->
+                    val type = doc.getString("type").orEmpty()
+                    val title = doc.getString("title").orEmpty()
+                    val body = doc.getString("body").orEmpty()
+                    val isExcluded = type == "CHAT_MESSAGE" ||
+                        type == "STORY_REPLY" ||
+                        title.contains("New Message", ignoreCase = true) ||
+                        title.contains("New Story Reply", ignoreCase = true)
+                    if (!isExcluded && doc.id.isNotBlank() && handledNotifIds.add(doc.id)) {
+                        prefs.markNotificationAlerted(currentUserId, doc.id)
+                        if (title.isNotBlank() && body.isNotBlank()) {
+                            SukoonNotificationHelper.showGeneralAlertNotification(
+                                context = context,
+                                notifId = doc.id,
+                                title = title,
+                                body = body
+                            )
+                        }
+                    }
+                }
+            }
+
+        // 4. Instant direct snapshot listener for Owner priority escalations
+        if (isOwner) {
+            val alertedEscIds = prefs.getAlertedNotificationIds("${currentUserId}_esc").toMutableSet()
+            notificationListenerRegistrations += firestore.collection("owner_notifications")
+                .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                    if (error != null) {
+                        Log.w(TAG, "Instant owner escalations listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    val escalations = snap?.documents.orEmpty().mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(OwnerEscalationNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }.filter { !it.isRead }
+                        .sortedByDescending { it.timestamp }
+                    escalations.forEach { esc ->
+                        if (esc.id.isNotBlank() && alertedEscIds.add(esc.id)) {
+                            prefs.markNotificationAlerted("${currentUserId}_esc", esc.id)
+                            SukoonNotificationHelper.showGeneralAlertNotification(
+                                context = context,
+                                notifId = "esc_${esc.id}",
+                                title = esc.title.ifBlank { "🔔 Direct Listener Request" },
+                                body = esc.message
+                            )
+                        }
+                    }
+                }
         }
     }
 
@@ -2173,10 +2289,11 @@ class MeraSukoonViewModel(
     fun saveListenerSettings(
         listenerMode: Boolean,
         listenerStatus: String,
-        listenerTopics: List<String>
+        listenerTopics: List<String>,
+        listenerLanguages: List<String> = emptyList()
     ) {
         viewModelScope.launch {
-            repository.updateListenerSettings(listenerMode, listenerStatus, listenerTopics)
+            repository.updateListenerSettings(listenerMode, listenerStatus, listenerTopics, listenerLanguages)
                 .onSuccess {
                     _statusBannerMessage.value = if (listenerMode) {
                         "🎧 Listener Mode Active! Ab aap live requests accept kar sakte hain."
@@ -2187,6 +2304,13 @@ class MeraSukoonViewModel(
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Listener settings save nahi ho sakin."
                 }
+        }
+    }
+
+    fun recordPaidTalkMinute() {
+        if (isGuestMode) return
+        viewModelScope.launch {
+            repository.incrementOwnPaidTalkMinutes(1L)
         }
     }
 
@@ -2205,18 +2329,23 @@ class MeraSukoonViewModel(
     fun withdrawToUpi(upiIdInput: String) {
         val profile = effectiveProfile()
         val effectiveUpi = upiIdInput.trim().ifBlank { profile.upiId.trim() }
+        val cfg = rewardsConfig.value
         val likes = myDilKiBaatLikes.value
+        val talkMins = profile.paidTalkMinutes
+        val claimablePosts = myDilKiBaatPosts.value.filter {
+            !it.rewardClaimed && it.heartUserIds.size.toLong() >= cfg.likeGoalPerPost
+        }
         val balance = estimatedRewardBalance.value
         val rating = profile.computedListenerRating()
         val hasHighRating = profile.ratingCount > 0L && rating >= 4.0
-        val hasLikesMilestone = likes >= 1000L
+        val hasMilestonePost = claimablePosts.isNotEmpty()
 
-        if (balance < MIN_REWARD_WITHDRAWAL_RS) {
-            _statusBannerMessage.value = "Minimum withdrawal ₹$MIN_REWARD_WITHDRAWAL_RS hai (abhi ₹$balance)."
+        if (balance < cfg.minWithdrawalRs) {
+            _statusBannerMessage.value = "Minimum withdrawal ₹${cfg.minWithdrawalRs} hai (abhi ₹$balance)."
             return
         }
-        if (!hasHighRating && !hasLikesMilestone) {
-            _statusBannerMessage.value = "Withdrawal ke liye kam se kam 4.0★ Listener Rating ya 1,000 Dil Ki Baat Likes zaroori hain."
+        if (!hasHighRating && !hasMilestonePost) {
+            _statusBannerMessage.value = "Withdrawal ke liye kam se kam 4.0★ Listener Rating ya kisi ek post par ${cfg.likeGoalPerPost} Likes zaroori hain."
             return
         }
         viewModelScope.launch {
@@ -2228,7 +2357,10 @@ class MeraSukoonViewModel(
                 upiId = effectiveUpi,
                 amount = balance,
                 sessionsCount = profile.listenerSessionsCount,
-                likesCount = likes
+                likesCount = likes,
+                minWithdrawalRs = cfg.minWithdrawalRs,
+                postIds = claimablePosts.map { it.id },
+                paidTalkMinutes = talkMins
             ).onSuccess {
                 _statusBannerMessage.value = "✅ ₹$balance UPI withdrawal request submit ho gayi! 24-48 hrs me review hogi."
             }.onFailure { err ->

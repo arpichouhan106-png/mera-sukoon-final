@@ -1184,14 +1184,14 @@ test("Smart Listener settings, live 30s auto-routing queue, star rating, and UPI
     })
   );
 
-  // Reward claims enforce >= 149 and owner isolation
+  // Reward claims enforce >= 51 and owner isolation
   await assertFails(
     aliceDb.collection("reward_claims").doc("claim_low").set({
       uid: ALICE_UID,
       username: "@alice_listener",
       email: "alice@example.com",
       upiId: "alice@upi",
-      amount: 100,
+      amount: 50,
       sessionsCount: 5,
       likesCount: 0,
       status: "pending",
@@ -1204,9 +1204,11 @@ test("Smart Listener settings, live 30s auto-routing queue, star rating, and UPI
       username: "@alice_listener",
       email: "alice@example.com",
       upiId: "alice@upi",
-      amount: 200,
-      sessionsCount: 50,
-      likesCount: 1000,
+      amount: 51,
+      sessionsCount: 5,
+      likesCount: 500,
+      postIds: ["conf_winner_1"],
+      paidTalkMinutes: 10,
       status: "pending",
       timestamp: nowTs(),
     })

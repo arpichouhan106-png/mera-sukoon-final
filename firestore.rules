@@ -126,10 +126,12 @@ service cloud.firestore {
              (!('listenerMode' in data) || (data.listenerMode is bool)) &&
              (!('listenerStatus' in data) || (data.listenerStatus is string && data.listenerStatus in ['ONLINE', 'BUSY'])) &&
              (!('listenerTopics' in data) || (data.listenerTopics is list && data.listenerTopics.size() <= 10)) &&
+             (!('listenerLanguages' in data) || (data.listenerLanguages is list && data.listenerLanguages.size() <= 5)) &&
              (!('listenerRating' in data) || (data.listenerRating is number && data.listenerRating >= 0 && data.listenerRating <= 5)) &&
              (!('ratingSum' in data) || (data.ratingSum is int && data.ratingSum >= 0)) &&
              (!('ratingCount' in data) || (data.ratingCount is int && data.ratingCount >= 0)) &&
              (!('listenerSessionsCount' in data) || (data.listenerSessionsCount is int && data.listenerSessionsCount >= 0)) &&
+             (!('paidTalkMinutes' in data) || (data.paidTalkMinutes is int && data.paidTalkMinutes >= 0)) &&
              (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120)) &&
              (!('liveMood' in data) || (data.liveMood is string && data.liveMood.size() <= 80)) &&
              (!('blockedByOwner' in data) || (data.blockedByOwner is bool));
@@ -291,7 +293,7 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'upiId', 'liveMood', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -313,7 +315,7 @@ service cloud.firestore {
                               incoming().email.lower() == request.auth.token.email.lower())
                            ) &&
                            isValidUserPublicProfile(incoming(), userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerSessionsCount', 'upiId', 'liveMood', 'lastSeenAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'updatedAt'])
                          ) ||
                          (
                            !isOwnerOfProfile(userId) &&
@@ -752,6 +754,7 @@ service cloud.firestore {
              data.hugUserIds is list && data.hugUserIds.size() <= 500 &&
              data.sparkleUserIds is list && data.sparkleUserIds.size() <= 500 &&
              data.goldHighlightUntilMs is int && data.goldHighlightUntilMs >= 0 &&
+             (!('rewardClaimed' in data) || (data.rewardClaimed is bool)) &&
              data.createdAtMs is int && data.createdAtMs > 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -763,10 +766,11 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(confessionId) &&
                        incoming().keys().hasAll(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'rewardClaimed', 'createdAtMs', 'createdAt']) &&
                        incoming().heartUserIds.size() == 0 &&
                        incoming().hugUserIds.size() == 0 &&
                        incoming().sparkleUserIds.size() == 0 &&
+                       (!('rewardClaimed' in incoming()) || incoming().rewardClaimed == false) &&
                        isValidConfession(incoming());
 
       allow update: if isSignedIn() &&
@@ -790,10 +794,24 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['goldHighlightUntilMs']) &&
                            incoming().goldHighlightUntilMs is int &&
                            incoming().goldHighlightUntilMs >= 0
+                         ) ||
+                         (
+                           isOwnerOfProfile(existing().authorId) &&
+                           existing().get('rewardClaimed', false) == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['rewardClaimed']) &&
+                           incoming().rewardClaimed == true
+                         ) ||
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['rewardClaimed']) &&
+                           incoming().rewardClaimed == true
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(confessionId) && (isOwnerOfProfile(existing().authorId) || isAdmin());
+      allow delete: if isSignedIn() && isValidId(confessionId) && (
+                       (isOwnerOfProfile(existing().authorId) && existing().get('rewardClaimed', false) != true) ||
+                       isAdmin()
+                     );
     }
 
     // 10. Real-time Notifications for Users
@@ -825,15 +843,17 @@ service cloud.firestore {
                        isValidId(claimId) &&
                        isOwnerOfProfile(incoming().uid) &&
                        incoming().keys().hasAll(['uid', 'username', 'email', 'upiId', 'amount', 'sessionsCount', 'likesCount', 'status', 'timestamp']) &&
-                       incoming().keys().hasOnly(['uid', 'username', 'userName', 'email', 'upiId', 'amount', 'sessionsCount', 'likesCount', 'listenerRating', 'status', 'timestamp']) &&
+                       incoming().keys().hasOnly(['uid', 'username', 'userName', 'email', 'upiId', 'amount', 'sessionsCount', 'likesCount', 'listenerRating', 'postIds', 'paidTalkMinutes', 'status', 'timestamp']) &&
                        incoming().username is string && incoming().username.size() <= 60 &&
                        (!('userName' in incoming()) || (incoming().userName is string && incoming().userName.size() <= 60)) &&
                        incoming().email is string && incoming().email.size() <= 200 &&
                        incoming().upiId is string && incoming().upiId.size() >= 3 && incoming().upiId.size() <= 120 &&
-                       incoming().amount is int && incoming().amount >= 149 && incoming().amount <= 100000 &&
+                       incoming().amount is int && incoming().amount >= 51 && incoming().amount <= 100000 &&
                        incoming().sessionsCount is int && incoming().sessionsCount >= 0 &&
                        incoming().likesCount is int && incoming().likesCount >= 0 &&
                        (!('listenerRating' in incoming()) || (incoming().listenerRating is number && incoming().listenerRating >= 0 && incoming().listenerRating <= 5)) &&
+                       (!('postIds' in incoming()) || (incoming().postIds is list && incoming().postIds.size() <= 50)) &&
+                       (!('paidTalkMinutes' in incoming()) || (incoming().paidTalkMinutes is int && incoming().paidTalkMinutes >= 0)) &&
                        incoming().status == 'pending' &&
                        incoming().timestamp is timestamp && incoming().timestamp <= request.time;
 
@@ -896,12 +916,27 @@ service cloud.firestore {
 
       allow create, update: if isAdmin() &&
                                isValidId(docId) &&
-                               incoming().keys().hasAll(['message', 'isActive', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['message', 'isActive', 'updatedBy', 'updatedAt']) &&
-                               incoming().message is string && incoming().message.size() <= 500 &&
-                               incoming().isActive is bool &&
-                               (!('updatedBy' in incoming()) || (incoming().updatedBy is string && incoming().updatedBy.size() <= 120)) &&
-                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+                               (
+                                 (
+                                   docId == 'rewards' &&
+                                   incoming().keys().hasOnly(['likeGoalPerPost', 'postRewardRs', 'talkRatePerMinRs', 'minWithdrawalRs', 'freeIntroMinutes', 'updatedAt']) &&
+                                   (!('likeGoalPerPost' in incoming()) || (incoming().likeGoalPerPost is int && incoming().likeGoalPerPost >= 1)) &&
+                                   (!('postRewardRs' in incoming()) || (incoming().postRewardRs is number && incoming().postRewardRs >= 0)) &&
+                                   (!('talkRatePerMinRs' in incoming()) || (incoming().talkRatePerMinRs is number && incoming().talkRatePerMinRs >= 0)) &&
+                                   (!('minWithdrawalRs' in incoming()) || (incoming().minWithdrawalRs is int && incoming().minWithdrawalRs >= 1)) &&
+                                   (!('freeIntroMinutes' in incoming()) || (incoming().freeIntroMinutes is int && incoming().freeIntroMinutes >= 0)) &&
+                                   (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time))
+                                 ) ||
+                                 (
+                                   docId != 'rewards' &&
+                                   incoming().keys().hasAll(['message', 'isActive', 'updatedAt']) &&
+                                   incoming().keys().hasOnly(['message', 'isActive', 'updatedBy', 'updatedAt']) &&
+                                   incoming().message is string && incoming().message.size() <= 500 &&
+                                   incoming().isActive is bool &&
+                                   (!('updatedBy' in incoming()) || (incoming().updatedBy is string && incoming().updatedBy.size() <= 120)) &&
+                                   incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+                                 )
+                               );
 
       allow delete: if isAdmin() && isValidId(docId);
     }
