@@ -4,12 +4,24 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import com.example.data.VOICE_MAX_BASE64_LEN
+import com.example.data.VOICE_MAX_SECONDS
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -64,6 +76,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -74,8 +88,8 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 private const val VOICE_TAG = "VoiceMessageUI"
-private const val MAX_RECORD_SECONDS = 15
-private const val MAX_AUDIO_BASE64_LEN = 120_000
+private const val MAX_RECORD_SECONDS = VOICE_MAX_SECONDS
+private const val MAX_AUDIO_BASE64_LEN = VOICE_MAX_BASE64_LEN
 private const val PREVIEW_PLAYBACK_ID = "__voice_preview__"
 
 sealed interface VoiceComposerState {
@@ -270,6 +284,11 @@ class VoiceRecorderController(
         private set
 
     private var mediaRecorder: MediaRecorder? = null
+    private var audioRecord: AudioRecord? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var autoGainControl: AutomaticGainControl? = null
+    private var pcmRecordingThread: Thread? = null
+    private val isPcmRecording = AtomicBoolean(false)
     private var currentOutputFile: File? = null
     private var isStopping = false
 
@@ -280,6 +299,13 @@ class VoiceRecorderController(
         currentOutputFile = file
         isStopping = false
 
+        if (tryStartNoiseSuppressedRecording(file)) {
+            startedAtMs = SystemClock.elapsedRealtime()
+            state = VoiceComposerState.Recording(elapsedSec = 0)
+            return
+        }
+
+        // Fallback to MediaRecorder with VOICE_COMMUNICATION & 32kbps 16kHz AAC
         val recorder = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
@@ -296,12 +322,12 @@ class VoiceRecorderController(
 
         try {
             recorder.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioChannels(1)
                 setAudioSamplingRate(16000)
-                setAudioEncodingBitRate(24000)
+                setAudioEncodingBitRate(32000)
                 setMaxDuration(MAX_RECORD_SECONDS * 1000)
                 setOutputFile(file.absolutePath)
                 setOnInfoListener { _, what, _ ->
@@ -328,6 +354,158 @@ class VoiceRecorderController(
         }
     }
 
+    private fun tryStartNoiseSuppressedRecording(outputFile: File): Boolean {
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) return false
+        val bufferSize = (minBuf * 2).coerceAtLeast(4096)
+        var rec: AudioRecord? = null
+        var codec: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        return try {
+            rec = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferSize
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                return false
+            }
+            val sessionId = rec.audioSessionId
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = runCatching {
+                    NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                }.getOrNull()
+            }
+            if (AutomaticGainControl.isAvailable()) {
+                autoGainControl = runCatching {
+                    AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                }.getOrNull()
+            }
+
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 32000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            }
+            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            audioRecord = rec
+            isPcmRecording.set(true)
+            rec.startRecording()
+
+            val activeRec = rec
+            val activeCodec = codec
+            val activeMuxer = muxer
+            pcmRecordingThread = Thread {
+                val pcmBuf = ByteArray(2048)
+                val bufferInfo = MediaCodec.BufferInfo()
+                var trackIndex = -1
+                var muxerStarted = false
+                var presentationTimeUs = 0L
+                var eosSent = false
+                try {
+                    while (!eosSent) {
+                        val recording = isPcmRecording.get()
+                        val inputIndex = activeCodec.dequeueInputBuffer(10_000L)
+                        if (inputIndex >= 0) {
+                            val inputBuffer: ByteBuffer? = activeCodec.getInputBuffer(inputIndex)
+                            inputBuffer?.clear()
+                            if (recording) {
+                                val readBytes = activeRec.read(pcmBuf, 0, pcmBuf.size)
+                                if (readBytes > 0) {
+                                    inputBuffer?.put(pcmBuf, 0, readBytes)
+                                    activeCodec.queueInputBuffer(inputIndex, 0, readBytes, presentationTimeUs, 0)
+                                    val samples = readBytes / 2
+                                    presentationTimeUs += (samples * 1_000_000L) / sampleRate
+                                } else {
+                                    activeCodec.queueInputBuffer(inputIndex, 0, 0, presentationTimeUs, 0)
+                                }
+                            } else {
+                                activeCodec.queueInputBuffer(
+                                    inputIndex,
+                                    0,
+                                    0,
+                                    presentationTimeUs,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                eosSent = true
+                            }
+                        }
+
+                        while (true) {
+                            val outIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 5_000L)
+                            when {
+                                outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                    if (!muxerStarted) {
+                                        trackIndex = activeMuxer.addTrack(activeCodec.outputFormat)
+                                        activeMuxer.start()
+                                        muxerStarted = true
+                                    }
+                                }
+                                outIndex >= 0 -> {
+                                    val outBuf = activeCodec.getOutputBuffer(outIndex)
+                                    if (outBuf != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0 && muxerStarted) {
+                                        outBuf.position(bufferInfo.offset)
+                                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                        activeMuxer.writeSampleData(trackIndex, outBuf, bufferInfo)
+                                    }
+                                    activeCodec.releaseOutputBuffer(outIndex, false)
+                                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                        eosSent = true
+                                        break
+                                    }
+                                }
+                                else -> break
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(VOICE_TAG, "PCM/AAC encode loop ended: ${e.message}")
+                } finally {
+                    runCatching { if (activeRec.recordingState == AudioRecord.RECORDSTATE_RECORDING) activeRec.stop() }
+                    runCatching { activeRec.release() }
+                    runCatching { activeCodec.stop() }
+                    runCatching { activeCodec.release() }
+                    runCatching { if (muxerStarted) activeMuxer.stop() }
+                    runCatching { activeMuxer.release() }
+                    releaseAudioEffects()
+                    audioRecord = null
+                }
+            }.apply {
+                name = "SukoonNoiseFreeVoiceThread"
+                start()
+            }
+            true
+        } catch (t: Throwable) {
+            Log.w(VOICE_TAG, "AudioRecord+NoiseSuppressor unavailable, falling back to MediaRecorder: ${t.message}")
+            isPcmRecording.set(false)
+            runCatching { rec?.release() }
+            runCatching { codec?.release() }
+            runCatching { muxer?.release() }
+            releaseAudioEffects()
+            audioRecord = null
+            false
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { noiseSuppressor?.release() }
+        runCatching { autoGainControl?.release() }
+        noiseSuppressor = null
+        autoGainControl = null
+    }
+
     fun updateElapsedTick() {
         if (state !is VoiceComposerState.Recording) return
         val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
@@ -346,15 +524,21 @@ class VoiceRecorderController(
         mediaRecorder = null
 
         var stopSucceeded = true
-        try {
-            recorder?.stop()
-        } catch (e: RuntimeException) {
-            Log.w(VOICE_TAG, "MediaRecorder stop runtime warning: ${e.message}")
-            stopSucceeded = false
-        } finally {
+        if (pcmRecordingThread != null) {
+            isPcmRecording.set(false)
+            runCatching { pcmRecordingThread?.join(1500L) }
+            pcmRecordingThread = null
+        } else {
             try {
-                recorder?.release()
-            } catch (_: Exception) {
+                recorder?.stop()
+            } catch (e: RuntimeException) {
+                Log.w(VOICE_TAG, "MediaRecorder stop runtime warning: ${e.message}")
+                stopSucceeded = false
+            } finally {
+                try {
+                    recorder?.release()
+                } catch (_: Exception) {
+                }
             }
         }
 
@@ -383,7 +567,7 @@ class VoiceRecorderController(
             cleanupTempFile()
             state = VoiceComposerState.Idle
             isStopping = false
-            onShowMessage("Voice note 15 seconds / size limit se zyada hai.")
+            onShowMessage("Voice note $MAX_RECORD_SECONDS seconds / size limit se zyada hai.")
             return
         }
 
@@ -417,6 +601,13 @@ class VoiceRecorderController(
     }
 
     private fun cleanupRecorderAndFile() {
+        isPcmRecording.set(false)
+        runCatching { pcmRecordingThread?.join(500L) }
+        pcmRecordingThread = null
+        runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
+        audioRecord = null
+        releaseAudioEffects()
         try {
             mediaRecorder?.let { mr ->
                 try {
@@ -456,7 +647,9 @@ fun VoiceChatInputBar(
     onSendText: (String) -> Unit,
     onSendVoice: (audioBase64: String, durationSec: Long) -> Unit,
     onShowMessage: (String) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    showHeartbeatButton: Boolean = false,
+    onSendHeartbeat: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -513,7 +706,31 @@ fun VoiceChatInputBar(
                         }
                     )
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                if (showHeartbeatButton && enabled) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val hbTransition = rememberInfiniteTransition(label = "hbGlow")
+                    val hbGlowAlpha by hbTransition.animateFloat(
+                        initialValue = 0.14f,
+                        targetValue = 0.34f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(900),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "hbGlowAlpha"
+                    )
+                    IconButton(
+                        onClick = onSendHeartbeat,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE91E63).copy(alpha = hbGlowAlpha))
+                            .semantics { contentDescription = "Send Heartbeat Touch" }
+                            .testTag("private_heartbeat_button")
+                    ) {
+                        Text(text = "💓", fontSize = 20.sp)
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
                 val hasText = inputText.isNotBlank()
                 IconButton(
                     onClick = {
@@ -594,7 +811,7 @@ fun VoiceChatInputBar(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Recording ${formatAudioDuration(composerState.elapsedSec.toLong())} / 0:15",
+                            text = "Recording ${formatAudioDuration(composerState.elapsedSec.toLong())} / ${formatAudioDuration(MAX_RECORD_SECONDS.toLong())} • 🎙️ Noise-Free",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onErrorContainer
@@ -745,7 +962,8 @@ fun VoiceMessageBubble(
     durationSec: Long,
     isMe: Boolean,
     playbackController: VoicePlaybackController,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     val safeDuration = durationSec.coerceAtLeast(1L)
     val isActive = playbackController.activeItemId == messageId
@@ -795,8 +1013,8 @@ fun VoiceMessageBubble(
                     .fillMaxWidth()
                     .height(5.dp)
                     .clip(RoundedCornerShape(3.dp)),
-                color = if (isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+                color = if (isMe) Color.White else MaterialTheme.colorScheme.secondary,
+                trackColor = contentColor.copy(alpha = 0.22f)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Row(
@@ -807,13 +1025,13 @@ fun VoiceMessageBubble(
                 Text(
                     text = if (isPlaying) "Playing..." else "🎙️ Voice note",
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                    color = contentColor.copy(alpha = 0.82f)
                 )
                 Text(
                     text = timeLabel,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = contentColor
                 )
             }
         }

@@ -116,6 +116,8 @@ class MeraSukoonRepository(
     )
     private val guestStories = MutableStateFlow<List<StoryItem>>(emptyList())
     private val guestConfessions = MutableStateFlow<List<DilKiBaatPost>>(emptyList())
+    private val guestRewardClaims = MutableStateFlow<List<RewardClaim>>(emptyList())
+    private val guestLiveRequests = MutableStateFlow<List<LiveListenerRequest>>(emptyList())
 
     fun pairIdFor(uid1: String, uid2: String): String {
         val sorted = listOf(uid1, uid2).sorted()
@@ -536,7 +538,7 @@ class MeraSukoonRepository(
                     }
                     if (!msg.audioBase64.isNullOrBlank()) {
                         payload["audioBase64"] = msg.audioBase64
-                        payload["durationSec"] = msg.durationSec.coerceIn(0L, 15L)
+                        payload["durationSec"] = msg.durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
                     }
                     if (msg.senderRole == "OWNER" && firestoreGuestMsgs.any { it.id == msg.id }) {
                         payload["migratedFromGuestId"] = pendingGuestId
@@ -1074,6 +1076,34 @@ class MeraSukoonRepository(
         }
     }
 
+    fun observeUserPublicProfile(targetUserId: String): Flow<UserPublicProfile?> {
+        if (targetUserId.isBlank()) return flowOf(null)
+        if (isGuestMode || db == null) {
+            return guestPublicProfile.map { own ->
+                (guestDemoUsers + listOfNotNull(own)).firstOrNull { it.userId == targetUserId }
+            }
+        }
+        return flow {
+            val uid = requireUserId()
+            val path = "users/$targetUserId"
+            emitAll(
+                requireDb().collection("users").document(targetUserId)
+                    .snapshots()
+                    .map { snap ->
+                        if (snap.exists()) {
+                            snap.toObject(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } else null
+                    }
+                    .catch { err ->
+                        val fsErr = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && err is CancellationException) throw err
+                        Log.w(REPO_TAG, "observeUserPublicProfile($path, $uid) warning: ${err.message}")
+                        emit(null)
+                    }
+            )
+        }
+    }
+
     fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> {
         if (db == null) {
             return guestRoomMessages.map { it[roomId].orEmpty() }
@@ -1142,18 +1172,18 @@ class MeraSukoonRepository(
         durationSec: Long = 0L
     ): Result<Unit> {
         val isVoice = !audioBase64.isNullOrBlank()
-        val safeDuration = durationSec.coerceIn(0L, 15L)
+        val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
         val trimmed = if (isVoice) {
             rawText.trim().ifEmpty { "🎤 Voice message (${formatAudioDuration(safeDuration)})" }
         } else {
             rawText.trim()
         }
         if (isVoice) {
-            if (audioBase64!!.length > 120_000) {
-                return Result.failure(IllegalArgumentException("Voice note bahut badi hai (max 15 sec)."))
+            if (audioBase64!!.length > VOICE_MAX_BASE64_LEN) {
+                return Result.failure(IllegalArgumentException("Voice note bahut badi hai (max $VOICE_MAX_SECONDS sec)."))
             }
-            if (durationSec !in 1L..15L) {
-                return Result.failure(IllegalArgumentException("Voice message 1 se 15 seconds ke beech hona chahiye."))
+            if (durationSec !in 1L..VOICE_MAX_SECONDS.toLong()) {
+                return Result.failure(IllegalArgumentException("Voice message 1 se $VOICE_MAX_SECONDS seconds ke beech hona chahiye."))
             }
         } else {
             if (trimmed.isEmpty() || trimmed.length > 1000) {
@@ -1531,7 +1561,13 @@ class MeraSukoonRepository(
         }
     }
 
-    suspend fun createOrGetPrivateChat(myProfile: UserPublicProfile, friendProfile: UserPublicProfile): Result<String> {
+    suspend fun createOrGetPrivateChat(
+        myProfile: UserPublicProfile,
+        friendProfile: UserPublicProfile,
+        listenerChat: Boolean = false,
+        listenerId: String = "",
+        listenerMood: String = ""
+    ): Result<String> {
         if (friendProfile.userId == myProfile.userId) {
             return Result.failure(IllegalArgumentException("Aap khud ke saath private chat nahi shuru kar sakte."))
         }
@@ -1552,8 +1588,11 @@ class MeraSukoonRepository(
                     user2Name = u2.nickname,
                     user2UniqueId = u2.uniqueId,
                     user2AvatarIndex = u2.avatarIndex,
-                    lastMessage = "Dosti ki shuruwat! ✨",
+                    lastMessage = if (listenerChat) "🎧 Live Sukoon session shuru! ($listenerMood)" else "Dosti ki shuruwat! ✨",
                     lastSenderId = GUEST_UID,
+                    listenerChat = listenerChat,
+                    listenerId = listenerId,
+                    listenerMood = listenerMood,
                     createdAt = Timestamp.now(),
                     updatedAt = Timestamp.now()
                 )
@@ -1568,7 +1607,8 @@ class MeraSukoonRepository(
             val sortedIds = listOf(uid, friendProfile.userId).sorted()
             val chatId = "${sortedIds[0]}_${sortedIds[1]}"
             path = "private_chats/$chatId"
-            val chatRef = requireDb().collection("private_chats").document(chatId)
+            val firestore = requireDb()
+            val chatRef = firestore.collection("private_chats").document(chatId)
             val snap = chatRef.get().await()
             if (!snap.exists()) {
                 val u1 = if (myProfile.userId == sortedIds[0]) myProfile else friendProfile
@@ -1576,11 +1616,11 @@ class MeraSukoonRepository(
                 val myOwnerUid = auth.currentUser?.uid ?: uid
                 val otherOwnerUid = friendProfile.ownerUid.ifBlank {
                     runCatching {
-                        requireDb().collection("users").document(friendProfile.userId).get().await().getString("ownerUid")
+                        firestore.collection("users").document(friendProfile.userId).get().await().getString("ownerUid")
                     }.getOrNull().orEmpty().ifBlank { friendProfile.userId }
                 }
                 val ownerUids = listOf(myOwnerUid, otherOwnerUid).filter { it.isNotBlank() }.distinct()
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "participantIds" to sortedIds,
                     "ownerUids" to ownerUids,
                     "user1Id" to u1.userId,
@@ -1591,12 +1631,28 @@ class MeraSukoonRepository(
                     "user2Name" to u2.nickname,
                     "user2UniqueId" to u2.uniqueId,
                     "user2AvatarIndex" to u2.avatarIndex,
-                    "lastMessage" to "Dosti ki shuruwat! ✨",
+                    "lastMessage" to if (listenerChat) "🎧 Live Sukoon session shuru! ($listenerMood)" else "Dosti ki shuruwat! ✨",
                     "lastSenderId" to uid,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (listenerChat) {
+                    payload["listenerChat"] = true
+                    payload["listenerId"] = listenerId
+                    payload["listenerMood"] = listenerMood.take(80)
+                }
                 chatRef.set(payload).await()
+            } else if (listenerChat) {
+                runCatching {
+                    chatRef.update(
+                        mapOf(
+                            "listenerChat" to true,
+                            "listenerId" to listenerId,
+                            "listenerMood" to listenerMood.take(80),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(chatId)
         } catch (e: CancellationException) {
@@ -1626,7 +1682,7 @@ class MeraSukoonRepository(
                     .map { snap ->
                         snap.toObjects(PrivateMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             .filter { uid in it.participantIds }
-                            .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                            .sortedBy { it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: Long.MAX_VALUE }
                     }
                     .handleStreamErrors(OperationType.LIST, path, uid)
             )
@@ -1640,21 +1696,28 @@ class MeraSukoonRepository(
         rawText: String,
         messageId: String = UUID.randomUUID().toString(),
         audioBase64: String? = null,
-        durationSec: Long = 0L
+        durationSec: Long = 0L,
+        messageType: String = if (!audioBase64.isNullOrBlank()) "voice" else "text"
     ): Result<Unit> {
         val isVoice = !audioBase64.isNullOrBlank()
-        val safeDuration = durationSec.coerceIn(0L, 15L)
+        val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
         val trimmed = if (isVoice) {
             rawText.trim().ifEmpty { "🎤 Voice message (${formatAudioDuration(safeDuration)})" }
         } else {
             rawText.trim()
         }
+        val cleanType = when {
+            isVoice -> "voice"
+            messageType == "heartbeat" -> "heartbeat"
+            else -> "text"
+        }
+        val nowMs = System.currentTimeMillis()
         if (isVoice) {
-            if (audioBase64!!.length > 120_000) {
-                return Result.failure(IllegalArgumentException("Voice note bahut badi hai (max 15 sec)."))
+            if (audioBase64!!.length > VOICE_MAX_BASE64_LEN) {
+                return Result.failure(IllegalArgumentException("Voice note bahut badi hai (max $VOICE_MAX_SECONDS sec)."))
             }
-            if (durationSec !in 1L..15L) {
-                return Result.failure(IllegalArgumentException("Voice message 1 se 15 seconds ke beech hona chahiye."))
+            if (durationSec !in 1L..VOICE_MAX_SECONDS.toLong()) {
+                return Result.failure(IllegalArgumentException("Voice message 1 se $VOICE_MAX_SECONDS seconds ke beech hona chahiye."))
             }
         } else {
             if (trimmed.isEmpty() || trimmed.length > 1000) {
@@ -1678,6 +1741,11 @@ class MeraSukoonRepository(
                 text = trimmed,
                 audioBase64 = audioBase64,
                 durationSec = if (isVoice) safeDuration else 0L,
+                timestamp = nowMs,
+                isSeen = false,
+                seenAt = 0L,
+                reaction = "",
+                messageType = cleanType,
                 createdAt = Timestamp.now()
             )
             val mapCopy = guestPrivateMessages.value.toMutableMap()
@@ -1711,6 +1779,11 @@ class MeraSukoonRepository(
                 "senderId" to uid,
                 "senderName" to myProfile.nickname.ifBlank { "Dost" },
                 "text" to trimmed,
+                "timestamp" to nowMs,
+                "isSeen" to false,
+                "seenAt" to 0L,
+                "reaction" to "",
+                "messageType" to cleanType,
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (isVoice) {
@@ -1732,7 +1805,11 @@ class MeraSukoonRepository(
             if (otherUserId.isNotBlank() && !isStoryReplyPreview) {
                 val resolved = resolveSenderProfileForNotification(myProfile)
                 val senderLabel = resolved?.nickname?.ifBlank { formatSenderHandle(resolved) }.orEmpty().ifBlank { "Dost" }
-                val notifBody = if (isVoice) "Sent a voice message 🎙️" else trimmed.take(120)
+                val notifBody = when {
+                    isVoice -> "Sent a voice message 🎙️"
+                    cleanType == "heartbeat" -> "💓 Sent you a Heartbeat Touch!"
+                    else -> trimmed.take(120)
+                }
                 sendUserNotification(
                     targetUserId = otherUserId,
                     type = "CHAT_MESSAGE",
@@ -1746,6 +1823,161 @@ class MeraSukoonRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markPrivateMessagesSeen(chatId: String, messageIds: List<String>): Result<Unit> {
+        val cleanIds = messageIds.filter { it.isNotBlank() }.distinct()
+        if (chatId.isBlank() || cleanIds.isEmpty()) return Result.success(Unit)
+        val nowMs = System.currentTimeMillis()
+        if (isGuestMode || db == null) {
+            val mapCopy = guestPrivateMessages.value.toMutableMap()
+            mapCopy[chatId] = mapCopy[chatId].orEmpty().map { msg ->
+                if (msg.id in cleanIds && !msg.isSeen) msg.copy(isSeen = true, seenAt = nowMs) else msg
+            }
+            guestPrivateMessages.value = mapCopy
+            return Result.success(Unit)
+        }
+        val path = "private_chats/$chatId/messages"
+        return try {
+            requireUserId()
+            val firestore = requireDb()
+            cleanIds.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                val colRef = firestore.collection("private_chats").document(chatId).collection("messages")
+                chunk.forEach { msgId ->
+                    batch.update(
+                        colRef.document(msgId),
+                        mapOf(
+                            "isSeen" to true,
+                            "seenAt" to nowMs
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "markPrivateMessagesSeen warning ($path): ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserLiveMood(mood: String): Result<Unit> {
+        val cleanMood = mood.trim().take(80).ifBlank { "🌿 Sukoon" }
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                liveMood = cleanMood,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "liveMood" to cleanMood,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendHeartbeatTouch(
+        chatId: String,
+        participantIds: List<String>,
+        myProfile: UserPublicProfile,
+        messageId: String = UUID.randomUUID().toString()
+    ): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
+        val hbText = "💓 Sent a Heartbeat Touch"
+        if (isGuestMode || db == null) {
+            guestPrivateChats.value = guestPrivateChats.value.map { chat ->
+                if (chat.id == chatId) {
+                    chat.copy(
+                        lastHeartbeatAt = nowMs,
+                        heartbeatFromUid = GUEST_UID,
+                        lastMessage = hbText,
+                        lastSenderId = GUEST_UID,
+                        updatedAt = Timestamp.now()
+                    )
+                } else chat
+            }
+            return sendPrivateMessage(
+                chatId = chatId,
+                participantIds = participantIds,
+                myProfile = myProfile,
+                rawText = hbText,
+                messageId = messageId,
+                messageType = "heartbeat"
+            )
+        }
+        val path = "private_chats/$chatId"
+        return try {
+            val uid = requireUserId()
+            val firestore = requireDb()
+            firestore.collection("private_chats").document(chatId).update(
+                mapOf(
+                    "lastHeartbeatAt" to nowMs,
+                    "heartbeatFromUid" to uid,
+                    "lastMessage" to hbText,
+                    "lastSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            sendPrivateMessage(
+                chatId = chatId,
+                participantIds = participantIds,
+                myProfile = myProfile,
+                rawText = hbText,
+                messageId = messageId,
+                messageType = "heartbeat"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePrivateMessageReaction(
+        chatId: String,
+        messageId: String,
+        reactionEmoji: String
+    ): Result<Unit> {
+        if (chatId.isBlank() || messageId.isBlank()) return Result.success(Unit)
+        val cleanReaction = reactionEmoji.trim().take(16)
+        if (isGuestMode || db == null) {
+            val mapCopy = guestPrivateMessages.value.toMutableMap()
+            mapCopy[chatId] = mapCopy[chatId].orEmpty().map { msg ->
+                if (msg.id == messageId) msg.copy(reaction = cleanReaction) else msg
+            }
+            guestPrivateMessages.value = mapCopy
+            return Result.success(Unit)
+        }
+        val path = "private_chats/$chatId/messages/$messageId"
+        return try {
+            requireUserId()
+            requireDb().collection("private_chats").document(chatId)
+                .collection("messages").document(messageId)
+                .update("reaction", cleanReaction)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1889,9 +2121,9 @@ class MeraSukoonRepository(
         durationSec: Long = 0L
     ): Result<String> {
         val isVoice = !audioBase64.isNullOrBlank()
-        val safeDuration = durationSec.coerceIn(0L, 15L)
-        if (isVoice && audioBase64!!.length > 120_000) {
-            return Result.failure(IllegalArgumentException("Voice note size limit (15 seconds) se zyada hai."))
+        val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
+        if (isVoice && audioBase64!!.length > VOICE_MAX_BASE64_LEN) {
+            return Result.failure(IllegalArgumentException("Voice note size limit ($VOICE_MAX_SECONDS seconds) se zyada hai."))
         }
         val trimmed = rawText.trim()
         if (trimmed.isEmpty() || trimmed.length > 2000) {
@@ -3586,6 +3818,460 @@ class MeraSukoonRepository(
             } catch (e: Exception) {
                 Result.failure(e)
             }
+        }
+    }
+
+    // ==================== LISTENER MODE, AUTO-ROUTING, RATING & WALLET ====================
+
+    suspend fun updateListenerSettings(
+        listenerMode: Boolean,
+        listenerStatus: String,
+        listenerTopics: List<String>
+    ): Result<Unit> {
+        val cleanStatus = if (listenerStatus == "BUSY") "BUSY" else "ONLINE"
+        val cleanTopics = listenerTopics.distinct().take(10)
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                listenerMode = listenerMode,
+                listenerStatus = cleanStatus,
+                listenerTopics = cleanTopics,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "listenerMode" to listenerMode,
+                    "listenerStatus" to cleanStatus,
+                    "listenerTopics" to cleanTopics,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveUpiId(upiId: String): Result<Unit> {
+        val cleaned = upiId.trim().take(120)
+        if (cleaned.length < 3 || !cleaned.contains("@")) {
+            return Result.failure(IllegalArgumentException("Valid UPI ID daalein (jaise: name@okaxis)."))
+        }
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                upiId = cleaned,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "upiId" to cleaned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementOwnListenerSessions(delta: Long = 1L): Result<Unit> {
+        if (delta <= 0L) return Result.success(Unit)
+        if (isGuestMode || db == null) {
+            val cur = guestPublicProfile.value
+            if (cur != null) {
+                guestPublicProfile.value = cur.copy(
+                    listenerSessionsCount = cur.listenerSessionsCount + delta,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "listenerSessionsCount" to FieldValue.increment(delta),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rateListener(listenerUid: String, stars: Int): Result<Double> {
+        val clampedStars = stars.coerceIn(1, 5)
+        if (listenerUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Listener ID invalid hai."))
+        }
+        if (isGuestMode || db == null) {
+            return Result.success(clampedStars.toDouble())
+        }
+        val myUid = requireUserId()
+        if (myUid == listenerUid) {
+            return Result.failure(IllegalArgumentException("Aap khud ko rate nahi kar sakte."))
+        }
+        val firestore = requireDb()
+        val targetRef = firestore.collection("users").document(listenerUid)
+        val path = targetRef.path
+        return try {
+            val newAverage = firestore.runTransaction { tx ->
+                val snap = tx.get(targetRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Listener profile nahi mili.")
+                }
+                val isListener = snap.getBoolean("listenerMode") ?: false
+                if (!isListener) {
+                    throw IllegalStateException("Is user ka Listener Mode active nahi hai.")
+                }
+                val prevSum = snap.getLong("ratingSum") ?: 0L
+                val prevCount = snap.getLong("ratingCount") ?: 0L
+                val nextCount = prevCount + 1L
+                val nextSum = prevSum + clampedStars.toLong()
+                val avg = kotlin.math.round((nextSum.toDouble() / nextCount.toDouble()) * 10.0) / 10.0
+                tx.update(
+                    targetRef,
+                    mapOf(
+                        "ratingSum" to nextSum,
+                        "ratingCount" to nextCount,
+                        "listenerRating" to avg,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                avg
+            }.await()
+            Result.success(newAverage)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeMyRewardClaims(): Flow<List<RewardClaim>> {
+        if (isGuestMode || db == null) {
+            return guestRewardClaims
+        }
+        return flow {
+            val uid = requireUserId()
+            val path = "reward_claims"
+            emitAll(
+                requireDb().collection("reward_claims")
+                    .whereEqualTo("uid", uid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(RewardClaim::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
+                    }
+                    .handleStreamErrors(OperationType.LIST, path, uid)
+            )
+        }
+    }
+
+    suspend fun submitRewardClaim(
+        myProfile: UserPublicProfile,
+        upiId: String,
+        amount: Long,
+        sessionsCount: Long,
+        likesCount: Long
+    ): Result<String> {
+        val cleanUpi = upiId.trim().take(120)
+        if (cleanUpi.length < 3 || !cleanUpi.contains("@")) {
+            return Result.failure(IllegalArgumentException("Pehle apni valid UPI ID save karein."))
+        }
+        if (amount < MIN_REWARD_WITHDRAWAL_RS) {
+            return Result.failure(IllegalArgumentException("Minimum withdrawal ₹$MIN_REWARD_WITHDRAWAL_RS hai."))
+        }
+        if (isGuestMode || db == null) {
+            val claim = RewardClaim(
+                id = UUID.randomUUID().toString(),
+                uid = GUEST_UID,
+                username = myProfile.uniqueId,
+                email = "",
+                upiId = cleanUpi,
+                amount = amount,
+                sessionsCount = sessionsCount,
+                likesCount = likesCount,
+                status = "pending",
+                timestamp = Timestamp.now()
+            )
+            guestRewardClaims.value = listOf(claim) + guestRewardClaims.value
+            return Result.success(claim.id)
+        }
+        val uid = requireUserId()
+        val email = (myProfile.email.ifBlank { auth.currentUser?.email.orEmpty() }).take(200)
+        val docRef = requireDb().collection("reward_claims").document()
+        val path = docRef.path
+        return try {
+            val payload = mapOf(
+                "uid" to uid,
+                "username" to myProfile.uniqueId.ifBlank { myProfile.nickname }.take(60),
+                "email" to email,
+                "upiId" to cleanUpi,
+                "amount" to amount,
+                "sessionsCount" to sessionsCount.coerceAtLeast(0L),
+                "likesCount" to likesCount.coerceAtLeast(0L),
+                "status" to "pending",
+                "timestamp" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeOnlineListeners(): Flow<List<UserPublicProfile>> {
+        if (isGuestMode || db == null) {
+            return flowOf(guestDemoUsers)
+        }
+        val path = "users"
+        return requireDb().collection("users")
+            .whereEqualTo("listenerMode", true)
+            .limit(100)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareByDescending<UserPublicProfile> { it.isOwnerAccount() }
+                            .thenByDescending { it.online && it.listenerStatus == "ONLINE" }
+                            .thenByDescending { it.computedListenerRating() }
+                            .thenByDescending { it.listenerSessionsCount }
+                    )
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeOnlineListeners warning: ${err.message}")
+                emit(emptyList())
+            }
+    }
+
+    suspend fun createLiveListenerRequest(
+        myProfile: UserPublicProfile,
+        mood: String
+    ): Result<String> {
+        val cleanMood = mood.trim().ifBlank { "🌿 Zindagi & Sukoon" }.take(80)
+        if (isGuestMode || db == null) {
+            val req = LiveListenerRequest(
+                id = UUID.randomUUID().toString(),
+                requesterId = GUEST_UID,
+                requesterName = myProfile.nickname.ifBlank { "Dost" },
+                requesterUniqueId = myProfile.uniqueId.ifBlank { "#SUK0000" },
+                requesterAvatarIndex = myProfile.avatarIndex,
+                mood = cleanMood,
+                status = "waiting",
+                createdAtMs = System.currentTimeMillis(),
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+            guestLiveRequests.value = listOf(req) + guestLiveRequests.value
+            return Result.success(req.id)
+        }
+        val uid = requireUserId()
+        val docRef = requireDb().collection("live_listener_requests").document()
+        val path = docRef.path
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "requesterId" to uid,
+                "requesterName" to myProfile.nickname.ifBlank { "Dost" }.take(40),
+                "requesterUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
+                "requesterAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
+                "mood" to cleanMood,
+                "status" to "waiting",
+                "createdAtMs" to System.currentTimeMillis(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= 360_000) {
+                payload["requesterAvatarBase64"] = myProfile.avatarBase64
+            }
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeLiveListenerRequest(requestId: String): Flow<LiveListenerRequest?> {
+        if (requestId.isBlank()) return flowOf(null)
+        if (isGuestMode || db == null) {
+            return guestLiveRequests.map { list -> list.firstOrNull { it.id == requestId } }
+        }
+        val docRef = requireDb().collection("live_listener_requests").document(requestId)
+        return docRef.snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.toObject(LiveListenerRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeLiveListenerRequest error: ${err.message}")
+                emit(null)
+            }
+    }
+
+    fun observeWaitingListenerRequests(): Flow<List<LiveListenerRequest>> {
+        if (isGuestMode || db == null) {
+            return guestLiveRequests.map { list -> list.filter { it.status == "waiting" } }
+        }
+        val uid = requireUserId()
+        return requireDb().collection("live_listener_requests")
+            .whereEqualTo("status", "waiting")
+            .limit(50)
+            .snapshots()
+            .map { snap ->
+                val nowMs = System.currentTimeMillis()
+                snap.toObjects(LiveListenerRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { req ->
+                        req.requesterId != uid &&
+                            req.status == "waiting" &&
+                            (nowMs - req.createdAtMs) <= 60_000L
+                    }
+                    .sortedByDescending { it.createdAtMs }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeWaitingListenerRequests error: ${err.message}")
+                emit(emptyList())
+            }
+    }
+
+    suspend fun acceptLiveListenerRequest(
+        myProfile: UserPublicProfile,
+        request: LiveListenerRequest
+    ): Result<String> {
+        if (isGuestMode || db == null) {
+            val chatId = pairIdFor(GUEST_UID, request.requesterId)
+            return Result.success(chatId)
+        }
+        val uid = requireUserId()
+        if (request.requesterId == uid) {
+            return Result.failure(IllegalArgumentException("Apni hi request accept nahi kar sakte."))
+        }
+        val firestore = requireDb()
+        val reqRef = firestore.collection("live_listener_requests").document(request.id)
+        val chatId = pairIdFor(uid, request.requesterId)
+        val path = reqRef.path
+        return try {
+            firestore.runTransaction { tx ->
+                val snap = tx.get(reqRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Ye live request ab available nahi hai.")
+                }
+                val currentStatus = snap.getString("status") ?: ""
+                if (currentStatus != "waiting") {
+                    throw IllegalStateException("Kisi aur saathi ne ye request pehle hi accept kar li hai.")
+                }
+                tx.update(
+                    reqRef,
+                    mapOf(
+                        "status" to "matched",
+                        "acceptedByUid" to uid,
+                        "acceptedByName" to myProfile.nickname.ifBlank { "Saathi" }.take(40),
+                        "chatId" to chatId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            // Clear any conflicting PENDING chat_request so private_chats/{chatId}/messages opens immediately
+            runCatching {
+                val chatReqRef = firestore.collection("chat_requests").document(chatId)
+                val chatReqSnap = chatReqRef.get().await()
+                if (chatReqSnap.exists() && chatReqSnap.getString("status") != "ACCEPTED") {
+                    val receiver = chatReqSnap.getString("receiverId") ?: ""
+                    if (receiver == uid) {
+                        chatReqRef.update(
+                            mapOf(
+                                "status" to "ACCEPTED",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } else {
+                        chatReqRef.delete().await()
+                    }
+                }
+            }
+
+            val requesterProfile = UserPublicProfile(
+                userId = request.requesterId,
+                nickname = request.requesterName.ifBlank { "Dost" },
+                uniqueId = request.requesterUniqueId.ifBlank { "#SUK0000" },
+                avatarIndex = request.requesterAvatarIndex,
+                avatarBase64 = request.requesterAvatarBase64
+            )
+            createOrGetPrivateChat(
+                myProfile = myProfile,
+                friendProfile = requesterProfile,
+                listenerChat = true,
+                listenerId = uid,
+                listenerMood = request.mood
+            ).getOrThrow()
+
+            // Award +1 session credit to the Listener who accepted
+            runCatching {
+                incrementOwnListenerSessions(1L)
+            }
+
+            Result.success(chatId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLiveListenerRequestStatus(requestId: String, status: String): Result<Unit> {
+        val cleanStatus = if (status == "timeout") "timeout" else "cancelled"
+        if (requestId.isBlank()) return Result.success(Unit)
+        if (isGuestMode || db == null) {
+            guestLiveRequests.value = guestLiveRequests.value.map {
+                if (it.id == requestId) it.copy(status = cleanStatus) else it
+            }
+            return Result.success(Unit)
+        }
+        val path = "live_listener_requests/$requestId"
+        return try {
+            requireDb().collection("live_listener_requests").document(requestId).update(
+                mapOf(
+                    "status" to cleanStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "updateLiveListenerRequestStatus warning ($path): ${e.message}")
+            Result.failure(e)
         }
     }
 }

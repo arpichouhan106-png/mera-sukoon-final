@@ -53,6 +53,8 @@ import com.example.R
 import com.example.ai.SaathiStyle
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
+import com.example.data.LISTENER_MOOD_TOPICS
+import com.example.data.LiveListenerRequest
 import com.example.data.PUBLIC_CHAT_ROOMS
 import com.example.data.PrivateChat
 import com.example.data.UiState
@@ -72,8 +74,9 @@ import com.example.ui.stories.StoriesBar
 import com.example.ui.stories.StoryCreatorDialog
 import com.example.ui.stories.StoryViewerDialog
 import com.example.ui.stories.groupStoriesByAuthor
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     viewModel: MeraSukoonViewModel,
@@ -158,6 +161,32 @@ fun HomeScreen(
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
+
+    val onlineListeners by viewModel.onlineListeners.collectAsState()
+    val waitingListenerRequests by viewModel.waitingListenerRequests.collectAsState()
+    val selectedListenerMood by viewModel.selectedListenerMood.collectAsState()
+    val isSearchingLiveListener by viewModel.isSearchingLiveListener.collectAsState()
+    val liveCountdownSec by viewModel.liveCountdownSec.collectAsState()
+    val matchedNavTarget by viewModel.matchedListenerNavigation.collectAsState()
+    val fallbackHostAiStyle by viewModel.fallbackToHostAiSignal.collectAsState()
+
+    LaunchedEffect(matchedNavTarget) {
+        val target = matchedNavTarget ?: return@LaunchedEffect
+        viewModel.consumeMatchedListenerNavigation()
+        onOpenPrivateChat(
+            target.chatId,
+            target.friendId,
+            target.friendName,
+            target.friendAvatarIndex,
+            target.friendUniqueId
+        )
+    }
+
+    LaunchedEffect(fallbackHostAiStyle) {
+        val style = fallbackHostAiStyle ?: return@LaunchedEffect
+        viewModel.consumeFallbackToHostAiSignal()
+        onOpenAiChat(style)
+    }
 
     val myProfile = (profileState as? UiState.Success)?.data
     val blockedIds = (privateInfoState as? UiState.Success)?.data?.blockedUserIds.orEmpty()
@@ -597,90 +626,113 @@ fun HomeScreen(
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp
-            ) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (incomingRequests.isNotEmpty()) {
-                                    Badge { Text("${incomingRequests.size}") }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (selectedTab == 0 || selectedTab == 2) {
+                    BannerAdView(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .testTag("home_bottom_banner_ad")
+                    )
+                }
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp
+                ) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (incomingRequests.isNotEmpty()) {
+                                        Badge { Text("${incomingRequests.size}") }
+                                    }
                                 }
+                            ) {
+                                Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
                             }
-                        ) {
-                            Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = strings.tabMeriChats,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier.testTag("tab_meri_chats")
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = strings.tabDilKiBaat) },
-                    label = {
-                        Text(
-                            text = strings.tabDilKiBaat,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier.testTag("tab_dil_ki_baat")
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Favorite, contentDescription = strings.tabDilSeSukoon) },
-                    label = {
-                        Text(
-                            text = strings.tabDilSeSukoon,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier.testTag("tab_dil_se_saathi")
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
-                    label = {
-                        Text(
-                            text = strings.tabGupShup,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier.testTag("tab_chat_rooms")
-                )
+                        },
+                        label = {
+                            Text(
+                                text = strings.tabMeriChats,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_meri_chats")
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = strings.tabDilKiBaat) },
+                        label = {
+                            Text(
+                                text = strings.tabDilKiBaat,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_dil_ki_baat")
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Favorite, contentDescription = strings.tabDilSeSukoon) },
+                        label = {
+                            Text(
+                                text = strings.tabDilSeSukoon,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_dil_se_saathi")
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
+                        label = {
+                            Text(
+                                text = strings.tabGupShup,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_chat_rooms")
+                    )
+                }
             }
         }
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            when (selectedTab) {
+            if (!viewModel.isGuestMode && myProfile?.listenerMode == true && waitingListenerRequests.isNotEmpty()) {
+                val topLiveReq = waitingListenerRequests.first()
+                IncomingLiveListenerBanner(
+                    request = topLiveReq,
+                    onAccept = { viewModel.acceptIncomingLiveRequest(topLiveReq) }
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (selectedTab) {
                 3 -> {
                     // Tab 3: Single Live Public Room ('GupShup Room')
                     LazyColumn(
@@ -874,14 +926,21 @@ fun HomeScreen(
                 }
 
                 2 -> {
-                    // Tab 2: Dil Se Sukoon (Full-Screen Edge-to-Edge Gemini AI + Live Owner Intro + Top Banner Ad)
+                    // Tab 2: Dil Se Sukoon ❤️ (Pinned Official Host + Smart 30s Live Listener Auto-Routing + Moods + AI Saathi)
+                    val matchingListeners = remember(onlineListeners, selectedListenerMood, viewModel.currentUserId) {
+                        onlineListeners.filter { listener ->
+                            val uid = listener.userId.ifBlank { listener.id }
+                            uid != viewModel.currentUserId &&
+                                !listener.isOwnerAccount() &&
+                                (listener.listenerTopics.isEmpty() || selectedListenerMood in listener.listenerTopics)
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.background)
                     ) {
-                        BannerAdView()
-
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -891,7 +950,7 @@ fun HomeScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(185.dp)
+                                    .height(172.dp)
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
@@ -904,7 +963,7 @@ fun HomeScreen(
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
                                             )
                                         )
                                 )
@@ -916,14 +975,14 @@ fun HomeScreen(
                                 ) {
                                     AvatarBadge(
                                         avatarIndex = 2L,
-                                        size = 54.dp,
+                                        size = 52.dp,
                                         showOnlineDot = true,
                                         isOnline = true
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            text = "Dil Se Sukoon",
+                                            text = "Dil Se Sukoon ❤️",
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White
@@ -940,30 +999,322 @@ fun HomeScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 18.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text(
-                                    text = "Kabhi akela lage, dil bhari ho ya pyari baatein karni ho — Dil Se Sukoon aapki har baat samajhkar naya aur emotional jawaab deta hai, aur mauka milne par Owner bhi live judte hain.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                // Pinned Official Host Card at Top
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFF0E7C61).copy(alpha = 0.12f),
+                                    border = BorderStroke(1.2.dp, Color(0xFF0E7C61).copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenAiChat(null) }
+                                        .testTag("pinned_official_host_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AvatarBadge(
+                                            avatarIndex = 2L,
+                                            size = 48.dp,
+                                            showOnlineDot = true,
+                                            isOnline = true,
+                                            isVip = true
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "Arpita • Official Host 👑",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF0E7C61)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = Color(0xFF0E7C61),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "PINNED",
+                                                        color = Color.White,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "24x7 Dil Se Sukoon + Live Owner Guidance • First 5 Mins Free",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "Open Official Host Chat",
+                                            tint = Color(0xFF0E7C61)
+                                        )
+                                    }
+                                }
 
-                                Spacer(modifier = Modifier.height(16.dp))
-
+                                // Mood Filter Chips for Live Listener Matching
                                 Text(
-                                    text = "Apna Mood & Style Chunein:",
+                                    text = "1. Kis Baat / Mood par Chat Karni Hai?",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
 
-                                Spacer(modifier = Modifier.height(10.dp))
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    LISTENER_MOOD_TOPICS.forEach { mood ->
+                                        val isSelected = mood == selectedListenerMood
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { viewModel.selectListenerMood(mood) },
+                                            label = {
+                                                Text(
+                                                    text = mood,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("mood_filter_chip_${mood.hashCode()}")
+                                        )
+                                    }
+                                }
+
+                                // 30-Second Live Matching Card or Glowing Connect CTA
+                                if (isSearchingLiveListener) {
+                                    Card(
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("live_listener_searching_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "⚡ Live Listener Dhundh Rahe Hain...",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Surface(
+                                                    color = Color(0xFF0E7C61),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "0:${liveCountdownSec.toString().padStart(2, '0')}",
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 13.sp,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { (liveCountdownSec.toFloat() / 30f).coerceIn(0f, 1f) },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                            )
+                                            Text(
+                                                text = "Mood: $selectedListenerMood • 30s me koi join na ho to Official Host / AI auto-connect ho jayega.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { viewModel.cancelLiveListenerSearch() },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("cancel_live_search_button"),
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text("Cancel")
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        viewModel.cancelLiveListenerSearch()
+                                                        onOpenAiChat(null)
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp),
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text("Open Host/AI", fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            if (viewModel.isGuestMode) {
+                                                showGuestGoogleDialog = true
+                                            } else {
+                                                viewModel.startLiveListenerAutoRoute(selectedListenerMood)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF0E7C61),
+                                            contentColor = Color.White
+                                        ),
+                                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 5.dp),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                            .testTag("connect_live_listener_button")
+                                    ) {
+                                        Text(
+                                            text = "⚡ Connect Live Sukoon Listener",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                }
+
+                                // Matching Online Listeners Section
+                                Text(
+                                    text = "Online Matching Listeners (${matchingListeners.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+
+                                if (matchingListeners.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Abhi is mood me koi human listener free nahi dikh raha — upar 'Connect Live Sukoon Listener' dabayein ya Official Host / AI se baat karein ✨",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                } else {
+                                    matchingListeners.take(8).forEach { listener ->
+                                        val isListenerOnline = listener.online && listener.listenerStatus == "ONLINE"
+                                        val ratingLabel = if (listener.ratingCount > 0L) {
+                                            "${String.format(Locale.US, "%.1f", listener.computedListenerRating())} ★"
+                                        } else {
+                                            "New ★"
+                                        }
+                                        Card(
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("online_listener_card_${listener.userId}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                AvatarBadge(
+                                                    avatarIndex = listener.avatarIndex,
+                                                    avatarBase64 = listener.avatarBase64,
+                                                    size = 44.dp,
+                                                    showOnlineDot = true,
+                                                    isOnline = isListenerOnline,
+                                                    isVip = listener.hasActiveVipFrame()
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${listener.nickname} • $ratingLabel",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (listener.listenerTopics.isNotEmpty()) {
+                                                            listener.listenerTopics.take(2).joinToString(" • ")
+                                                        } else {
+                                                            "🌿 All Sukoon Topics"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.outline,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        if (viewModel.isGuestMode) {
+                                                            showGuestGoogleDialog = true
+                                                        } else {
+                                                            viewModel.connectWithSelectedListener(
+                                                                listenerProfile = listener,
+                                                                mood = selectedListenerMood
+                                                            ) { target ->
+                                                                onOpenPrivateChat(
+                                                                    target.chatId,
+                                                                    target.friendId,
+                                                                    target.friendName,
+                                                                    target.friendAvatarIndex,
+                                                                    target.friendUniqueId
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("connect_listener_btn_${listener.userId}")
+                                                ) {
+                                                    Text("Chat", fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                Text(
+                                    text = "Dil Se AI & Host Companion Styles:",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
 
                                 SaathiStyle.entries.forEach { style ->
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 4.dp)
                                             .clickable { onOpenAiChat(style.label) },
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant
@@ -993,8 +1344,6 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-
-                                Spacer(modifier = Modifier.height(18.dp))
 
                                 Button(
                                     onClick = { onOpenAiChat(null) },
@@ -1516,6 +1865,69 @@ fun HomeScreen(
                     }
                     }
                 }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingLiveListenerBanner(
+    request: LiveListenerRequest,
+    onAccept: () -> Unit
+) {
+    Surface(
+        color = Color(0xFF0E7C61).copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, Color(0xFF0E7C61).copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("incoming_live_listener_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AvatarBadge(
+                avatarIndex = request.requesterAvatarIndex,
+                avatarBase64 = request.requesterAvatarBase64,
+                size = 40.dp,
+                showOnlineDot = true,
+                isOnline = true
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "🎧 Live Sukoon Request!",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0E7C61)
+                )
+                Text(
+                    text = "${request.requesterName} • ${request.mood}",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = onAccept,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF0E7C61),
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("accept_live_listener_request_btn")
+            ) {
+                Text("✓ Accept & Reply", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

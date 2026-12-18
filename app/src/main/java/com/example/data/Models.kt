@@ -4,7 +4,12 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 const val OWNER_EMAIL = "arpichouhan106@gmail.com"
 const val OWNER_HOST_PIN = "2026"
@@ -13,6 +18,50 @@ const val FREE_DAILY_POST_LIMIT = 2
 const val STORY_LIFETIME_MS = 24L * 60L * 60L * 1000L
 const val VIP_FRAME_DURATION_MS = 24L * 60L * 60L * 1000L
 const val GOLD_POST_HIGHLIGHT_MS = 2L * 60L * 60L * 1000L
+const val VOICE_MAX_SECONDS = 25
+const val VOICE_MAX_BASE64_LEN = 180_000
+const val MIN_REWARD_WITHDRAWAL_RS = 149L
+
+val LISTENER_MOOD_TOPICS = listOf(
+    "❤️ Love & Romance",
+    "😂 Comedy & Fun",
+    "🥺 Emotional & Deep Talk",
+    "💔 Breakup & Heartbreak",
+    "🤝 Relationship & Advice",
+    "🌿 Zindagi & Sukoon"
+)
+
+val CHAT_MOOD_OPTIONS = listOf(
+    "😊 Khush",
+    "🥺 Yaad aa rahi hai",
+    "❤️ Pyaar",
+    "🤝 Bestie Vibe",
+    "😴 Thaka hua",
+    "🌿 Sukoon"
+)
+
+val CHAT_ICEBREAKERS = listOf(
+    "👋 Kaise ho?",
+    "🌿 Aaj ka din kaisa raha?",
+    "☕ Chai hui ya nahi?",
+    "🥺 Yaad aa rahi thi",
+    "✨ Ek baat bataun?"
+)
+
+val CHAT_REACTION_EMOJIS = listOf("❤️", "😂", "🥺", "🔥", "💓")
+
+enum class ChatWallpaperTheme(val label: String) {
+    SUKOON_MINT("🌿 Sukoon Mint"),
+    ISHQ_ROSE("🌸 Ishq Rose"),
+    STARRY_NIGHT("🌙 Starry Night"),
+    SHAAM_E_CHAI("☕ Shaam-e-Chai"),
+    CLASSIC_CLEAN("✨ Classic Clean");
+
+    companion object {
+        fun fromName(raw: String?): ChatWallpaperTheme =
+            entries.firstOrNull { it.name == raw } ?: SUKOON_MINT
+    }
+}
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -45,11 +94,25 @@ data class UserPublicProfile(
     val avatarBase64: String? = null,
     val online: Boolean = true,
     val vipFrameUntilMs: Long = 0L,
+    val listenerMode: Boolean = false,
+    val listenerStatus: String = "ONLINE", // "ONLINE" or "BUSY"
+    val listenerTopics: List<String> = emptyList(),
+    val listenerRating: Double = 0.0,
+    val ratingSum: Long = 0L,
+    val ratingCount: Long = 0L,
+    val listenerSessionsCount: Long = 0L,
+    val upiId: String = "",
+    val liveMood: String = "🌿 Sukoon",
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun hasActiveVipFrame(nowMs: Long = System.currentTimeMillis()): Boolean = vipFrameUntilMs > nowMs
+    fun computedListenerRating(): Double =
+        if (ratingCount > 0L) (ratingSum.toDouble() / ratingCount.toDouble()).coerceIn(0.0, 5.0)
+        else listenerRating.coerceIn(0.0, 5.0)
+    fun isOwnerAccount(): Boolean =
+        email.trim().equals(OWNER_EMAIL, ignoreCase = true) || userId == "owner_uid_999" || ownerUid == "owner_uid_999"
 }
 
 @Keep
@@ -137,6 +200,11 @@ data class PrivateChat(
     val status: String = "ACCEPTED",
     val lastMessage: String = "",
     val lastSenderId: String = "",
+    val listenerChat: Boolean = false,
+    val listenerId: String = "",
+    val listenerMood: String = "",
+    val lastHeartbeatAt: Long = 0L,
+    val heartbeatFromUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -153,8 +221,17 @@ data class PrivateMessage(
     val text: String = "",
     val audioBase64: String? = null,
     val durationSec: Long = 0L,
+    val timestamp: Long = 0L,
+    @get:PropertyName("isSeen")
+    @PropertyName("isSeen")
+    val isSeen: Boolean = false,
+    val seenAt: Long = 0L,
+    val reaction: String = "",
+    val messageType: String = "text", // "text", "voice", "heartbeat"
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun effectiveTimestampMs(): Long = timestamp.takeIf { it > 0L } ?: (createdAt?.toDate()?.time ?: 0L)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -292,6 +369,40 @@ data class UserNotificationItem(
     val isRead: Boolean = false
 )
 
+@Keep
+@IgnoreExtraProperties
+data class RewardClaim(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val username: String = "",
+    val email: String = "",
+    val upiId: String = "",
+    val amount: Long = 0L,
+    val sessionsCount: Long = 0L,
+    val likesCount: Long = 0L,
+    val status: String = "pending",
+    @ServerTimestamp val timestamp: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveListenerRequest(
+    @DocumentId val id: String = "",
+    val requesterId: String = "",
+    val requesterName: String = "",
+    val requesterUniqueId: String = "",
+    val requesterAvatarIndex: Long = 0L,
+    val requesterAvatarBase64: String? = null,
+    val mood: String = "",
+    val status: String = "waiting", // "waiting", "matched", "timeout", "cancelled"
+    val acceptedByUid: String = "",
+    val acceptedByName: String = "",
+    val chatId: String = "",
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 data class ChatRoomInfo(
     val id: String,
     val title: String,
@@ -318,4 +429,26 @@ fun formatAudioDuration(seconds: Long): String {
     val mins = clamped / 60L
     val secs = clamped % 60L
     return "$mins:${secs.toString().padStart(2, '0')}"
+}
+
+fun formatChatClockTime(epochMs: Long): String {
+    if (epochMs <= 0L) return ""
+    return SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date(epochMs))
+}
+
+fun formatChatDateLabel(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (epochMs <= 0L) return "Today"
+    val targetCal = Calendar.getInstance().apply { timeInMillis = epochMs }
+    val todayCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val yesterdayCal = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        add(Calendar.DAY_OF_YEAR, -1)
+    }
+    return when {
+        targetCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
+            targetCal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR) -> "Today"
+        targetCal.get(Calendar.YEAR) == yesterdayCal.get(Calendar.YEAR) &&
+            targetCal.get(Calendar.DAY_OF_YEAR) == yesterdayCal.get(Calendar.DAY_OF_YEAR) -> "Yesterday"
+        else -> SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(epochMs))
+    }
 }

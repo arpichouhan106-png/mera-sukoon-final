@@ -14,10 +14,14 @@ import com.example.data.FREE_DAILY_POST_LIMIT
 import com.example.data.GuestSessionStore
 import com.example.data.HostChatMessage
 import com.example.data.HostChatThread
+import com.example.data.LISTENER_MOOD_TOPICS
+import com.example.data.LiveListenerRequest
+import com.example.data.MIN_REWARD_WITHDRAWAL_RS
 import com.example.data.MeraSukoonRepository
 import com.example.data.OWNER_EMAIL
 import com.example.data.PrivateChat
 import com.example.data.PrivateMessage
+import com.example.data.RewardClaim
 import com.example.data.RoomMessage
 import com.example.data.StoryItem
 import com.example.data.UiState
@@ -26,6 +30,8 @@ import com.example.data.UserPublicProfile
 import com.example.data.ProfanityFilter
 import com.example.data.ThemePreferences
 import com.example.data.UserNotificationItem
+import com.example.data.VOICE_MAX_BASE64_LEN
+import com.example.data.VOICE_MAX_SECONDS
 import com.example.data.formatAudioDuration
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -64,6 +70,14 @@ data class FollowConnectionItem(
     val avatarIndex: Long,
     val isPending: Boolean = false,
     val request: ChatRequest? = null
+)
+
+data class MatchedListenerNavTarget(
+    val chatId: String,
+    val friendId: String,
+    val friendName: String,
+    val friendAvatarIndex: Long,
+    val friendUniqueId: String
 )
 
 class MeraSukoonViewModel(
@@ -376,6 +390,97 @@ class MeraSukoonViewModel(
 
     val notificationsList: StateFlow<UiState<List<UserNotificationItem>>> =
         repository.observeAllNotifications().toUiStateFlow(UiState.Success(emptyList()))
+
+    val onlineListeners: StateFlow<List<UserPublicProfile>> =
+        repository.observeOnlineListeners()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+
+    val myRewardClaims: StateFlow<List<RewardClaim>> =
+        repository.observeMyRewardClaims()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+
+    val myDilKiBaatLikes: StateFlow<Long> = confessions
+        .map { state ->
+            (state as? UiState.Success)?.data
+                ?.filter { it.authorId == currentUserId }
+                ?.sumOf { it.heartUserIds.size.toLong() }
+                ?: 0L
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0L
+        )
+
+    val estimatedRewardBalance: StateFlow<Long> = combine(myPublicProfile, myDilKiBaatLikes) { profState, likes ->
+        val sessions = (profState as? UiState.Success)?.data?.listenerSessionsCount ?: 0L
+        val sessionRs = sessions * 2L
+        val milestoneRs = (likes / 1000L) * 100L
+        sessionRs + milestoneRs
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = 0L
+    )
+
+    val waitingListenerRequests: StateFlow<List<LiveListenerRequest>> =
+        combine(
+            repository.observeWaitingListenerRequests().catch { emit(emptyList()) },
+            myPublicProfile
+        ) { requests, profState ->
+            val profile = (profState as? UiState.Success)?.data
+            if (profile == null || !profile.listenerMode || profile.listenerStatus == "BUSY") {
+                emptyList()
+            } else {
+                val myTopics = profile.listenerTopics
+                if (myTopics.isEmpty()) requests
+                else {
+                    val matched = requests.filter { it.mood in myTopics }
+                    if (matched.isNotEmpty()) matched else requests
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    private val _selectedListenerMood = MutableStateFlow(LISTENER_MOOD_TOPICS.last())
+    val selectedListenerMood: StateFlow<String> = _selectedListenerMood.asStateFlow()
+
+    private val _activeLiveRequestId = MutableStateFlow<String?>(null)
+    val activeLiveRequestId: StateFlow<String?> = _activeLiveRequestId.asStateFlow()
+
+    private val _isSearchingLiveListener = MutableStateFlow(false)
+    val isSearchingLiveListener: StateFlow<Boolean> = _isSearchingLiveListener.asStateFlow()
+
+    private val _liveCountdownSec = MutableStateFlow(0)
+    val liveCountdownSec: StateFlow<Int> = _liveCountdownSec.asStateFlow()
+
+    private val _matchedListenerNavigation = MutableStateFlow<MatchedListenerNavTarget?>(null)
+    val matchedListenerNavigation: StateFlow<MatchedListenerNavTarget?> = _matchedListenerNavigation.asStateFlow()
+
+    private val _fallbackToHostAiSignal = MutableStateFlow<String?>(null)
+    val fallbackToHostAiSignal: StateFlow<String?> = _fallbackToHostAiSignal.asStateFlow()
+
+    private var liveMatchObserveJob: Job? = null
+    private var liveMatchCountdownJob: Job? = null
 
     val unreadNotificationCount: StateFlow<Int> = notificationsList
         .map { state -> (state as? UiState.Success)?.data?.count { !it.isRead } ?: 0 }
@@ -765,9 +870,9 @@ class MeraSukoonViewModel(
         durationSec: Long,
         onSent: () -> Unit = {}
     ) {
-        val safeDuration = durationSec.coerceIn(1L, 15L)
-        if (audioBase64.isBlank() || audioBase64.length > 120_000) {
-            _statusBannerMessage.value = "Voice note 15 seconds ke andar honi chahiye."
+        val safeDuration = durationSec.coerceIn(1L, VOICE_MAX_SECONDS.toLong())
+        if (audioBase64.isBlank() || audioBase64.length > VOICE_MAX_BASE64_LEN) {
+            _statusBannerMessage.value = "Voice note $VOICE_MAX_SECONDS seconds ke andar honi chahiye."
             return
         }
         val profile = effectiveProfile()
@@ -957,6 +1062,11 @@ class MeraSukoonViewModel(
         }
     }
 
+    private val markedSeenMessageIds = mutableSetOf<String>()
+
+    fun observeFriendProfile(friendId: String): Flow<UserPublicProfile?> =
+        repository.observeUserPublicProfile(friendId)
+
     fun fetchUserProfile(userId: String, onLoaded: (UserPublicProfile?) -> Unit) {
         viewModelScope.launch {
             repository.fetchUserPublicProfile(userId)
@@ -977,6 +1087,7 @@ class MeraSukoonViewModel(
         }
         val myProfile = effectiveProfile()
         val messageId = UUID.randomUUID().toString()
+        val nowMs = System.currentTimeMillis()
         val optimisticMsg = PrivateMessage(
             id = messageId,
             chatId = chatId,
@@ -984,6 +1095,11 @@ class MeraSukoonViewModel(
             senderId = currentUserId,
             senderName = myProfile.nickname.ifBlank { "Dost" },
             text = trimmed,
+            timestamp = nowMs,
+            isSeen = false,
+            seenAt = 0L,
+            reaction = "",
+            messageType = "text",
             createdAt = Timestamp.now()
         )
         val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
@@ -1009,13 +1125,14 @@ class MeraSukoonViewModel(
         durationSec: Long,
         onSent: () -> Unit = {}
     ) {
-        val safeDuration = durationSec.coerceIn(1L, 15L)
-        if (audioBase64.isBlank() || audioBase64.length > 120_000) {
-            _statusBannerMessage.value = "Voice note 15 seconds ke andar honi chahiye."
+        val safeDuration = durationSec.coerceIn(1L, VOICE_MAX_SECONDS.toLong())
+        if (audioBase64.isBlank() || audioBase64.length > VOICE_MAX_BASE64_LEN) {
+            _statusBannerMessage.value = "Voice note $VOICE_MAX_SECONDS seconds ke andar honi chahiye."
             return
         }
         val myProfile = effectiveProfile()
         val messageId = UUID.randomUUID().toString()
+        val nowMs = System.currentTimeMillis()
         val label = "🎤 Voice message (${formatAudioDuration(safeDuration)})"
         val optimisticMsg = PrivateMessage(
             id = messageId,
@@ -1026,6 +1143,11 @@ class MeraSukoonViewModel(
             text = label,
             audioBase64 = audioBase64,
             durationSec = safeDuration,
+            timestamp = nowMs,
+            isSeen = false,
+            seenAt = 0L,
+            reaction = "",
+            messageType = "voice",
             createdAt = Timestamp.now()
         )
         val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
@@ -1041,13 +1163,85 @@ class MeraSukoonViewModel(
                 rawText = label,
                 messageId = messageId,
                 audioBase64 = audioBase64,
-                durationSec = safeDuration
+                durationSec = safeDuration,
+                messageType = "voice"
             ).onFailure { err ->
                 val updated = _optimisticPrivateMessages.value.toMutableMap()
                 updated[chatId] = updated[chatId].orEmpty().filter { it.id != messageId }
                 _optimisticPrivateMessages.value = updated
                 _statusBannerMessage.value = err.localizedMessage ?: "Failed to send voice message."
             }
+        }
+    }
+
+    fun markPrivateMessagesSeen(chatId: String, unseenMessages: List<PrivateMessage>) {
+        if (isGuestMode || chatId.isBlank()) return
+        val idsToMark = unseenMessages
+            .filter { it.senderId != currentUserId && !it.isSeen && it.id.isNotBlank() && it.id !in markedSeenMessageIds }
+            .map { it.id }
+        if (idsToMark.isEmpty()) return
+        markedSeenMessageIds.addAll(idsToMark)
+        viewModelScope.launch {
+            repository.markPrivateMessagesSeen(chatId, idsToMark)
+                .onFailure {
+                    markedSeenMessageIds.removeAll(idsToMark.toSet())
+                }
+        }
+    }
+
+    fun updateMyLiveMood(mood: String) {
+        viewModelScope.launch {
+            repository.updateUserLiveMood(mood)
+                .onSuccess {
+                    _statusBannerMessage.value = "Live Mood updated: $mood"
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Mood update nahi ho paaya."
+                }
+        }
+    }
+
+    fun sendHeartbeatTouch(chatId: String, participantIds: List<String>) {
+        val myProfile = effectiveProfile()
+        val messageId = UUID.randomUUID().toString()
+        val nowMs = System.currentTimeMillis()
+        val hbText = "💓 Sent a Heartbeat Touch"
+        val optimisticMsg = PrivateMessage(
+            id = messageId,
+            chatId = chatId,
+            participantIds = participantIds,
+            senderId = currentUserId,
+            senderName = myProfile.nickname.ifBlank { "Dost" },
+            text = hbText,
+            timestamp = nowMs,
+            isSeen = false,
+            seenAt = 0L,
+            reaction = "",
+            messageType = "heartbeat",
+            createdAt = Timestamp.now()
+        )
+        val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
+        mapCopy[chatId] = mapCopy[chatId].orEmpty() + optimisticMsg
+        _optimisticPrivateMessages.value = mapCopy
+
+        viewModelScope.launch {
+            repository.sendHeartbeatTouch(chatId, participantIds, myProfile, messageId)
+                .onFailure { err ->
+                    val updated = _optimisticPrivateMessages.value.toMutableMap()
+                    updated[chatId] = updated[chatId].orEmpty().filter { it.id != messageId }
+                    _optimisticPrivateMessages.value = updated
+                    _statusBannerMessage.value = err.localizedMessage ?: "Heartbeat bhejne mein error aaya."
+                }
+        }
+    }
+
+    fun togglePrivateMessageReaction(chatId: String, message: PrivateMessage, targetEmoji: String) {
+        val nextReaction = if (message.reaction == targetEmoji) "" else targetEmoji
+        viewModelScope.launch {
+            repository.togglePrivateMessageReaction(chatId, message.id, nextReaction)
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reaction update nahi ho paaya."
+                }
         }
     }
 
@@ -1132,9 +1326,9 @@ class MeraSukoonViewModel(
         onNeedRewardAd: () -> Unit,
         onSent: () -> Unit = {}
     ) {
-        val safeDuration = durationSec.coerceIn(1L, 15L)
-        if (audioBase64.isBlank() || audioBase64.length > 120_000) {
-            _statusBannerMessage.value = "Voice note 15 seconds ke andar honi chahiye."
+        val safeDuration = durationSec.coerceIn(1L, VOICE_MAX_SECONDS.toLong())
+        if (audioBase64.isBlank() || audioBase64.length > VOICE_MAX_BASE64_LEN) {
+            _statusBannerMessage.value = "Voice note $VOICE_MAX_SECONDS seconds ke andar honi chahiye."
             return
         }
         if (remainingFreeMessagesToday() <= 0) {
@@ -1710,5 +1904,258 @@ class MeraSukoonViewModel(
                     _statusBannerMessage.value = err.localizedMessage ?: "VIP frame unlock failed."
                 }
         }
+    }
+
+    // ==================== LISTENER MODE, AUTO-ROUTING, RATING & WALLET ====================
+
+    fun saveListenerSettings(
+        listenerMode: Boolean,
+        listenerStatus: String,
+        listenerTopics: List<String>
+    ) {
+        viewModelScope.launch {
+            repository.updateListenerSettings(listenerMode, listenerStatus, listenerTopics)
+                .onSuccess {
+                    _statusBannerMessage.value = if (listenerMode) {
+                        "🎧 Listener Mode Active! Ab aap live requests accept kar sakte hain."
+                    } else {
+                        "Listener Mode off kar diya gaya."
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Listener settings save nahi ho sakin."
+                }
+        }
+    }
+
+    fun saveUpiId(upiId: String) {
+        viewModelScope.launch {
+            repository.saveUpiId(upiId)
+                .onSuccess {
+                    _statusBannerMessage.value = "💳 UPI ID save ho gayi!"
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "UPI ID save nahi ho saki."
+                }
+        }
+    }
+
+    fun withdrawToUpi(upiIdInput: String) {
+        val profile = effectiveProfile()
+        val effectiveUpi = upiIdInput.trim().ifBlank { profile.upiId.trim() }
+        val likes = myDilKiBaatLikes.value
+        val balance = estimatedRewardBalance.value
+        val rating = profile.computedListenerRating()
+        val hasHighRating = profile.ratingCount > 0L && rating >= 4.0
+        val hasLikesMilestone = likes >= 1000L
+
+        if (balance < MIN_REWARD_WITHDRAWAL_RS) {
+            _statusBannerMessage.value = "Minimum withdrawal ₹$MIN_REWARD_WITHDRAWAL_RS hai (abhi ₹$balance)."
+            return
+        }
+        if (!hasHighRating && !hasLikesMilestone) {
+            _statusBannerMessage.value = "Withdrawal ke liye kam se kam 4.0★ Listener Rating ya 1,000 Dil Ki Baat Likes zaroori hain."
+            return
+        }
+        viewModelScope.launch {
+            if (effectiveUpi != profile.upiId && effectiveUpi.contains("@")) {
+                repository.saveUpiId(effectiveUpi)
+            }
+            repository.submitRewardClaim(
+                myProfile = profile,
+                upiId = effectiveUpi,
+                amount = balance,
+                sessionsCount = profile.listenerSessionsCount,
+                likesCount = likes
+            ).onSuccess {
+                _statusBannerMessage.value = "✅ ₹$balance UPI withdrawal request submit ho gayi! 24-48 hrs me review hogi."
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Withdrawal request submit nahi ho saki."
+            }
+        }
+    }
+
+    fun selectListenerMood(mood: String) {
+        _selectedListenerMood.value = mood
+    }
+
+    fun connectWithSelectedListener(
+        listenerProfile: UserPublicProfile,
+        mood: String,
+        onChatReady: (MatchedListenerNavTarget) -> Unit
+    ) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Live Listener se judne ke liye pehle Google Sign-In karein."
+            return
+        }
+        val targetId = listenerProfile.userId.ifBlank { listenerProfile.id }
+        if (targetId == currentUserId) {
+            _statusBannerMessage.value = "Aap apne khud ke Listener card par click kar rahe hain."
+            return
+        }
+        if (listenerProfile.isOwnerAccount()) {
+            triggerFallbackToHostAi(moodStyleForTopic(mood))
+            return
+        }
+        val myProfile = effectiveProfile()
+        viewModelScope.launch {
+            repository.createOrGetPrivateChat(
+                myProfile = myProfile,
+                friendProfile = listenerProfile,
+                listenerChat = true,
+                listenerId = targetId,
+                listenerMood = mood
+            ).onSuccess { chatId ->
+                onChatReady(
+                    MatchedListenerNavTarget(
+                        chatId = chatId,
+                        friendId = targetId,
+                        friendName = listenerProfile.nickname.ifBlank { "Saathi" },
+                        friendAvatarIndex = listenerProfile.avatarIndex,
+                        friendUniqueId = listenerProfile.uniqueId.ifBlank { "#SUK0000" }
+                    )
+                )
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Listener se connect nahi ho paaya."
+            }
+        }
+    }
+
+    fun startLiveListenerAutoRoute(mood: String = _selectedListenerMood.value) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Live Listener matching ke liye pehle Google Sign-In karein."
+            return
+        }
+        cancelLiveListenerSearch()
+        val myProfile = effectiveProfile()
+        val chosenMood = mood.ifBlank { LISTENER_MOOD_TOPICS.last() }
+        _selectedListenerMood.value = chosenMood
+        _isSearchingLiveListener.value = true
+        _liveCountdownSec.value = 30
+
+        viewModelScope.launch {
+            repository.createLiveListenerRequest(myProfile, chosenMood)
+                .onSuccess { reqId ->
+                    _activeLiveRequestId.value = reqId
+                    liveMatchObserveJob = viewModelScope.launch {
+                        repository.observeLiveListenerRequest(reqId).collect { req ->
+                            if (req != null && req.status == "matched" && req.chatId.isNotBlank() && req.acceptedByUid.isNotBlank()) {
+                                val listenerProf = repository.fetchUserPublicProfile(req.acceptedByUid).getOrNull()
+                                stopLiveSearchJobsOnly()
+                                _isSearchingLiveListener.value = false
+                                _activeLiveRequestId.value = null
+                                _liveCountdownSec.value = 0
+                                _matchedListenerNavigation.value = MatchedListenerNavTarget(
+                                    chatId = req.chatId,
+                                    friendId = req.acceptedByUid,
+                                    friendName = listenerProf?.nickname ?: req.acceptedByName.ifBlank { "Sukoon Saathi" },
+                                    friendAvatarIndex = listenerProf?.avatarIndex ?: 2L,
+                                    friendUniqueId = listenerProf?.uniqueId ?: "#SUK0000"
+                                )
+                            }
+                        }
+                    }
+                    liveMatchCountdownJob = viewModelScope.launch {
+                        for (sec in 30 downTo 1) {
+                            _liveCountdownSec.value = sec
+                            delay(1000L)
+                        }
+                        if (_isSearchingLiveListener.value && _activeLiveRequestId.value == reqId) {
+                            stopLiveSearchJobsOnly()
+                            _isSearchingLiveListener.value = false
+                            _activeLiveRequestId.value = null
+                            _liveCountdownSec.value = 0
+                            repository.updateLiveListenerRequestStatus(reqId, "timeout")
+                            _statusBannerMessage.value = "Koi listener abhi free nahi tha — Official Host / Dil Se AI se connect ho rahe hain ✨"
+                            _fallbackToHostAiSignal.value = moodStyleForTopic(chosenMood)
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _isSearchingLiveListener.value = false
+                    _liveCountdownSec.value = 0
+                    _statusBannerMessage.value = err.localizedMessage ?: "Live request nahi bheji ja saki."
+                }
+        }
+    }
+
+    fun cancelLiveListenerSearch() {
+        val reqId = _activeLiveRequestId.value
+        stopLiveSearchJobsOnly()
+        _isSearchingLiveListener.value = false
+        _activeLiveRequestId.value = null
+        _liveCountdownSec.value = 0
+        if (!reqId.isNullOrBlank()) {
+            viewModelScope.launch {
+                repository.updateLiveListenerRequestStatus(reqId, "cancelled")
+            }
+        }
+    }
+
+    private fun stopLiveSearchJobsOnly() {
+        liveMatchObserveJob?.cancel()
+        liveMatchCountdownJob?.cancel()
+        liveMatchObserveJob = null
+        liveMatchCountdownJob = null
+    }
+
+    fun acceptIncomingLiveRequest(request: LiveListenerRequest) {
+        val myProfile = effectiveProfile()
+        viewModelScope.launch {
+            repository.acceptLiveListenerRequest(myProfile, request)
+                .onSuccess { chatId ->
+                    _statusBannerMessage.value = "🎧 Request accept ho gayi! +1 Session credit earned."
+                    _matchedListenerNavigation.value = MatchedListenerNavTarget(
+                        chatId = chatId,
+                        friendId = request.requesterId,
+                        friendName = request.requesterName.ifBlank { "Dost" },
+                        friendAvatarIndex = request.requesterAvatarIndex,
+                        friendUniqueId = request.requesterUniqueId.ifBlank { "#SUK0000" }
+                    )
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Ye request kisi aur saathi ne accept kar li."
+                }
+        }
+    }
+
+    fun triggerFallbackToHostAi(style: String = "Dil Se Sukoon") {
+        _fallbackToHostAiSignal.value = style
+    }
+
+    fun consumeMatchedListenerNavigation() {
+        _matchedListenerNavigation.value = null
+    }
+
+    fun consumeFallbackToHostAiSignal() {
+        _fallbackToHostAiSignal.value = null
+    }
+
+    fun awardAdSessionCredit() {
+        viewModelScope.launch {
+            repository.incrementOwnListenerSessions(1L)
+                .onSuccess {
+                    _statusBannerMessage.value = "🎉 Ad completed! +1 Session credit & extra chat time unlocked."
+                }
+        }
+    }
+
+    fun rateListener(listenerUid: String, stars: Int, onRated: (Double) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.rateListener(listenerUid, stars)
+                .onSuccess { avg ->
+                    _statusBannerMessage.value = "⭐ Shukriya! Listener ko $stars★ rating di gayi (Avg: $avg★)."
+                    onRated(avg)
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Rating submit nahi ho saki."
+                }
+        }
+    }
+
+    private fun moodStyleForTopic(mood: String): String = when {
+        mood.contains("Comedy", ignoreCase = true) -> "Comedy Dost"
+        mood.contains("Advice", ignoreCase = true) || mood.contains("Friendship", ignoreCase = true) -> "Friendly Saathi"
+        else -> "Dil Se Sukoon"
     }
 }

@@ -36,7 +36,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.DilKiBaatPost
 import com.example.data.UiState
 import com.example.ui.MeraSukoonViewModel
+import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.BannerAdView
+import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.stories.AlbumCoverArt
 import com.example.ui.stories.MusicLyricFontStyle
@@ -77,11 +79,25 @@ fun DilKiBaatTab(
     var rewardAdTitle by remember { mutableStateOf("") }
     var rewardAutoComplete by remember { mutableStateOf(false) }
     var pendingRewardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showFeedInterstitial by remember { mutableStateOf(false) }
+    var lastTrackedPostId by remember { mutableStateOf<String?>(null) }
 
     val postsList = (confessionsState as? UiState.Success)?.data.orEmpty()
     val pagerState = rememberPagerState(pageCount = { postsList.size })
 
     val activePost = postsList.getOrNull(pagerState.settledPage)
+
+    LaunchedEffect(activePost?.id) {
+        val postId = activePost?.id ?: return@LaunchedEffect
+        if (lastTrackedPostId == null) {
+            lastTrackedPostId = postId
+        } else if (lastTrackedPostId != postId) {
+            lastTrackedPostId = postId
+            if (AdMobConfig.recordDilKiBaatSwipeAndShouldShowInterstitial()) {
+                showFeedInterstitial = true
+            }
+        }
+    }
 
     LaunchedEffect(
         activePost?.id,
@@ -92,9 +108,10 @@ fun DilKiBaatTab(
         isLifecycleActive,
         isWallMuted,
         showComposer,
-        pendingRewardAction
+        pendingRewardAction,
+        showFeedInterstitial
     ) {
-        if (!isLifecycleActive || showComposer || pendingRewardAction != null || isWallMuted || activePost == null || !activePost.hasMusic()) {
+        if (!isLifecycleActive || showComposer || pendingRewardAction != null || showFeedInterstitial || isWallMuted || activePost == null || !activePost.hasMusic()) {
             wallAudioPlayer.stop()
         } else {
             wallAudioPlayer.start(
@@ -159,9 +176,20 @@ fun DilKiBaatTab(
                             )
                         }
                     },
-                    onPosted = onSuccess
+                    onPosted = {
+                        onSuccess()
+                        if (AdMobConfig.onDilKiBaatPublishedShouldShowInterstitial()) {
+                            showFeedInterstitial = true
+                        }
+                    }
                 )
             }
+        )
+    }
+
+    if (showFeedInterstitial) {
+        InterstitialAdDialog(
+            onDismiss = { showFeedInterstitial = false }
         )
     }
 

@@ -82,4 +82,17 @@ class ThemePreferences(context: Context) {
         val trimmed = if (existing.size > 200) existing.takeLast(200) else existing
         prefs.edit().putString("alerted_notif_ids_$uid", trimmed.joinToString(",")).apply()
     }
+
+    fun getChatWallpaper(chatId: String): ChatWallpaperTheme {
+        val saved = prefs.getString("chat_wallpaper_$chatId", null)
+            ?: prefs.getString("chat_wallpaper_default", ChatWallpaperTheme.SUKOON_MINT.name)
+        return ChatWallpaperTheme.fromName(saved)
+    }
+
+    fun setChatWallpaper(chatId: String, theme: ChatWallpaperTheme) {
+        prefs.edit()
+            .putString("chat_wallpaper_$chatId", theme.name)
+            .putString("chat_wallpaper_default", theme.name)
+            .apply()
+    }
 }

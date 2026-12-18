@@ -710,6 +710,9 @@ private fun AuthenticatedApp(
             val privForQuota = (privateInfoState as? UiState.Success)?.data
             val privateChatsState by viewModel.privateChats.collectAsStateWithLifecycle()
             val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
+            val myDilKiBaatLikes by viewModel.myDilKiBaatLikes.collectAsStateWithLifecycle()
+            val estimatedRewardBalance by viewModel.estimatedRewardBalance.collectAsStateWithLifecycle()
+            val myRewardClaims by viewModel.myRewardClaims.collectAsStateWithLifecycle()
             val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
             val allRequests = (chatRequestsState as? UiState.Success)?.data.orEmpty()
             val (followers, following) = remember(acceptedChats, allRequests, viewModel.currentUserId) {
@@ -726,6 +729,18 @@ private fun AuthenticatedApp(
                 followers = followers,
                 following = following,
                 remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
+                myDilKiBaatLikes = myDilKiBaatLikes,
+                estimatedRewardBalance = estimatedRewardBalance,
+                myRewardClaims = myRewardClaims,
+                onSaveListenerSettings = { mode, status, topics ->
+                    viewModel.saveListenerSettings(mode, status, topics)
+                },
+                onSaveUpiId = { upi ->
+                    viewModel.saveUpiId(upi)
+                },
+                onWithdrawToUpi = { upi ->
+                    viewModel.withdrawToUpi(upi)
+                },
                 onAcceptFollowerRequest = { item ->
                     item.request?.let { viewModel.acceptFollowRequest(it) }
                 },
@@ -1032,7 +1047,14 @@ private fun AuthenticatedApp(
                 friendName = friendName,
                 friendAvatarIndex = friendAvatar,
                 friendUniqueId = friendUnique,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onSwitchToHostAi = { mood ->
+                    val style = if (mood.contains("Comedy", ignoreCase = true)) "Comedy Dost" else "Dil Se Sukoon"
+                    val encStyle = Uri.encode(style)
+                    navController.navigate("ai_chat?style=$encStyle") {
+                        popUpTo("home")
+                    }
+                }
             )
         }
 

@@ -19,6 +19,15 @@
         "avatarBase64": { "type": "string", "description": "Optional compressed custom avatar" },
         "online": { "type": "boolean", "description": "Online presence flag" },
         "vipFrameUntilMs": { "type": "integer", "description": "Epoch ms until 24h Golden VIP Profile Frame expires" },
+        "listenerMode": { "type": "boolean", "description": "Whether Sukoon Listener Mode is ON" },
+        "listenerStatus": { "type": "string", "enum": ["ONLINE", "BUSY"], "description": "Listener availability status" },
+        "listenerTopics": { "type": "array", "description": "Multi-selected conversation style / mood chips" },
+        "listenerRating": { "type": "number", "description": "Average 1-5 star rating" },
+        "ratingSum": { "type": "integer", "description": "Sum of all star ratings received" },
+        "ratingCount": { "type": "integer", "description": "Total number of ratings received" },
+        "listenerSessionsCount": { "type": "integer", "description": "Completed ad-supported listener sessions" },
+        "upiId": { "type": "string", "description": "Saved UPI ID for reward payouts" },
+        "liveMood": { "type": "string", "description": "Current live relationship/chat mood pill" },
         "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update" }
@@ -74,7 +83,7 @@
         "senderAvatarBase64": { "type": "string" },
         "text": { "type": "string" },
         "audioBase64": { "type": "string", "description": "Optional compressed M4A audio in Base64" },
-        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 15)" },
+        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 25)" },
         "roomId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -97,6 +106,11 @@
         "user2AvatarIndex": { "type": "integer" },
         "lastMessage": { "type": "string" },
         "lastSenderId": { "type": "string" },
+        "listenerChat": { "type": "boolean" },
+        "listenerId": { "type": "string" },
+        "listenerMood": { "type": "string" },
+        "lastHeartbeatAt": { "type": "integer", "description": "Epoch ms of latest heartbeat touch signal" },
+        "heartbeatFromUid": { "type": "string", "description": "Sender userId of latest heartbeat touch" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -113,7 +127,12 @@
         "senderName": { "type": "string" },
         "text": { "type": "string" },
         "audioBase64": { "type": "string", "description": "Optional compressed M4A audio in Base64" },
-        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 15)" },
+        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 25)" },
+        "timestamp": { "type": "integer", "description": "Client epoch ms timestamp for bubble clock and grouping" },
+        "isSeen": { "type": "boolean", "description": "Whether recipient opened chat and saw message" },
+        "seenAt": { "type": "integer", "description": "Epoch ms when message was seen" },
+        "reaction": { "type": "string", "description": "Optional emoji reaction on message bubble" },
+        "messageType": { "type": "string", "description": "text, voice, or heartbeat" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "participantIds", "senderId", "senderName", "text", "createdAt"]
@@ -151,7 +170,7 @@
         "style": { "type": "string" },
         "text": { "type": "string" },
         "audioBase64": { "type": "string", "description": "Optional compressed M4A audio in Base64" },
-        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 15)" },
+        "durationSec": { "type": "integer", "description": "Optional voice duration in seconds (max 25)" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "senderId", "senderName", "senderRole", "text", "createdAt"]
@@ -265,6 +284,44 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "updatedAt"]
+    },
+    "RewardClaim": {
+      "title": "RewardClaim",
+      "description": "Creator and Listener UPI payout claim request",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "email": { "type": "string" },
+        "upiId": { "type": "string" },
+        "amount": { "type": "integer" },
+        "sessionsCount": { "type": "integer" },
+        "likesCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "paid", "rejected"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "email", "upiId", "amount", "sessionsCount", "likesCount", "status", "timestamp"]
+    },
+    "LiveListenerRequest": {
+      "title": "LiveListenerRequest",
+      "description": "Smart 30-second mood-matched live listener auto-routing request",
+      "type": "object",
+      "properties": {
+        "requesterId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "requesterUniqueId": { "type": "string" },
+        "requesterAvatarIndex": { "type": "integer" },
+        "requesterAvatarBase64": { "type": "string" },
+        "mood": { "type": "string" },
+        "status": { "type": "string", "enum": ["waiting", "matched", "timeout", "cancelled"] },
+        "acceptedByUid": { "type": "string" },
+        "acceptedByName": { "type": "string" },
+        "chatId": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requesterId", "requesterName", "requesterUniqueId", "requesterAvatarIndex", "mood", "status", "createdAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -319,6 +376,14 @@
     "/confessions/{confessionId}": {
       "schema": { "$ref": "#/entities/DilKiBaatPost" },
       "description": "Dil Ki Baat anonymous confession wall posts"
+    },
+    "/reward_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/RewardClaim" },
+      "description": "UPI reward withdrawal requests from creators and listeners"
+    },
+    "/live_listener_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/LiveListenerRequest" },
+      "description": "Live mood-matched listener routing queue"
     }
   }
 }

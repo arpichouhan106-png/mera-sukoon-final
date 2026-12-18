@@ -1,37 +1,62 @@
 package com.example.ui.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CHAT_REACTION_EMOJIS
+import com.example.data.ChatWallpaperTheme
 import com.example.data.ConnectionStatus
 import com.example.data.PrivateMessage
+import com.example.data.ThemePreferences
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
+import com.example.data.formatAudioDuration
+import com.example.data.formatChatClockTime
+import com.example.data.formatChatDateLabel
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.InterstitialAdDialog
+import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
+import kotlinx.coroutines.delay
+
+private sealed interface ChatTimelineRow {
+    data class DateHeader(val key: String, val label: String) : ChatTimelineRow
+    data class MessageRow(val msg: PrivateMessage) : ChatTimelineRow
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,8 +67,14 @@ fun PrivateChatScreen(
     friendName: String,
     friendAvatarIndex: Long,
     friendUniqueId: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSwitchToHostAi: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val themePrefs = remember(context) { ThemePreferences(context) }
+    val darkModePref by themePrefs.isDarkMode.collectAsState()
+    val isDarkAppTheme = darkModePref ?: isSystemInDarkTheme()
+
     LaunchedEffect(chatId) {
         viewModel.setActivePrivateChat(chatId)
     }
@@ -54,23 +85,33 @@ fun PrivateChatScreen(
     val messagesState by viewModel.activePrivateMessages.collectAsState()
     val chatRequestsState by viewModel.chatRequests.collectAsState()
     val privateChatsState by viewModel.privateChats.collectAsState()
+    val myProfileState by viewModel.myPublicProfile.collectAsState()
     val clearedTimestamps by viewModel.clearedTimestamps.collectAsState()
     val locallyDeletedIds by viewModel.locallyDeletedMessageIds.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
     val clearedAfter = clearedTimestamps[chatId] ?: 0L
 
-    // Keep state references observed so connectionStatus updates reactively
     @Suppress("UNUSED_VARIABLE")
     val currentRequests = (chatRequestsState as? UiState.Success)?.data.orEmpty()
-    @Suppress("UNUSED_VARIABLE")
     val currentChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
+    val currentChat = currentChats.firstOrNull { it.id == chatId }
     val (connStatus, connReq) = viewModel.connectionStateFor(friendId)
-    val isConnected = connStatus == ConnectionStatus.ACCEPTED
+    val isConnected = connStatus == ConnectionStatus.ACCEPTED || (currentChat?.listenerChat == true)
 
-    var friendProfile by remember { mutableStateOf<UserPublicProfile?>(null) }
+    val observedFriendProfile by viewModel.observeFriendProfile(friendId).collectAsState(initial = null)
+    var fallbackFriendProfile by remember { mutableStateOf<UserPublicProfile?>(null) }
     LaunchedEffect(friendId) {
-        viewModel.fetchUserProfile(friendId) { friendProfile = it }
+        viewModel.fetchUserProfile(friendId) { fallbackFriendProfile = it }
     }
+    val friendProfile = observedFriendProfile ?: fallbackFriendProfile
+    val myProfile = (myProfileState as? UiState.Success)?.data
+    val myLiveMood = myProfile?.liveMood?.ifBlank { "🌿 Sukoon" } ?: "🌿 Sukoon"
+    val friendLiveMood = friendProfile?.liveMood?.ifBlank { "🌿 Sukoon" } ?: "🌿 Sukoon"
+
+    val isListenerTarget = friendProfile?.listenerMode == true &&
+        friendId != viewModel.currentUserId &&
+        (currentChat?.listenerId.isNullOrBlank() || currentChat?.listenerId == friendId)
+    val isListenerSession = currentChat?.listenerChat == true && isListenerTarget
 
     var inputText by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
@@ -81,11 +122,80 @@ fun PrivateChatScreen(
     var selectedPrivateMsgForOptions by remember { mutableStateOf<PrivateMessage?>(null) }
     var showExitInterstitial by remember { mutableStateOf(false) }
 
-    fun handleGracefulExit() {
+    var showRateListenerDialog by remember { mutableStateOf(false) }
+    var exitAfterRating by remember { mutableStateOf(false) }
+    var hasRatedSession by remember { mutableStateOf(false) }
+    var selectedStarRating by remember { mutableIntStateOf(5) }
+
+    var showMoodPickerDialog by remember { mutableStateOf(false) }
+    var showWallpaperDialog by remember { mutableStateOf(false) }
+    var selectedWallpaper by remember(chatId) { mutableStateOf(themePrefs.getChatWallpaper(chatId)) }
+    var heartbeatPulseTrigger by remember { mutableIntStateOf(0) }
+    var lastHandledHeartbeatAt by remember(chatId) { mutableLongStateOf(-1L) }
+
+    // 5-Minute Free Listener Session Timer & AdMob Unlock
+    var freeSessionSecondsLeft by remember(chatId) { mutableIntStateOf(300) }
+    var showAdSessionUnlockDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(isListenerSession, showAdSessionUnlockDialog) {
+        if (isListenerSession && !showAdSessionUnlockDialog) {
+            while (freeSessionSecondsLeft > 0) {
+                delay(1000L)
+                freeSessionSecondsLeft--
+            }
+        }
+    }
+
+    // Listen for live incoming Heartbeat Touch signals on private_chats/{chatId}
+    val chatHeartbeatAt = currentChat?.lastHeartbeatAt ?: 0L
+    val chatHeartbeatFrom = currentChat?.heartbeatFromUid.orEmpty()
+    LaunchedEffect(chatHeartbeatAt, chatHeartbeatFrom, viewModel.currentUserId) {
+        if (chatHeartbeatAt <= 0L) {
+            if (lastHandledHeartbeatAt < 0L) lastHandledHeartbeatAt = 0L
+            return@LaunchedEffect
+        }
+        val prev = lastHandledHeartbeatAt
+        lastHandledHeartbeatAt = chatHeartbeatAt
+        val isFromFriend = chatHeartbeatFrom.isNotBlank() && chatHeartbeatFrom != viewModel.currentUserId
+        val isRecent = (System.currentTimeMillis() - chatHeartbeatAt) < 12_000L
+        if (isFromFriend && ((prev >= 0L && chatHeartbeatAt > prev) || (prev < 0L && isRecent))) {
+            triggerHeartbeatLubDubVibration(context)
+            heartbeatPulseTrigger++
+        }
+    }
+
+    // 30-second listener no-reply fallback notice
+    val successMessages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val lastUserMsgMs = remember(successMessages, viewModel.currentUserId) {
+        successMessages.lastOrNull { it.senderId == viewModel.currentUserId }?.effectiveTimestampMs() ?: 0L
+    }
+    val hasFriendRepliedAfter = remember(successMessages, lastUserMsgMs, friendId) {
+        lastUserMsgMs > 0L && successMessages.any {
+            it.senderId == friendId && it.effectiveTimestampMs() >= lastUserMsgMs
+        }
+    }
+    var showNoReplyFallbackBanner by remember { mutableStateOf(false) }
+    LaunchedEffect(isListenerSession, lastUserMsgMs, hasFriendRepliedAfter) {
+        showNoReplyFallbackBanner = false
+        if (isListenerSession && lastUserMsgMs > 0L && !hasFriendRepliedAfter) {
+            delay(30_000L)
+            showNoReplyFallbackBanner = true
+        }
+    }
+
+    fun proceedExit() {
         if (AdMobConfig.shouldShowExitInterstitial()) {
             showExitInterstitial = true
         } else {
             onBack()
+        }
+    }
+
+    fun handleGracefulExit() {
+        if (isListenerSession && !hasRatedSession && successMessages.isNotEmpty()) {
+            exitAfterRating = true
+            showRateListenerDialog = true
+        } else {
+            proceedExit()
         }
     }
 
@@ -102,6 +212,122 @@ fun PrivateChatScreen(
             snackbarHostState.showSnackbar(it)
             viewModel.clearBannerMessage()
         }
+    }
+
+    if (showMoodPickerDialog) {
+        LiveMoodPickerDialog(
+            currentMood = myLiveMood,
+            onSelectMood = { viewModel.updateMyLiveMood(it) },
+            onDismiss = { showMoodPickerDialog = false }
+        )
+    }
+
+    if (showWallpaperDialog) {
+        ChatWallpaperPickerDialog(
+            currentTheme = selectedWallpaper,
+            onSelectTheme = { theme ->
+                selectedWallpaper = theme
+                themePrefs.setChatWallpaper(chatId, theme)
+            },
+            onDismiss = { showWallpaperDialog = false }
+        )
+    }
+
+    if (showAdSessionUnlockDialog) {
+        RewardedVideoAdDialog(
+            rewardTitle = "Watch Rewarded Ad for +15 Mins Extended Session & +1 Session Credit ✨",
+            onRewardEarned = {
+                showAdSessionUnlockDialog = false
+                freeSessionSecondsLeft += 900
+                viewModel.awardAdSessionCredit()
+            },
+            onDismiss = {
+                showAdSessionUnlockDialog = false
+            }
+        )
+    }
+
+    if (showRateListenerDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showRateListenerDialog = false
+                if (exitAfterRating) {
+                    exitAfterRating = false
+                    proceedExit()
+                }
+            },
+            title = {
+                Text(
+                    text = "⭐ Rate ${friendProfile?.nickname ?: friendName}",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Aapki baatcheet kaisi rahi? Listener ko 1 se 5 stars dein:",
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (1..5).forEach { star ->
+                            IconButton(
+                                onClick = { selectedStarRating = star },
+                                modifier = Modifier.testTag("rate_star_$star")
+                            ) {
+                                Icon(
+                                    imageVector = if (star <= selectedStarRating) Icons.Default.Star else Icons.Outlined.StarOutline,
+                                    contentDescription = "$star Star",
+                                    tint = if (star <= selectedStarRating) Color(0xFFFFB300) else MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "$selectedStarRating / 5 Stars",
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        hasRatedSession = true
+                        showRateListenerDialog = false
+                        viewModel.rateListener(friendId, selectedStarRating)
+                        if (exitAfterRating) {
+                            exitAfterRating = false
+                            proceedExit()
+                        }
+                    },
+                    modifier = Modifier.testTag("submit_listener_rating_btn")
+                ) {
+                    Text("Submit Rating", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showRateListenerDialog = false
+                        if (exitAfterRating) {
+                            exitAfterRating = false
+                            proceedExit()
+                        }
+                    }
+                ) {
+                    Text(if (exitAfterRating) "Skip & Exit" else "Cancel")
+                }
+            }
+        )
     }
 
     if (showExitInterstitial) {
@@ -187,8 +413,39 @@ fun PrivateChatScreen(
         val isMyMessage = msg.senderId == viewModel.currentUserId
         AlertDialog(
             onDismissRequest = { selectedPrivateMsgForOptions = null },
-            title = { Text("Message Options") },
-            text = { Text("\"${msg.text.take(60)}\"") },
+            title = { Text("Message Options & Reaction") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        CHAT_REACTION_EMOJIS.forEach { emoji ->
+                            val isSelected = msg.reaction == emoji
+                            IconButton(
+                                onClick = {
+                                    viewModel.togglePrivateMessageReaction(chatId, msg, emoji)
+                                    selectedPrivateMsgForOptions = null
+                                },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    )
+                                    .testTag("reaction_pick_$emoji")
+                            ) {
+                                Text(text = emoji, fontSize = 20.sp)
+                            }
+                        }
+                    }
+                    Text(
+                        text = "\"${msg.text.take(60)}\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
             confirmButton = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -251,12 +508,16 @@ fun PrivateChatScreen(
                             Text(
                                 text = friendProfile?.nickname ?: friendName,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$friendUniqueId • ${if (friendProfile?.online == true) "Online" else "Offline"}",
+                                text = "$friendUniqueId • ${if (friendProfile?.online == true) "Online" else "Offline"} • $friendLiveMood",
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
                             )
                         }
                     }
@@ -267,6 +528,30 @@ fun PrivateChatScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showWallpaperDialog = true },
+                        modifier = Modifier.testTag("chat_wallpaper_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = "Chat Wallpaper Theme"
+                        )
+                    }
+                    if (isListenerTarget) {
+                        IconButton(
+                            onClick = {
+                                exitAfterRating = false
+                                showRateListenerDialog = true
+                            },
+                            modifier = Modifier.testTag("rate_listener_top_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Rate Listener",
+                                tint = Color(0xFFFFD54F)
+                            )
+                        }
+                    }
                     IconButton(onClick = { showMenu = true }, modifier = Modifier.testTag("private_more_menu")) {
                         Icon(Icons.Default.MoreVert, contentDescription = "More")
                     }
@@ -274,6 +559,13 @@ fun PrivateChatScreen(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("🎨 Change Chat Wallpaper") },
+                            onClick = {
+                                showMenu = false
+                                showWallpaperDialog = true
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text("Clear Chat") },
                             onClick = {
@@ -339,6 +631,14 @@ fun PrivateChatScreen(
                         )
                     }
                 } else if (isConnected) {
+                    val participants = remember(viewModel.currentUserId, friendId) {
+                        listOf(viewModel.currentUserId, friendId).sorted()
+                    }
+                    QuickIcebreakerBar(
+                        onSendIcebreaker = { starter ->
+                            viewModel.sendPrivateMessage(chatId, participants, starter)
+                        }
+                    )
                     VoiceChatInputBar(
                         inputText = inputText,
                         onInputTextChange = { inputText = it },
@@ -349,14 +649,12 @@ fun PrivateChatScreen(
                         playbackController = playbackController,
                         onSendText = { msg ->
                             if (msg.isNotBlank()) {
-                                val participants = listOf(viewModel.currentUserId, friendId).sorted()
                                 viewModel.sendPrivateMessage(chatId, participants, msg) {
                                     inputText = ""
                                 }
                             }
                         },
                         onSendVoice = { audioBase64, durationSec ->
-                            val participants = listOf(viewModel.currentUserId, friendId).sorted()
                             viewModel.sendPrivateVoiceMessage(
                                 chatId = chatId,
                                 participantIds = participants,
@@ -364,7 +662,13 @@ fun PrivateChatScreen(
                                 durationSec = durationSec
                             )
                         },
-                        onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                        onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+                        showHeartbeatButton = true,
+                        onSendHeartbeat = {
+                            triggerHeartbeatLubDubVibration(context)
+                            heartbeatPulseTrigger++
+                            viewModel.sendHeartbeatTouch(chatId, participants)
+                        }
                     )
                 } else {
                     Surface(
@@ -426,85 +730,201 @@ fun PrivateChatScreen(
             }
         }
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
         ) {
-            if (viewModel.isGuestMode) {
-                GuestGoogleCenteredGate()
-            } else when (val state = messagesState) {
-                is UiState.Loading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-                is UiState.Error -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(state.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-                    }
-                }
-                is UiState.Success -> {
-                    val visible = state.data.filter {
-                        it.id !in locallyDeletedIds &&
-                            (it.createdAt?.toDate()?.time ?: System.currentTimeMillis()) >= clearedAfter
-                    }
-                    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-                    LaunchedEffect(visible.size, imeBottom) {
-                        if (visible.isNotEmpty()) {
-                            listState.animateScrollToItem(visible.size - 1)
+            if (!viewModel.isGuestMode) {
+                LiveMoodChatBar(
+                    friendName = friendProfile?.nickname ?: friendName,
+                    friendMood = friendLiveMood,
+                    myMood = myLiveMood,
+                    isDarkSurface = isDarkAppTheme || selectedWallpaper.isDarkWallpaper(),
+                    onClickMyMood = { showMoodPickerDialog = true }
+                )
+            }
+            if (isListenerSession && !viewModel.isGuestMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (freeSessionSecondsLeft > 0) {
+                                "🎧 Sukoon Session: ${formatAudioDuration(freeSessionSecondsLeft.toLong())} left"
+                            } else {
+                                "🎬 First 5 mins free over • Unlock +15m"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(
+                                onClick = { showAdSessionUnlockDialog = true },
+                                modifier = Modifier.testTag("listener_watch_ad_unlock_btn")
+                            ) {
+                                Text("+15m (Ad)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(
+                                onClick = {
+                                    exitAfterRating = false
+                                    showRateListenerDialog = true
+                                },
+                                modifier = Modifier.testTag("rate_listener_chip_btn")
+                            ) {
+                                Text("⭐ Rate Listener", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
-
-                    LazyColumn(
-                        state = listState,
+                }
+            }
+            if (showNoReplyFallbackBanner) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 10.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(visible, key = { it.id }) { msg ->
-                            val isMe = msg.senderId == viewModel.currentUserId
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(
-                                        topStart = 16.dp,
-                                        topEnd = 16.dp,
-                                        bottomStart = if (isMe) 16.dp else 4.dp,
-                                        bottomEnd = if (isMe) 4.dp else 16.dp
-                                    ),
-                                    color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 1.dp,
-                                    modifier = Modifier
-                                        .widthIn(max = 280.dp)
-                                        .pointerInput(msg.id) {
-                                            detectTapGestures(
-                                                onLongPress = { selectedPrivateMsgForOptions = msg }
-                                            )
-                                        }
-                                ) {
-                                    if (!msg.audioBase64.isNullOrBlank()) {
-                                        VoiceMessageBubble(
-                                            messageId = msg.id,
-                                            audioBase64 = msg.audioBase64,
-                                            durationSec = msg.durationSec,
-                                            isMe = isMe,
-                                            playbackController = playbackController,
-                                            modifier = Modifier
-                                                .widthIn(min = 200.dp, max = 248.dp)
-                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        Text(
+                            text = "Listener busy lag rahe hain — Official Host / AI se baat karein?",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { onSwitchToHostAi(currentChat?.listenerMood.orEmpty()) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("fallback_switch_host_ai_btn")
+                        ) {
+                            Text("Host / AI ✨", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                ChatWallpaperBackground(
+                    theme = selectedWallpaper,
+                    isDarkAppTheme = isDarkAppTheme,
+                    modifier = Modifier.matchParentSize()
+                )
+
+                if (viewModel.isGuestMode) {
+                    GuestGoogleCenteredGate()
+                } else when (val state = messagesState) {
+                    is UiState.Loading -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    is UiState.Error -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(state.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                        }
+                    }
+                    is UiState.Success -> {
+                        val visible = state.data.filter {
+                            it.id !in locallyDeletedIds &&
+                                (it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: System.currentTimeMillis()) >= clearedAfter
+                        }
+
+                        // Automatically mark incoming unseen messages as Seen once chat is open
+                        val unseenIncomingIds = remember(visible, viewModel.currentUserId) {
+                            visible.filter { it.senderId != viewModel.currentUserId && !it.isSeen }.map { it.id }
+                        }
+                        LaunchedEffect(chatId, unseenIncomingIds) {
+                            if (unseenIncomingIds.isNotEmpty()) {
+                                viewModel.markPrivateMessagesSeen(chatId, visible)
+                            }
+                        }
+
+                        val lastMyMsgId = remember(visible, viewModel.currentUserId) {
+                            visible.lastOrNull { it.senderId == viewModel.currentUserId }?.id
+                        }
+
+                        val timelineRows = remember(visible) {
+                            val rows = mutableListOf<ChatTimelineRow>()
+                            var prevDateLabel = ""
+                            visible.forEach { msg ->
+                                val tsMs = msg.effectiveTimestampMs().takeIf { it > 0L } ?: System.currentTimeMillis()
+                                val dateLabel = formatChatDateLabel(tsMs)
+                                if (dateLabel != prevDateLabel) {
+                                    prevDateLabel = dateLabel
+                                    rows.add(ChatTimelineRow.DateHeader("hdr_${dateLabel}_${msg.id}", dateLabel))
+                                }
+                                rows.add(ChatTimelineRow.MessageRow(msg))
+                            }
+                            rows
+                        }
+
+                        val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+                        LaunchedEffect(timelineRows.size, imeBottom) {
+                            if (timelineRows.isNotEmpty()) {
+                                listState.animateScrollToItem(timelineRows.size - 1)
+                            }
+                        }
+
+                        val isDarkWallpaper = isDarkAppTheme || selectedWallpaper.isDarkWallpaper()
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(vertical = 10.dp)
+                        ) {
+                            items(
+                                items = timelineRows,
+                                key = { row ->
+                                    when (row) {
+                                        is ChatTimelineRow.DateHeader -> row.key
+                                        is ChatTimelineRow.MessageRow -> row.msg.id
+                                    }
+                                }
+                            ) { row ->
+                                when (row) {
+                                    is ChatTimelineRow.DateHeader -> {
+                                        DateSeparatorPill(
+                                            label = row.label,
+                                            isDarkWallpaper = isDarkWallpaper
                                         )
-                                    } else {
-                                        Text(
-                                            text = msg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    }
+                                    is ChatTimelineRow.MessageRow -> {
+                                        val msg = row.msg
+                                        val isMe = msg.senderId == viewModel.currentUserId
+                                        PrivateMessageBubbleItem(
+                                            msg = msg,
+                                            isMe = isMe,
+                                            isLastMyMessage = (msg.id == lastMyMsgId),
+                                            isDarkWallpaper = isDarkWallpaper,
+                                            playbackController = playbackController,
+                                            onDoubleTap = {
+                                                viewModel.togglePrivateMessageReaction(chatId, msg, "❤️")
+                                            },
+                                            onLongPress = {
+                                                selectedPrivateMsgForOptions = msg
+                                            },
+                                            onTapReactionBadge = {
+                                                viewModel.togglePrivateMessageReaction(chatId, msg, msg.reaction)
+                                            }
                                         )
                                     }
                                 }
@@ -512,7 +932,177 @@ fun PrivateChatScreen(
                         }
                     }
                 }
+
+                HeartbeatPulseOverlay(
+                    pulseTrigger = heartbeatPulseTrigger,
+                    modifier = Modifier.matchParentSize()
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun PrivateMessageBubbleItem(
+    msg: PrivateMessage,
+    isMe: Boolean,
+    isLastMyMessage: Boolean,
+    isDarkWallpaper: Boolean,
+    playbackController: VoicePlaybackController,
+    onDoubleTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onTapReactionBadge: () -> Unit
+) {
+    val isHeartbeat = msg.messageType == "heartbeat" || msg.text == "💓 Sent a Heartbeat Touch"
+    val timeMs = msg.effectiveTimestampMs()
+    val clockLabel = remember(timeMs) {
+        formatChatClockTime(timeMs).ifBlank { "Now" }
+    }
+    val seenTimeLabel = remember(msg.seenAt, timeMs) {
+        formatChatClockTime(msg.seenAt.takeIf { it > 0L } ?: timeMs)
+    }
+
+    val bubbleShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (isMe) 18.dp else 4.dp,
+        bottomEnd = if (isMe) 4.dp else 18.dp
+    )
+    val incomingBg = if (isDarkWallpaper) Color(0xFF20293D) else Color(0xFFFFFBF7)
+    val incomingText = if (isDarkWallpaper) Color(0xFFF1F5F9) else Color(0xFF1E293B)
+    val metaColor = when {
+        isHeartbeat -> Color.White.copy(alpha = 0.88f)
+        isMe -> Color.White.copy(alpha = 0.84f)
+        else -> incomingText.copy(alpha = 0.62f)
+    }
+    val seenTickColor = Color(0xFF38BDF8)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 286.dp)
+                .padding(bottom = if (msg.reaction.isNotBlank()) 10.dp else 0.dp)
+        ) {
+            val bubbleModifier = Modifier
+                .clip(bubbleShape)
+                .then(
+                    when {
+                        isHeartbeat -> Modifier.background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFFBE185D), Color(0xFFE11D48))
+                            )
+                        )
+                        isMe -> Modifier.background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF0F766E), Color(0xFF10B981))
+                            )
+                        )
+                        else -> Modifier.background(incomingBg)
+                    }
+                )
+                .pointerInput(msg.id) {
+                    detectTapGestures(
+                        onDoubleTap = { onDoubleTap() },
+                        onLongPress = { onLongPress() }
+                    )
+                }
+
+            Surface(
+                shape = bubbleShape,
+                color = Color.Transparent,
+                shadowElevation = if (isMe || isHeartbeat) 2.dp else 1.dp,
+                border = if (!isMe && !isHeartbeat) {
+                    BorderStroke(
+                        1.dp,
+                        if (isDarkWallpaper) Color.White.copy(alpha = 0.08f) else Color(0xFFE2E8F0)
+                    )
+                } else null,
+                modifier = bubbleModifier
+            ) {
+                Column(
+                    modifier = Modifier.padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 8.dp,
+                        bottom = 6.dp
+                    )
+                ) {
+                    if (!msg.audioBase64.isNullOrBlank()) {
+                        VoiceMessageBubble(
+                            messageId = msg.id,
+                            audioBase64 = msg.audioBase64,
+                            durationSec = msg.durationSec,
+                            isMe = isMe,
+                            playbackController = playbackController,
+                            contentColor = if (isMe || isHeartbeat) Color.White else incomingText,
+                            modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
+                        )
+                    } else {
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isHeartbeat) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isMe || isHeartbeat) Color.White else incomingText
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        modifier = Modifier.align(Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = clockLabel,
+                            fontSize = 10.sp,
+                            color = metaColor,
+                            modifier = Modifier.testTag("msg_time_${msg.id}")
+                        )
+                        if (isMe) {
+                            Text(
+                                text = if (msg.isSeen) "✓✓" else "✓",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (msg.isSeen) seenTickColor else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.testTag("msg_seen_tick_${msg.id}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (msg.reaction.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDarkWallpaper) Color(0xFF1E293B) else Color.White,
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .align(if (isMe) Alignment.BottomStart else Alignment.BottomEnd)
+                        .offset(x = if (isMe) (-4).dp else 4.dp, y = 10.dp)
+                        .testTag("msg_reaction_${msg.id}")
+                ) {
+                    Text(
+                        text = msg.reaction,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        if (isMe && isLastMyMessage && msg.isSeen) {
+            Text(
+                text = if (seenTimeLabel.isNotBlank()) "Seen • $seenTimeLabel" else "Seen",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isDarkWallpaper) Color(0xFF94A3B8) else Color(0xFF64748B),
+                modifier = Modifier
+                    .padding(end = 6.dp, top = 2.dp)
+                    .testTag("last_msg_seen_label")
+            )
         }
     }
 }

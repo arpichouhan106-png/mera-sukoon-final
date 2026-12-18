@@ -110,6 +110,7 @@ import androidx.media3.ui.PlayerView
 import com.example.data.ProfanityFilter
 import com.example.data.StoryItem
 import com.example.data.UserPublicProfile
+import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
@@ -958,7 +959,6 @@ fun StoryViewerDialog(
     var showViewersSheet by remember { mutableStateOf(false) }
     var heartAnimationTrigger by remember { mutableLongStateOf(0L) }
     var showStoryAd by remember { mutableStateOf(false) }
-    var swipeCount by remember { mutableIntStateOf(0) }
     var isMuted by remember(currentStory.id) { mutableStateOf(false) }
     val resolvedViewers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
@@ -1044,13 +1044,6 @@ fun StoryViewerDialog(
     }
 
     fun advanceNext(fromSwipeOrTap: Boolean) {
-        if (fromSwipeOrTap) {
-            val nextCount = swipeCount + 1
-            swipeCount = nextCount
-            if (nextCount % 4 == 0) {
-                showStoryAd = true
-            }
-        }
         val g = storyGroups.getOrNull(groupIdx) ?: run { onClose(); return }
         if (storyIdx + 1 < g.stories.size) {
             storyIdx++
@@ -1063,10 +1056,6 @@ fun StoryViewerDialog(
     }
 
     fun goPrevious() {
-        swipeCount++
-        if (swipeCount % 4 == 0) {
-            showStoryAd = true
-        }
         if (storyIdx > 0) {
             storyIdx--
         } else if (groupIdx > 0) {
@@ -1088,6 +1077,9 @@ fun StoryViewerDialog(
 
     LaunchedEffect(currentStory.id) {
         onMarkViewed(currentStory)
+        if (AdMobConfig.recordStoryViewedAndShouldShowInterstitial()) {
+            showStoryAd = true
+        }
     }
 
     // Dynamic Progress Bar Sync:

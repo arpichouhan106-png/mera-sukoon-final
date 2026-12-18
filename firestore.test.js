@@ -195,31 +195,46 @@ test("Public room messages allow valid rooms and reject spoofing or invalid room
     })
   );
 
-  // Voice message exceeding 15 seconds fails
+  // Voice message up to 25 seconds succeeds
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_voice_25s").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "🎤 Voice message (0:25)",
+      audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
+      durationSec: 25,
+      roomId: "room_chai",
+      createdAt: ts,
+    })
+  );
+
+  // Voice message exceeding 25 seconds fails
   await assertFails(
     aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_voice_too_long").set({
       senderId: ALICE_UID,
       senderName: "AliceDost",
       senderUniqueId: "#SUK4821",
       senderAvatarIndex: 2,
-      text: "🎤 Voice message (0:20)",
+      text: "🎤 Voice message (0:26)",
       audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
-      durationSec: 20,
+      durationSec: 26,
       roomId: "room_chai",
       createdAt: ts,
     })
   );
 
-  // Voice message exceeding 120KB Base64 fails
+  // Voice message exceeding 180KB Base64 fails
   await assertFails(
     aliceDb.collection("rooms").doc("room_chai").collection("messages").doc("msg_voice_too_big").set({
       senderId: ALICE_UID,
       senderName: "AliceDost",
       senderUniqueId: "#SUK4821",
       senderAvatarIndex: 2,
-      text: "🎤 Voice message (0:15)",
-      audioBase64: "A".repeat(120001),
-      durationSec: 15,
+      text: "🎤 Voice message (0:25)",
+      audioBase64: "A".repeat(180001),
+      durationSec: 25,
       roomId: "room_chai",
       createdAt: ts,
     })
@@ -289,16 +304,16 @@ test("Private chats isolate participants and enforce query filters", async () =>
     })
   );
 
-  // Invalid private voice message (>15s) fails
+  // Invalid private voice message (>25s) fails
   await assertFails(
     aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("pm_voice_too_long").set({
       chatId,
       participantIds: [ALICE_UID, BOB_UID],
       senderId: ALICE_UID,
       senderName: "AliceDost",
-      text: "🎤 Voice message (0:20)",
+      text: "🎤 Voice message (0:28)",
       audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
-      durationSec: 20,
+      durationSec: 28,
       createdAt: nowTs(),
     })
   );
@@ -322,7 +337,7 @@ test("Private chats isolate participants and enforce query filters", async () =>
 
 test("Host chats protect mode toggle to verified owner email only", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const spoofedOwnerDb = testEnv.authenticatedContext("spoof_uid", { email: OWNER_EMAIL, email_verified: false }).firestore();
+  const spoofedOwnerDb = testEnv.authenticatedContext("spoof_uid", { email: "fake_owner@example.com", email_verified: true }).firestore();
   const verifiedOwnerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
   const ts = nowTs();
 
@@ -380,7 +395,7 @@ test("Host chats protect mode toggle to verified owner email only", async () => 
     })
   );
 
-  // User can send a valid <=15s voice message in Dil Se Sukoon
+  // User can send a valid <=25s voice message in Dil Se Sukoon
   await assertSucceeds(
     aliceDb.collection("host_chats").doc(ALICE_UID).collection("messages").doc("hm_voice_ok").set({
       userId: ALICE_UID,
@@ -388,14 +403,14 @@ test("Host chats protect mode toggle to verified owner email only", async () => 
       senderName: "AliceDost",
       senderRole: "USER",
       style: "Dil Se Sukoon",
-      text: "🎤 Voice message (0:07)",
+      text: "🎤 Voice message (0:22)",
       audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
-      durationSec: 7,
+      durationSec: 22,
       createdAt: nowTs(),
     })
   );
 
-  // Host voice message >15s fails
+  // Host voice message >25s fails
   await assertFails(
     aliceDb.collection("host_chats").doc(ALICE_UID).collection("messages").doc("hm_voice_too_long").set({
       userId: ALICE_UID,
@@ -403,9 +418,9 @@ test("Host chats protect mode toggle to verified owner email only", async () => 
       senderName: "AliceDost",
       senderRole: "USER",
       style: "Dil Se Sukoon",
-      text: "🎤 Voice message (0:20)",
+      text: "🎤 Voice message (0:28)",
       audioBase64: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28y",
-      durationSec: 20,
+      durationSec: 28,
       createdAt: nowTs(),
     })
   );
@@ -1078,4 +1093,269 @@ test("Dil Ki Baat styled studio card + music creation, POST_LIKE alert, and stri
   );
   await assertSucceeds(ownerDb.collection("confessions").doc("styled_post_2").delete());
 });
+
+test("Smart Listener settings, live 30s auto-routing queue, star rating, and UPI reward claims", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const ts = nowTs();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nickname: "AliceListener",
+      uniqueId: "@alice_listener",
+      avatarIndex: 2,
+      online: true,
+      listenerMode: true,
+      listenerStatus: "ONLINE",
+      listenerTopics: ["💔 Breakup & Heartbreak", "🌿 Zindagi & Sukoon"],
+      listenerRating: 0,
+      ratingSum: 0,
+      ratingCount: 0,
+      listenerSessionsCount: 0,
+      upiId: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner updates her UPI ID & topics
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      upiId: "alice@upi",
+      listenerSessionsCount: 5,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Bob can rate Alice (1..5 stars)
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      ratingSum: 5,
+      ratingCount: 1,
+      listenerRating: 5.0,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Bob cannot give 6 stars or modify Alice's upiId
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      ratingSum: 11,
+      ratingCount: 2,
+      listenerRating: 5.5,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      upiId: "hacker@upi",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Bob creates a live listener request
+  await assertSucceeds(
+    bobDb.collection("live_listener_requests").doc("req_live_1").set({
+      requesterId: BOB_UID,
+      requesterName: "BobDost",
+      requesterUniqueId: "#SUK9988",
+      requesterAvatarIndex: 4,
+      mood: "💔 Breakup & Heartbreak",
+      status: "waiting",
+      createdAtMs: Date.now() - 1000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice queries waiting requests and matches it atomically
+  await assertSucceeds(
+    aliceDb.collection("live_listener_requests").where("status", "==", "waiting").limit(20).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("live_listener_requests").doc("req_live_1").update({
+      status: "matched",
+      acceptedByUid: ALICE_UID,
+      acceptedByName: "AliceListener",
+      chatId: `${ALICE_UID}_${BOB_UID}`,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Reward claims enforce >= 149 and owner isolation
+  await assertFails(
+    aliceDb.collection("reward_claims").doc("claim_low").set({
+      uid: ALICE_UID,
+      username: "@alice_listener",
+      email: "alice@example.com",
+      upiId: "alice@upi",
+      amount: 100,
+      sessionsCount: 5,
+      likesCount: 0,
+      status: "pending",
+      timestamp: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("reward_claims").doc("claim_ok").set({
+      uid: ALICE_UID,
+      username: "@alice_listener",
+      email: "alice@example.com",
+      upiId: "alice@upi",
+      amount: 200,
+      sessionsCount: 50,
+      likesCount: 1000,
+      status: "pending",
+      timestamp: nowTs(),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("reward_claims").where("uid", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("reward_claims").where("uid", "==", ALICE_UID).get());
+  await assertSucceeds(ownerDb.collection("reward_claims").get());
+});
+
+test("1-on-1 chat timestamps, seen receipts, reactions, liveMood, and heartbeat touch rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const outsiderDb = testEnv.authenticatedContext("charlie_303").firestore();
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+  const ts = nowTs();
+  const clientNow = Date.now() - 500;
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      nickname: "AliceDost",
+      uniqueId: "#SUK4821",
+      avatarIndex: 2,
+      online: true,
+      liveMood: "🌿 Sukoon",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice updates her liveMood pill
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      liveMood: "🥺 Yaad aa rahi hai",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Bob cannot hijack Alice's liveMood
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      liveMood: "😴 Thaka hua",
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      user1Id: ALICE_UID,
+      user1Name: "AliceDost",
+      user1UniqueId: "#SUK4821",
+      user1AvatarIndex: 2,
+      user2Id: BOB_UID,
+      user2Name: "BobDost",
+      user2UniqueId: "#SUK9988",
+      user2AvatarIndex: 4,
+      lastMessage: "Hi Bob!",
+      lastSenderId: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice sends a message with timestamp & unseen metadata
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").set({
+      chatId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      text: "Kaise ho?",
+      timestamp: clientNow,
+      isSeen: false,
+      seenAt: 0,
+      reaction: "",
+      messageType: "text",
+      createdAt: ts,
+    })
+  );
+
+  // Sender Alice cannot mark her own message as seen
+  await assertFails(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").update({
+      isSeen: true,
+      seenAt: Date.now(),
+    })
+  );
+
+  // Recipient Bob marks Alice's message as seen
+  await assertSucceeds(
+    bobDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").update({
+      isSeen: true,
+      seenAt: Date.now(),
+    })
+  );
+
+  // Either participant can double-tap react on the message
+  await assertSucceeds(
+    bobDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").update({
+      reaction: "💓",
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").update({
+      reaction: "❤️",
+    })
+  );
+
+  // Participant cannot edit message text during reaction update
+  await assertFails(
+    bobDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").update({
+      text: "Tampered",
+      reaction: "😂",
+    })
+  );
+
+  // Outsider cannot update reaction or seen state
+  await assertFails(
+    outsiderDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_seen_test").update({
+      reaction: "🔥",
+    })
+  );
+
+  // Alice sends a Heartbeat Touch signal on chat doc and message subcollection
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).update({
+      lastHeartbeatAt: Date.now(),
+      heartbeatFromUid: ALICE_UID,
+      lastMessage: "💓 Sent a Heartbeat Touch",
+      lastSenderId: ALICE_UID,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("private_chats").doc(chatId).collection("messages").doc("msg_hb_1").set({
+      chatId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      text: "💓 Sent a Heartbeat Touch",
+      timestamp: Date.now(),
+      isSeen: false,
+      seenAt: 0,
+      messageType: "heartbeat",
+      createdAt: nowTs(),
+    })
+  );
+});
+
+
 

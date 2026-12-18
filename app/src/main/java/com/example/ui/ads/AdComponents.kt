@@ -2,7 +2,7 @@ package com.example.ui.ads
 
 import android.app.Activity
 import android.content.Context
-import android.util.Log
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,47 +36,16 @@ import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
-object AdMobConfig {
-    const val APP_ID = "ca-app-pub-3940256099942544~3347511713"
-    const val BANNER_AD_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
-    const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
-    const val REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
-
-    @Volatile
-    private var initialized = false
-    private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var exitNavigationCounter = 0
-
-    fun initializeSafely(context: Context) {
-        if (initialized) return
-        val appContext = context.applicationContext
-        initScope.launch {
-            try {
-                MobileAds.initialize(appContext) {
-                    initialized = true
-                }
-            } catch (t: Throwable) {
-                Log.w("AdMobConfig", "AdMob initialization fallback active: ${t.message}")
-            }
-        }
-    }
-
-    @Synchronized
-    fun shouldShowExitInterstitial(): Boolean {
-        exitNavigationCounter++
-        return exitNavigationCounter % 4 == 0
-    }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -192,23 +161,26 @@ fun BannerAdView(modifier: Modifier = Modifier) {
 fun InterstitialAdDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     var showFallbackUi by remember { mutableStateOf(false) }
+    var settled by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(3) }
 
     LaunchedEffect(Unit) {
-        val activity = context as? Activity
+        AdMobConfig.markInterstitialShown()
+        val activity = context.findActivity()
         if (activity == null) {
+            settled = true
             showFallbackUi = true
             return@LaunchedEffect
         }
         try {
-            var adShown = false
             InterstitialAd.load(
                 context,
                 AdMobConfig.INTERSTITIAL_AD_UNIT_ID,
                 AdRequest.Builder().build(),
                 object : InterstitialAdLoadCallback() {
                     override fun onAdLoaded(interstitialAd: InterstitialAd) {
-                        adShown = true
+                        if (settled) return
+                        settled = true
                         interstitialAd.fullScreenContentCallback = object : FullScreenContentCallback() {
                             override fun onAdDismissedFullScreenContent() {
                                 onDismiss()
@@ -226,16 +198,19 @@ fun InterstitialAdDialog(onDismiss: () -> Unit) {
                     }
 
                     override fun onAdFailedToLoad(error: LoadAdError) {
+                        if (settled) return
+                        settled = true
                         showFallbackUi = true
                     }
                 }
             )
-            // Fallback automatically if AdMob hasn't responded quickly
-            delay(1800)
-            if (!adShown) {
+            delay(3000)
+            if (!settled) {
+                settled = true
                 showFallbackUi = true
             }
         } catch (_: Throwable) {
+            settled = true
             showFallbackUi = true
         }
     }
@@ -345,7 +320,7 @@ fun InterstitialAdDialog(onDismiss: () -> Unit) {
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "AdMob Interstitial Placement (Shown on room switch or new private chat)",
+                            text = "Sponsored break • Keeps Mera Sukoon free for everyone",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.9f),
                             textAlign = TextAlign.Center
@@ -362,7 +337,7 @@ fun InterstitialAdDialog(onDismiss: () -> Unit) {
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
-                        text = if (secondsLeft > 0) "Please wait (${secondsLeft}s)..." else "Enter Chat Now",
+                        text = if (secondsLeft > 0) "Please wait (${secondsLeft}s)..." else "Continue",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -380,6 +355,7 @@ fun RewardedVideoAdDialog(
 ) {
     val context = LocalContext.current
     var showFallbackUi by remember { mutableStateOf(false) }
+    var settled by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(5) }
     var rewardDispatched by remember { mutableStateOf(false) }
     val isComplete = secondsLeft <= 0
@@ -393,20 +369,21 @@ fun RewardedVideoAdDialog(
     }
 
     LaunchedEffect(Unit) {
-        val activity = context as? Activity
+        val activity = context.findActivity()
         if (activity == null) {
+            settled = true
             showFallbackUi = true
             return@LaunchedEffect
         }
         try {
-            var adStarted = false
             RewardedAd.load(
                 context,
                 AdMobConfig.REWARDED_AD_UNIT_ID,
                 AdRequest.Builder().build(),
                 object : RewardedAdLoadCallback() {
                     override fun onAdLoaded(rewardedAd: RewardedAd) {
-                        adStarted = true
+                        if (settled) return
+                        settled = true
                         var earned = false
                         rewardedAd.fullScreenContentCallback = object : FullScreenContentCallback() {
                             override fun onAdDismissedFullScreenContent() {
@@ -431,15 +408,19 @@ fun RewardedVideoAdDialog(
                     }
 
                     override fun onAdFailedToLoad(error: LoadAdError) {
+                        if (settled) return
+                        settled = true
                         showFallbackUi = true
                     }
                 }
             )
-            delay(1800)
-            if (!adStarted) {
+            delay(3500)
+            if (!settled) {
+                settled = true
                 showFallbackUi = true
             }
         } catch (_: Throwable) {
+            settled = true
             showFallbackUi = true
         }
     }
@@ -563,7 +544,7 @@ fun RewardedVideoAdDialog(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Dil Se / Sukoon Mode & extra daily messages unlocked.",
+                                text = "Tap below to claim your free reward.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
