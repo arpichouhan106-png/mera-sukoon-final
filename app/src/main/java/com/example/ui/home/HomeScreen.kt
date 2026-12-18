@@ -325,6 +325,7 @@ fun HomeScreen(
             initialGroupIndex = initialIdx,
             currentUserId = viewModel.currentUserId,
             firestore = viewModel.firestoreForMedia(),
+            isGuestMode = viewModel.isGuestMode,
             onMarkViewed = { story -> viewModel.markStoryViewed(story) },
             onToggleLike = { story -> viewModel.toggleStoryLike(story) },
             onReplyToStory = { story, replyText, onDone ->
@@ -335,6 +336,42 @@ fun HomeScreen(
             },
             onFetchViewerProfile = { uid, cb ->
                 viewModel.fetchUserProfile(uid, cb)
+            },
+            getConnectionState = { targetUid ->
+                // Read collected state snapshots so the sheet recomposes live on request updates.
+                val requestsSnapshot = chatRequestsState
+                val chatsSnapshot = privateChatsState
+                if (requestsSnapshot != null && chatsSnapshot != null) {
+                    viewModel.connectionStateFor(targetUid)
+                } else {
+                    ConnectionStatus.NONE to null
+                }
+            },
+            onSendFollowRequest = { targetProfile, onDone ->
+                viewModel.sendFollowRequest(targetProfile, onDone)
+            },
+            onAcceptFollowRequest = { request, onChatReady ->
+                viewModel.acceptFollowRequest(request, onChatReady)
+            },
+            onOpenAuthorChat = { targetProfile ->
+                viewerInitialGroupIndex = null
+                viewModel.startPrivateChatWith(targetProfile) { chatId ->
+                    onOpenPrivateChat(
+                        chatId,
+                        targetProfile.userId,
+                        targetProfile.publicDisplayName(),
+                        targetProfile.avatarIndex,
+                        targetProfile.uniqueId
+                    )
+                }
+            },
+            onOpenOfficialHostChat = {
+                viewerInitialGroupIndex = null
+                onOpenAiChat("Dil Se Sukoon")
+            },
+            onRequireGoogleLogin = {
+                viewerInitialGroupIndex = null
+                showGuestGoogleDialog = true
             },
             onClose = { viewerInitialGroupIndex = null }
         )

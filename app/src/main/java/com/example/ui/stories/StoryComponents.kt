@@ -115,6 +115,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.compose.material.icons.filled.HeadsetMic
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import com.example.data.ChatRequest
+import com.example.data.ConnectionStatus
 import com.example.data.ProfanityFilter
 import com.example.data.StoryItem
 import com.example.data.UserPublicProfile
@@ -123,6 +129,7 @@ import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.decodeBase64Bitmap
+import com.example.ui.profile.FullHdDpViewerDialog
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -933,11 +940,18 @@ fun StoryViewerDialog(
     initialGroupIndex: Int,
     currentUserId: String,
     firestore: FirebaseFirestore? = null,
+    isGuestMode: Boolean = false,
     onMarkViewed: (StoryItem) -> Unit,
     onToggleLike: (StoryItem) -> Unit = {},
     onReplyToStory: (StoryItem, String, () -> Unit) -> Unit,
     onDeleteStory: (String, () -> Unit) -> Unit,
     onFetchViewerProfile: (String, (UserPublicProfile?) -> Unit) -> Unit,
+    getConnectionState: (String) -> Pair<ConnectionStatus, ChatRequest?> = { ConnectionStatus.NONE to null },
+    onSendFollowRequest: (UserPublicProfile, (String) -> Unit) -> Unit = { _, _ -> },
+    onAcceptFollowRequest: (ChatRequest, (String) -> Unit) -> Unit = { _, _ -> },
+    onOpenAuthorChat: (UserPublicProfile) -> Unit = {},
+    onOpenOfficialHostChat: () -> Unit = {},
+    onRequireGoogleLogin: () -> Unit = {},
     onClose: () -> Unit
 ) {
     if (storyGroups.isEmpty()) {
@@ -968,14 +982,22 @@ fun StoryViewerDialog(
     var heartAnimationTrigger by remember { mutableLongStateOf(0L) }
     var showStoryAd by remember { mutableStateOf(false) }
     var showSongBottomSheet by remember(currentStory.id) { mutableStateOf(false) }
+    var showAuthorProfileSheet by remember(currentStory.id) { mutableStateOf(false) }
+    var showAuthorFullHdDp by remember(currentStory.authorId) { mutableStateOf(false) }
+    var authorProfilePreview by remember(currentStory.authorId) { mutableStateOf<UserPublicProfile?>(null) }
+    var isLoadingAuthorProfile by remember(currentStory.authorId) { mutableStateOf(false) }
+    var localRequestSent by remember(currentStory.authorId) { mutableStateOf(false) }
+    var isSendingAuthorRequest by remember(currentStory.authorId) { mutableStateOf(false) }
     var isZoomed by remember(currentStory.id) { mutableStateOf(false) }
     var isMuted by remember(currentStory.id) { mutableStateOf(false) }
     val resolvedViewers = remember { mutableStateMapOf<String, UserPublicProfile?>() }
+    val viewerCoroutineScope = rememberCoroutineScope()
 
     val focusManager = LocalFocusManager.current
     val isOwnStory = currentStory.authorId == currentUserId
     val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() ||
-        showViewersSheet || showStoryAd || showSongBottomSheet || isZoomed
+        showViewersSheet || showStoryAd || showSongBottomSheet ||
+        showAuthorProfileSheet || showAuthorFullHdDp || isZoomed
 
     val hasMusic = !currentStory.musicUrl.isNullOrBlank() ||
         !currentStory.musicAudioBase64.isNullOrBlank() ||
@@ -1127,6 +1149,8 @@ fun StoryViewerDialog(
 
     BackHandler {
         when {
+            showAuthorFullHdDp -> showAuthorFullHdDp = false
+            showAuthorProfileSheet -> showAuthorProfileSheet = false
             showSongBottomSheet -> showSongBottomSheet = false
             showViewersSheet -> showViewersSheet = false
             isReplyFocused -> focusManager.clearFocus()
@@ -1600,66 +1624,97 @@ fun StoryViewerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AvatarBadge(
-                        avatarIndex = currentGroup.authorAvatarIndex,
-                        avatarBase64 = currentGroup.authorAvatarBase64,
-                        size = 38.dp,
-                        isVip = currentGroup.authorVipUntilMs > System.currentTimeMillis()
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = currentGroup.authorName,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = formatRelativeTime(currentStory.createdAtMs),
-                                color = Color.White.copy(alpha = 0.78f),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = currentGroup.authorUniqueId,
-                                color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "•",
-                                color = Color.White.copy(alpha = 0.6f),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (currentStory.visibility == "FOLLOWERS") "Followers Only" else "Everyone",
-                                color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            if (!currentStory.musicTitle.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.45f),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = "Show Song Details",
-                                            onClick = { showSongBottomSheet = true }
-                                        )
-                                        .testTag("story_header_music_icon")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("🎵", fontSize = 12.sp)
-                                    }
+                    val isAuthorClickable = !isOwnStory && currentGroup.authorId.isNotBlank()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (isAuthorClickable) {
+                                    Modifier.clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Open ${currentGroup.authorName} profile",
+                                        onClick = { showAuthorProfileSheet = true }
+                                    )
+                                } else {
+                                    Modifier
                                 }
+                            )
+                            .padding(vertical = 3.dp, horizontal = 2.dp)
+                            .testTag("story_author_header")
+                    ) {
+                        AvatarBadge(
+                            avatarIndex = currentGroup.authorAvatarIndex,
+                            avatarBase64 = currentGroup.authorAvatarBase64,
+                            size = 38.dp,
+                            isVip = currentGroup.authorVipUntilMs > System.currentTimeMillis()
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = currentGroup.authorName,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = formatRelativeTime(currentStory.createdAtMs),
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = currentGroup.authorUniqueId,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "•",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (currentStory.visibility == "FOLLOWERS") "Followers Only" else "Everyone",
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (!currentStory.musicTitle.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Show Song Details",
+                                    onClick = { showSongBottomSheet = true }
+                                )
+                                .testTag("story_header_music_icon")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("🎵", fontSize = 12.sp)
                             }
                         }
                     }
@@ -1988,6 +2043,445 @@ fun StoryViewerDialog(
             onToggleMute = { isMuted = !isMuted },
             onDismiss = { showSongBottomSheet = false }
         )
+    }
+
+    LaunchedEffect(showAuthorProfileSheet, currentGroup.authorId) {
+        if (showAuthorProfileSheet && !isOwnStory && authorProfilePreview == null && !isLoadingAuthorProfile) {
+            isLoadingAuthorProfile = true
+            onFetchViewerProfile(currentGroup.authorId) { fetched ->
+                authorProfilePreview = fetched
+                isLoadingAuthorProfile = false
+            }
+        }
+    }
+
+    val authorFallbackProfile = remember(currentGroup) {
+        UserPublicProfile(
+            id = currentGroup.authorId,
+            userId = currentGroup.authorId,
+            nickname = currentGroup.authorName,
+            uniqueId = currentGroup.authorUniqueId,
+            username = currentGroup.authorUniqueId.removePrefix("@"),
+            avatarIndex = currentGroup.authorAvatarIndex,
+            avatarBase64 = currentGroup.authorAvatarBase64,
+            vipFrameUntilMs = currentGroup.authorVipUntilMs
+        )
+    }
+    val displayAuthorProfile = authorProfilePreview ?: authorFallbackProfile
+
+    if (showAuthorFullHdDp) {
+        FullHdDpViewerDialog(
+            nickname = displayAuthorProfile.publicDisplayName(),
+            uniqueId = displayAuthorProfile.uniqueId,
+            avatarIndex = displayAuthorProfile.avatarIndex,
+            avatarBase64 = displayAuthorProfile.avatarBase64,
+            isVip = displayAuthorProfile.hasActiveVipFrame(),
+            onDismiss = { showAuthorFullHdDp = false }
+        )
+    }
+
+    if (showAuthorProfileSheet && !isOwnStory) {
+        val (connStatus, connReq) = getConnectionState(displayAuthorProfile.userId)
+        val effectiveStatus = if (connStatus == ConnectionStatus.NONE && localRequestSent) {
+            ConnectionStatus.PENDING_SENT
+        } else {
+            connStatus
+        }
+
+        StoryAuthorProfileBottomSheet(
+            profile = displayAuthorProfile,
+            isLoadingProfile = isLoadingAuthorProfile,
+            connectionStatus = effectiveStatus,
+            isSendingRequest = isSendingAuthorRequest,
+            onPreviewFullHdDp = { showAuthorFullHdDp = true },
+            onSendFollowRequest = {
+                if (isGuestMode) {
+                    showAuthorProfileSheet = false
+                    onRequireGoogleLogin()
+                } else if (!isSendingAuthorRequest) {
+                    isSendingAuthorRequest = true
+                    val guardJob = viewerCoroutineScope.launch {
+                        delay(6_000L)
+                        isSendingAuthorRequest = false
+                    }
+                    onSendFollowRequest(displayAuthorProfile) { resultStatus ->
+                        guardJob.cancel()
+                        isSendingAuthorRequest = false
+                        if (resultStatus == "ACCEPTED") {
+                            showAuthorProfileSheet = false
+                            onOpenAuthorChat(displayAuthorProfile)
+                        } else {
+                            localRequestSent = true
+                        }
+                    }
+                }
+            },
+            onAcceptAndMessage = {
+                val req = connReq ?: return@StoryAuthorProfileBottomSheet
+                if (!isSendingAuthorRequest) {
+                    isSendingAuthorRequest = true
+                    onAcceptFollowRequest(req) { _ ->
+                        isSendingAuthorRequest = false
+                        showAuthorProfileSheet = false
+                        onOpenAuthorChat(displayAuthorProfile)
+                    }
+                }
+            },
+            onMessageClick = {
+                showAuthorProfileSheet = false
+                if (displayAuthorProfile.isOwnerAccount()) {
+                    onOpenOfficialHostChat()
+                } else {
+                    onOpenAuthorChat(displayAuthorProfile)
+                }
+            },
+            onDismiss = { showAuthorProfileSheet = false }
+        )
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StoryAuthorProfileBottomSheet(
+    profile: UserPublicProfile,
+    isLoadingProfile: Boolean,
+    connectionStatus: ConnectionStatus,
+    isSendingRequest: Boolean,
+    onPreviewFullHdDp: () -> Unit,
+    onSendFollowRequest: () -> Unit,
+    onAcceptAndMessage: () -> Unit,
+    onMessageClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val handleText = remember(profile.username, profile.uniqueId) {
+        val raw = profile.username.trim().ifBlank { profile.uniqueId.trim() }
+        when {
+            raw.isBlank() -> "@dost"
+            raw.startsWith("@") || raw.startsWith("#") -> raw
+            else -> "@$raw"
+        }
+    }
+    val listenerLangLabel = remember(profile.listenerLanguages) {
+        profile.listenerLanguages
+            .filter { it.isNotBlank() }
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(" / ")
+            ?: "Hindi/Hinglish"
+    }
+    val displayRating = profile.computedListenerRating()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF131A1F),
+        contentColor = Color.White,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 24.dp)
+                .testTag("story_author_profile_sheet"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(104.dp)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF26A69A).copy(alpha = 0.32f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "View Full HD DP",
+                        onClick = onPreviewFullHdDp
+                    )
+                    .testTag("story_author_profile_dp")
+            ) {
+                AvatarBadge(
+                    avatarIndex = profile.avatarIndex,
+                    avatarBase64 = profile.avatarBase64,
+                    size = 86.dp,
+                    showOnlineDot = true,
+                    isOnline = profile.online,
+                    isVip = profile.hasActiveVipFrame()
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = profile.publicDisplayName(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = handleText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF80CBC4),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (profile.online) "Online now • Tap DP for Full HD" else "Offline • Tap DP for Full HD",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.62f)
+                )
+            }
+
+            if (isLoadingProfile) {
+                LinearProgressIndicator(
+                    color = Color(0xFF26A69A),
+                    trackColor = Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+
+            // Mood + Listener Status Badges
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.09f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                ) {
+                    Text(
+                        text = profile.liveMood.ifBlank { "🌿 Sukoon" },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (profile.listenerMode) {
+                    Surface(
+                        color = Color(0xFF0E7C61).copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0xFF26A69A).copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("story_author_listener_badge")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.HeadsetMic,
+                                contentDescription = "Active Listener",
+                                tint = Color(0xFF80CBC4),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "🗣️ $listenerLangLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE0F2F1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (profile.listenerMode) {
+                val ratingText = if (displayRating > 0.0) {
+                    "★ ${"%.1f".format(displayRating)} Listener"
+                } else {
+                    "★ New Listener"
+                }
+                val topicsText = profile.listenerTopics
+                    .filter { it.isNotBlank() }
+                    .take(3)
+                    .joinToString(" • ")
+                Surface(
+                    color = Color.White.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (topicsText.isNotBlank()) {
+                            "$ratingText • $topicsText"
+                        } else {
+                            "$ratingText • ${if (profile.listenerStatus.equals("BUSY", ignoreCase = true)) "Currently Busy" else "Available to listen"}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.82f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            when {
+                profile.isOwnerAccount() || connectionStatus == ConnectionStatus.ACCEPTED -> {
+                    Button(
+                        onClick = onMessageClick,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0E7C61),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("story_author_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChatBubbleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "💬 Message Karein",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                connectionStatus == ConnectionStatus.PENDING_RECEIVED -> {
+                    Button(
+                        onClick = onAcceptAndMessage,
+                        enabled = !isSendingRequest,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0E7C61),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("story_author_accept_button")
+                    ) {
+                        if (isSendingRequest) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.ChatBubbleOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "🤝 Accept & Message Karein",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                connectionStatus == ConnectionStatus.PENDING_SENT -> {
+                    FilledTonalButton(
+                        onClick = {},
+                        enabled = false,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            disabledContainerColor = Color.White.copy(alpha = 0.12f),
+                            disabledContentColor = Color(0xFF80CBC4)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("story_author_request_sent_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.HourglassTop,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "⏳ Request Sent",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                else -> {
+                    Button(
+                        onClick = onSendFollowRequest,
+                        enabled = !isSendingRequest,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0E7C61),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("story_author_follow_request_button")
+                    ) {
+                        if (isSendingRequest) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "➕ Follow / Chat Request Bhejein",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("story_author_profile_close_button")
+            ) {
+                Text(
+                    text = "Close & Resume Story",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
     }
 }
 
