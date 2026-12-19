@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mera Sukoon - Chat & Dost | Official Download</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body {
+      min-height: 100vh;
+      background: linear-gradient(160deg, #06281e 0%, #0d4a38 50%, #071e17 100%);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 26px;
+      padding: 28px 22px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .logo {
+      width: 96px;
+      height: 96px;
+      border-radius: 24px;
+      object-fit: cover;
+      margin: 0 auto 14px;
+      display: block;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+      background: #fff;
+    }
+    h1 { font-size: 24px; font-weight: 800; letter-spacing: 0.3px; }
+    .tagline { color: #9ef0d0; font-size: 15px; margin-top: 4px; font-weight: 600; }
+    .badge {
+      display: inline-block;
+      margin-top: 12px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.2);
+      border: 1px solid rgba(74, 222, 128, 0.4);
+      color: #86efac;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      margin-top: 22px;
+      padding: 16px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 17px;
+      font-weight: 800;
+      box-shadow: 0 10px 24px rgba(16, 185, 129, 0.4);
+    }
+    .steps {
+      margin-top: 22px;
+      text-align: left;
+      background: rgba(0, 0, 0, 0.28);
+      border-radius: 18px;
+      padding: 16px;
+    }
+    .steps h3 { font-size: 14px; color: #a7f3d0; margin-bottom: 10px; }
+    .step { font-size: 13px; line-height: 1.5; color: #e2e8f0; margin-bottom: 8px; }
+    .step strong { color: #ffffff; }
+    .footer { margin-top: 16px; font-size: 11px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="https://githubusercontent.com" alt="Mera Sukoon Logo" />
+    <h1>Mera Sukoon - Chat & Dost</h1>
+    <div class="tagline">✨ Dil Se Dil Tak</div>
+    <div class="badge">✔ 100% Safe • Free Android App</div>
+
+    <a class="btn" href="https://github.com">
+      ⬇️ Download App Now (APK)
+    </a>
+
+    <div class="steps">
+      <h3>📲 आसान इंस्टॉल तरीका (सिर्फ़ 10 सेकंड):</h3>
+      <div class="step"><strong>1.</strong> ऊपर हरे <b>Download App Now</b> बटन पर टैप करें और फ़ाइल डाउनलोड होने दें।</div>
+      <div class="step"><strong>2.</strong> डाउनलोड फ़ाइल खोलें — यदि फ़ोन पूछे तो <b>Settings → Allow from this source</b> चालू करें (और Play Protect दिखे तो <b>Install anyway</b> दबाएं)।</div>
+      <div class="step"><strong>3.</strong> ऐप खोलें, अपनी <b>Gmail ID</b> से लॉगिन करें और अपनी भाषा चुनकर जुड़ जाएं!</div>
+    </div>
+
+    <div class="footer">Official Release • Mera Sukoon Community</div>
+  </div>
+</body>
+</html>
