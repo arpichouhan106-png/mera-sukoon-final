@@ -43,11 +43,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -79,10 +81,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -728,31 +733,73 @@ fun VoiceChatInputBar(
 
     when (val composerState = recorder.state) {
         is VoiceComposerState.Idle -> {
+            var isInputFocused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
                     .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = onInputTextChange,
-                    placeholder = { Text(placeholder) },
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (isInputFocused) 1.5.dp else 1.dp,
+                        color = if (isInputFocused) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag(inputTestTag),
-                    shape = RoundedCornerShape(24.dp),
-                    maxLines = 3,
-                    enabled = enabled,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (enabled && inputText.isNotBlank()) {
-                                onSendText(inputText)
+                        .heightIn(min = 44.dp, max = 48.dp)
+                ) {
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = onInputTextChange,
+                        singleLine = true,
+                        maxLines = 1,
+                        enabled = enabled,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                if (enabled && inputText.isNotBlank()) {
+                                    onSendText(inputText)
+                                }
                             }
-                        }
+                        ),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp, max = 48.dp)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                if (inputText.isEmpty()) {
+                                    Text(
+                                        text = placeholder,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isInputFocused = it.isFocused }
+                            .testTag(inputTestTag)
                     )
-                )
+                }
                 if (showHeartbeatButton && enabled) {
                     Spacer(modifier = Modifier.width(6.dp))
                     val hbTransition = rememberInfiniteTransition(label = "hbGlow")

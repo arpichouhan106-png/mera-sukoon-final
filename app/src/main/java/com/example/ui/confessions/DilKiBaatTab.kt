@@ -331,7 +331,7 @@ fun DilKiBaatTab(
                             state = pagerState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .padding(horizontal = 0.dp, vertical = 8.dp)
                         ) { page ->
                             val post = state.data.getOrNull(page) ?: return@VerticalPager
                             Box(
@@ -403,7 +403,7 @@ private fun ConfessionCard(
     }
 
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(0.dp),
         border = goldBorder,
         elevation = CardDefaults.cardElevation(defaultElevation = if (isGold) 8.dp else 4.dp),
         modifier = Modifier

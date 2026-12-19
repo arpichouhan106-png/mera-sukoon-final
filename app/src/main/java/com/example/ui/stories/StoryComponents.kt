@@ -1030,8 +1030,27 @@ fun StoryViewerDialog(
         audioPlayer.setPaused(isPaused)
     }
 
-    // Full 7-minute (0..420s) dynamic synced lyrics timeline for story playback
+    // Real LRCLIB synced lyrics with graceful fallback to dynamic 7-minute timeline
+    var realStorySyncedLyrics by remember(currentStory.id, currentStory.musicTitle, currentStory.musicArtist) {
+        mutableStateOf<List<TimedLyricLine>?>(null)
+    }
+    LaunchedEffect(currentStory.id, currentStory.musicTitle, currentStory.musicArtist, currentStory.musicShowLyrics) {
+        if (currentStory.musicShowLyrics && !currentStory.musicTitle.isNullOrBlank()) {
+            val fetched = fetchSyncedLyricsFromLrcLib(
+                title = currentStory.musicTitle.orEmpty(),
+                artist = currentStory.musicArtist.orEmpty(),
+                totalDurationMs = maxOf(
+                    MAX_DYNAMIC_LYRICS_DURATION_MS,
+                    currentStory.musicStartMs + currentStory.musicDurationMs
+                )
+            )
+            if (!fetched.isNullOrEmpty()) {
+                realStorySyncedLyrics = fetched
+            }
+        }
+    }
     val storyTimedLyrics = remember(
+        realStorySyncedLyrics,
         currentStory.id,
         currentStory.musicTitle,
         currentStory.musicArtist,
@@ -1039,7 +1058,7 @@ fun StoryViewerDialog(
         currentStory.musicDurationMs
     ) {
         if (currentStory.musicShowLyrics && (!currentStory.musicTitle.isNullOrBlank() || !currentStory.musicLyricsText.isNullOrBlank())) {
-            buildTimedLyricLines(
+            realStorySyncedLyrics ?: buildTimedLyricLines(
                 title = currentStory.musicTitle.orEmpty().ifBlank { "Sukoon Melody" },
                 artist = currentStory.musicArtist.orEmpty(),
                 totalDurationMs = maxOf(

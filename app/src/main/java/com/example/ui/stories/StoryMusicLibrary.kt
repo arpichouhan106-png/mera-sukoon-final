@@ -75,6 +75,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -585,6 +586,11 @@ class StoryAudioPlayerController(private val context: Context) {
     }
 
     fun getCurrentPositionMs(): Long = runCatching {
+        val nowMs = System.currentTimeMillis()
+        // Keep activeSeekMs briefly right after seekTo so UI lyrics never flicker back to stale position
+        if (nowMs - lastSeekTriggeredAtMs < 350L) {
+            return@runCatching activeSeekMs.coerceAtLeast(0L)
+        }
         exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: activeSeekMs
     }.getOrDefault(activeSeekMs)
 
@@ -1252,7 +1258,172 @@ data class TimedLyricLine(
     val startMs: Long,
     val endMs: Long,
     val text: String
-)
+) {
+    val timeMs: Long get() = startMs
+}
+
+private val syncedLyricsCache = ConcurrentHashMap<String, List<TimedLyricLine>>()
+private val LRC_TIMESTAMP_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+
+private fun cleanTrackQueryText(raw: String): String =
+    raw
+        .replace(Regex("""\s*[\(\[](?:from|official|feat\.?|ft\.?|remix|version|lyric|audio|video)[^\)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s+-\s+.*$"""), "")
+        .trim()
+
+fun parseLrcSyncedLyrics(
+    lrcRaw: String,
+    fallbackDurationMs: Long = MAX_DYNAMIC_LYRICS_DURATION_MS
+): List<TimedLyricLine> {
+    if (lrcRaw.isBlank()) return emptyList()
+    val parsed = mutableListOf<Pair<Long, String>>()
+    lrcRaw.lineSequence().forEach { line ->
+        val matches = LRC_TIMESTAMP_REGEX.findAll(line).toList()
+        if (matches.isEmpty()) return@forEach
+        val lyricText = line.replace(LRC_TIMESTAMP_REGEX, "").trim()
+        if (lyricText.isBlank()) return@forEach
+        matches.forEach { m ->
+            val mins = m.groupValues[1].toLongOrNull() ?: return@forEach
+            val secs = m.groupValues[2].toLongOrNull() ?: return@forEach
+            val fracRaw = m.groupValues[3]
+            val millis = when (fracRaw.length) {
+                0 -> 0L
+                1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                else -> fracRaw.take(3).toLongOrNull() ?: 0L
+            }
+            val startMs = (mins * 60_000L) + (secs * 1_000L) + millis
+            parsed.add(startMs to lyricText)
+        }
+    }
+    if (parsed.isEmpty()) return emptyList()
+    val sorted = parsed
+        .distinctBy { it.first to it.second }
+        .sortedBy { it.first }
+    return sorted.mapIndexed { idx, (startMs, text) ->
+        val nextStartMs = sorted.getOrNull(idx + 1)?.first
+        val endMs = if (nextStartMs != null && nextStartMs > startMs) {
+            nextStartMs
+        } else {
+            maxOf(startMs + 4_000L, fallbackDurationMs.coerceAtLeast(startMs + 4_000L))
+        }
+        TimedLyricLine(startMs = startMs, endMs = endMs, text = text)
+    }
+}
+
+private fun distributePlainLyrics(
+    plainRaw: String,
+    totalDurationMs: Long
+): List<TimedLyricLine> {
+    val lines = plainRaw.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+    if (lines.isEmpty()) return emptyList()
+    val safeSpan = totalDurationMs.coerceIn(30_000L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+    val stepMs = (safeSpan / lines.size.toLong()).coerceIn(2_500L, 6_000L)
+    return lines.mapIndexed { idx, text ->
+        val startMs = idx * stepMs
+        TimedLyricLine(startMs = startMs, endMs = startMs + stepMs, text = text)
+    }
+}
+
+private fun httpGetLrcLib(urlStr: String): String? {
+    var conn: HttpURLConnection? = null
+    return try {
+        conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 6_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "MeraSukoon/1.0 (https://merasukoon.app)")
+        }
+        if (conn.responseCode in 200..299) {
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+/**
+ * Fetches real time-synced LRC lyrics from the free no-key LRCLIB API.
+ * Uses /api/get first, then falls back to /api/search, returning null if unavailable.
+ */
+suspend fun fetchSyncedLyricsFromLrcLib(
+    title: String,
+    artist: String,
+    totalDurationMs: Long = MAX_DYNAMIC_LYRICS_DURATION_MS
+): List<TimedLyricLine>? = withContext(Dispatchers.IO) {
+    val cleanTitle = cleanTrackQueryText(title)
+    val cleanArtist = cleanTrackQueryText(artist).substringBefore(",").substringBefore("&").trim()
+    if (cleanTitle.isBlank()) return@withContext null
+
+    val cacheKey = "${cleanTitle.lowercase()}|${cleanArtist.lowercase()}"
+    syncedLyricsCache[cacheKey]?.let { if (it.isNotEmpty()) return@withContext it }
+
+    val encTrack = URLEncoder.encode(cleanTitle, "UTF-8")
+    val encArtist = URLEncoder.encode(cleanArtist, "UTF-8")
+
+    // 1. Direct exact lookup via LRCLIB /api/get
+    if (cleanArtist.isNotBlank()) {
+        val getUrl = "https://lrclib.net/api/get?track_name=$encTrack&artist_name=$encArtist"
+        val body = httpGetLrcLib(getUrl)
+        if (!body.isNullOrBlank()) {
+            val parsed = runCatching {
+                val obj = JSONObject(body)
+                val synced = obj.optString("syncedLyrics", "").trim()
+                if (synced.isNotBlank()) {
+                    parseLrcSyncedLyrics(synced, totalDurationMs)
+                } else {
+                    emptyList()
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) {
+                syncedLyricsCache[cacheKey] = parsed
+                return@withContext parsed
+            }
+        }
+    }
+
+    // 2. Fallback fuzzy search via LRCLIB /api/search
+    val queryRaw = listOf(cleanTitle, cleanArtist).filter { it.isNotBlank() }.joinToString(" ")
+    val encQuery = URLEncoder.encode(queryRaw, "UTF-8")
+    val searchUrl = "https://lrclib.net/api/search?q=$encQuery"
+    val searchBody = httpGetLrcLib(searchUrl)
+    if (!searchBody.isNullOrBlank()) {
+        val results = runCatching {
+            val arr = JSONArray(searchBody)
+            var bestSynced: List<TimedLyricLine> = emptyList()
+            var bestPlain: List<TimedLyricLine> = emptyList()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val synced = item.optString("syncedLyrics", "").trim()
+                if (synced.isNotBlank()) {
+                    val candidate = parseLrcSyncedLyrics(synced, totalDurationMs)
+                    if (candidate.isNotEmpty()) {
+                        bestSynced = candidate
+                        break
+                    }
+                }
+                if (bestPlain.isEmpty()) {
+                    val plain = item.optString("plainLyrics", "").trim()
+                    if (plain.isNotBlank()) {
+                        bestPlain = distributePlainLyrics(plain, totalDurationMs)
+                    }
+                }
+            }
+            if (bestSynced.isNotEmpty()) bestSynced else bestPlain
+        }.getOrDefault(emptyList())
+        if (results.isNotEmpty()) {
+            syncedLyricsCache[cacheKey] = results
+            return@withContext results
+        }
+    }
+
+    null
+}
 
 private enum class SongLyricMood {
     ROMANTIC,
@@ -1649,18 +1820,42 @@ fun InstagramFullTrimmerOverlay(
         currentPlaybackMs.coerceIn(safeStartMs, endMs.coerceAtLeast(safeStartMs))
     }
 
-    val timedLyrics = remember(target.title, target.artist, resolvedTotalDurationMs) {
-        buildTimedLyricLines(
+    var realSyncedLyrics by remember(target.id, target.title, target.artist) {
+        mutableStateOf<List<TimedLyricLine>?>(null)
+    }
+    var isLoadingRealLyrics by remember(target.id, target.title, target.artist) {
+        mutableStateOf(false)
+    }
+    var waveformSeekRequestMs by remember(target.id) {
+        mutableStateOf<Long?>(null)
+    }
+
+    LaunchedEffect(target.id, target.title, target.artist) {
+        isLoadingRealLyrics = true
+        val fetched = fetchSyncedLyricsFromLrcLib(
+            title = target.title,
+            artist = target.artist,
+            totalDurationMs = resolvedTotalDurationMs
+        )
+        if (!fetched.isNullOrEmpty()) {
+            realSyncedLyrics = fetched
+        }
+        isLoadingRealLyrics = false
+    }
+
+    val timedLyrics = remember(realSyncedLyrics, target.title, target.artist, resolvedTotalDurationMs) {
+        realSyncedLyrics ?: buildTimedLyricLines(
             title = target.title,
             artist = target.artist,
             totalDurationMs = maxOf(resolvedTotalDurationMs, MAX_DYNAMIC_LYRICS_DURATION_MS)
         )
     }
+    val isUsingRealLrc = !realSyncedLyrics.isNullOrEmpty()
     val lyricLines = remember(timedLyrics) { timedLyrics.map { it.text } }
 
-    var manualLyricOverrideIdx by remember(target.id) { mutableStateOf<Int?>(null) }
     var lastUserLyricScrollMs by remember(target.id) { mutableLongStateOf(0L) }
     var synthClockMs by remember(target.id) { mutableLongStateOf(0L) }
+    var lastTapLockedLineIdx by remember(target.id) { mutableStateOf<Int?>(null) }
 
     val activeClipSpanMs = (endMs - safeStartMs).coerceAtLeast(5_000L)
     val effectivePlayheadInClip = (displayPlaybackMs - safeStartMs).coerceIn(0L, activeClipSpanMs)
@@ -1669,27 +1864,31 @@ fun InstagramFullTrimmerOverlay(
         isPlaying && effectivePlayheadInClip > 0L -> displayPlaybackMs
         isPlaying -> safeStartMs + (synthClockMs % activeClipSpanMs)
         else -> displayPlaybackMs
-    }.coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+    }.coerceIn(0L, maxOf(resolvedTotalDurationMs, MAX_DYNAMIC_LYRICS_DURATION_MS))
 
+    // Strict two-way sync: always highlight the exact lyric whose timeMs <= currentPositionMs
     val karaokeLyricIdx = findTimedLyricIndex(timedLyrics, absoluteLyricPositionMs)
-    val activeLyricIdx = manualLyricOverrideIdx?.coerceIn(0, lyricLines.lastIndex) ?: karaokeLyricIdx
+    val activeLyricIdx = if (lastTapLockedLineIdx != null && waveformListState.isScrollInProgress.not() &&
+        (System.currentTimeMillis() - lastUserLyricScrollMs) < 900L
+    ) {
+        lastTapLockedLineIdx!!.coerceIn(0, (lyricLines.lastIndex).coerceAtLeast(0))
+    } else {
+        karaokeLyricIdx
+    }
 
-    // When the user manually scrolls the lyrics list with their finger, pause auto-scroll briefly
+    // Track manual finger scrolling on the lyrics card so user can browse freely to tap a line
     LaunchedEffect(lyricListState.isScrollInProgress) {
         if (lyricListState.isScrollInProgress) {
             lastUserLyricScrollMs = System.currentTimeMillis()
-        } else if (lastUserLyricScrollMs > 0L) {
-            lastUserLyricScrollMs = System.currentTimeMillis()
-            val centerIdx = lyricListState.firstVisibleItemIndex.coerceIn(0, lyricLines.lastIndex)
-            manualLyricOverrideIdx = centerIdx
+            lastTapLockedLineIdx = null
         }
     }
 
-    // Resume karaoke sync immediately when user scrubs the waveform
+    // Resume live lyric lock immediately when user scrubs the waveform
     LaunchedEffect(waveformListState.isScrollInProgress) {
         if (waveformListState.isScrollInProgress) {
-            manualLyricOverrideIdx = null
             lastUserLyricScrollMs = 0L
+            lastTapLockedLineIdx = null
         }
     }
 
@@ -1697,11 +1896,11 @@ fun InstagramFullTrimmerOverlay(
     LaunchedEffect(karaokeLyricIdx, showLyrics, selectedStyle, waveformListState.isScrollInProgress) {
         if (!showLyrics || selectedStyle == ReelsLyricStyle.NONE) return@LaunchedEffect
         if (lyricListState.isScrollInProgress) return@LaunchedEffect
-        val userRecentlyScrolled = lastUserLyricScrollMs > 0L &&
+        val userRecentlyBrowsed = lastUserLyricScrollMs > 0L &&
             (System.currentTimeMillis() - lastUserLyricScrollMs) < 2_500L &&
-            !waveformListState.isScrollInProgress
-        if (!userRecentlyScrolled) {
-            manualLyricOverrideIdx = null
+            !waveformListState.isScrollInProgress &&
+            lastTapLockedLineIdx == null
+        if (!userRecentlyBrowsed) {
             runCatching { lyricListState.animateScrollToItem(karaokeLyricIdx) }
         }
     }
@@ -1721,7 +1920,7 @@ fun InstagramFullTrimmerOverlay(
                     safeStartMs
                 }
                 synthClockMs = baseSynthMs + (System.currentTimeMillis() - startedAtMs)
-                delay(80L)
+                delay(65L)
             }
         }
     }
@@ -1953,7 +2152,8 @@ fun InstagramFullTrimmerOverlay(
                                         .fillMaxWidth()
                                         .testTag("reels_karaoke_lyrics_list")
                                 ) {
-                                    items(count = lyricLines.size) { idx ->
+                                    items(count = timedLyrics.size) { idx ->
+                                        val line = timedLyrics[idx]
                                         val isCurrentLine = idx == activeLyricIdx
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
@@ -1966,15 +2166,23 @@ fun InstagramFullTrimmerOverlay(
                                                 .padding(horizontal = 6.dp)
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .clickable {
-                                                    manualLyricOverrideIdx = idx
+                                                    val targetSeekMs = line.startMs.coerceIn(0L, maxStartMs)
+                                                    lastTapLockedLineIdx = idx
                                                     lastUserLyricScrollMs = System.currentTimeMillis()
+                                                    trimStartMs = targetSeekMs
+                                                    currentPlaybackMs = targetSeekMs
+                                                    synthClockMs = 0L
+                                                    isPlaying = true
+                                                    audioController.updateTrimWindow(targetSeekMs, effectivePlaybackClipMs)
+                                                    waveformSeekRequestMs = targetSeekMs
                                                     scope.launch {
                                                         runCatching { lyricListState.animateScrollToItem(idx) }
                                                     }
                                                 }
+                                                .testTag("reels_lyric_line_$idx")
                                         ) {
                                             Text(
-                                                text = lyricLines[idx],
+                                                text = line.text,
                                                 style = if (isCurrentLine) {
                                                     when (selectedStyle) {
                                                         ReelsLyricStyle.POETIC_SERIF -> TextStyle(
@@ -2009,8 +2217,18 @@ fun InstagramFullTrimmerOverlay(
                                     }
                                 }
 
+                                val syncBadge = when {
+                                    isLoadingRealLyrics -> " • Syncing..."
+                                    isUsingRealLrc -> " • ✓ LRC"
+                                    else -> ""
+                                }
+                                val footerTotalMs = if (isUsingRealLrc) {
+                                    maxOf(resolvedTotalDurationMs, timedLyrics.lastOrNull()?.endMs ?: resolvedTotalDurationMs)
+                                } else {
+                                    maxOf(resolvedTotalDurationMs, MAX_DYNAMIC_LYRICS_DURATION_MS)
+                                }
                                 Text(
-                                    text = "♪ ${target.title} • ${formatMusicTime(absoluteLyricPositionMs)} / ${formatMusicTime(maxOf(resolvedTotalDurationMs, MAX_DYNAMIC_LYRICS_DURATION_MS))}",
+                                    text = "♪ ${target.title} • ${formatMusicTime(absoluteLyricPositionMs)} / ${formatMusicTime(footerTotalMs)}$syncBadge",
                                     color = Color(0xFFFFD54F),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
@@ -2182,6 +2400,19 @@ fun InstagramFullTrimmerOverlay(
                                 val targetOffset = targetScrollPx % slotWidthPx
                                 waveformListState.scrollToItem(targetIndex, targetOffset)
                             }
+                        }
+
+                        // Move the waveform scrubber to the exact tapped lyric line timestamp
+                        LaunchedEffect(waveformSeekRequestMs, barCount, maxStartMs, maxScrollPx, slotWidthPx) {
+                            val reqMs = waveformSeekRequestMs ?: return@LaunchedEffect
+                            val targetFraction = if (maxStartMs > 0L) {
+                                (reqMs.coerceIn(0L, maxStartMs).toFloat() / maxStartMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            val targetScrollPx = (targetFraction * maxScrollPx).toInt().coerceIn(0, maxScrollPx.toInt())
+                            val targetIndex = (targetScrollPx / slotWidthPx).coerceIn(0, (barCount - 1).coerceAtLeast(0))
+                            val targetOffset = targetScrollPx % slotWidthPx
+                            runCatching { waveformListState.animateScrollToItem(targetIndex, targetOffset) }
+                            waveformSeekRequestMs = null
                         }
 
                         // Continuously calculate startMs while the user drags the waveform horizontally
