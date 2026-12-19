@@ -240,7 +240,6 @@ fun DilSeSaathiScreen(
                         )
                         Text(
                             text = when {
-                                hostMode == "HUMAN" -> "Owner Live Mode • Owner khud reply karenge ✨"
                                 remainingMessages == Int.MAX_VALUE -> "🌿 Hamesha Aapke Saath • Unlimited"
                                 else -> "🌿 Hamesha Aapke Saath • $remainingMessages free msgs"
                             },
@@ -379,7 +378,7 @@ fun DilSeSaathiScreen(
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 if (!isMe) {
                                     Text(
-                                        text = if (msg.senderRole == "OWNER") "Dil Se Sukoon (Owner) ✨" else "Dil Se Sukoon • ${msg.style ?: selectedStyle}",
+                                        text = "Dil Se Sukoon",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.secondary

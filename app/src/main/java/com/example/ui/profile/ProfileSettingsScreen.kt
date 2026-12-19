@@ -103,6 +103,8 @@ fun ProfileSettingsScreen(
     onSaveListenerSettings: (listenerMode: Boolean, listenerStatus: String, listenerTopics: List<String>, listenerLanguages: List<String>) -> Unit = { _, _, _, _ -> },
     onSaveUpiId: (String) -> Unit = {},
     onWithdrawToUpi: (String) -> Unit = {},
+    onlineVisibilityEnabled: Boolean = profile?.online ?: true,
+    onToggleOnlineVisibility: (Boolean) -> Unit = {},
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
     onRemoveConnection: (FollowConnectionItem) -> Unit,
     onEditProfile: () -> Unit,
@@ -544,6 +546,63 @@ fun ProfileSettingsScreen(
                                     text = "Edit Profile",
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (onlineVisibilityEnabled) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (onlineVisibilityEnabled) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_online_visibility_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (onlineVisibilityEnabled) "🟢 Online" else "⚪ Not Active",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (onlineVisibilityEnabled) {
+                                                "Dusre users aapko Online dekh sakte hain"
+                                            } else {
+                                                "Aapka online status dusron se chhupa hai"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = onlineVisibilityEnabled,
+                                        onCheckedChange = { enabled ->
+                                            if (isGuestMode) {
+                                                showGuestGoogleDialog = true
+                                            } else {
+                                                onToggleOnlineVisibility(enabled)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("profile_online_visibility_switch")
+                                    )
+                                }
                             }
                         }
                     }

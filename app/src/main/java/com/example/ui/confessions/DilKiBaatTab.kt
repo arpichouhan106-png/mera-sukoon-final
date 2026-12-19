@@ -207,6 +207,7 @@ fun DilKiBaatTab(
             .fillMaxSize()
             .testTag("dil_ki_baat_tab_scaffold"),
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             BannerAdView(
                 modifier = Modifier
@@ -224,7 +225,7 @@ fun DilKiBaatTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 0.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -331,14 +332,14 @@ fun DilKiBaatTab(
                             state = pagerState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 0.dp, vertical = 8.dp)
+                                .padding(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 6.dp)
                         ) { page ->
                             val post = state.data.getOrNull(page) ?: return@VerticalPager
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(top = 6.dp, bottom = 8.dp),
+                                contentAlignment = Alignment.TopCenter
                             ) {
                                 ConfessionCard(
                                     post = post,

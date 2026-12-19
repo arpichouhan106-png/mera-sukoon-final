@@ -216,6 +216,8 @@ data class RoomMessage(
     val audioBase64: String? = null,
     val durationSec: Long = 0L,
     val roomId: String = "",
+    val replyToText: String = "",
+    val replyToSenderName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -294,6 +296,8 @@ data class PrivateMessage(
     val storyId: String? = null,
     val storyPreviewCaption: String? = null,
     val storyThumbnailBase64: String? = null,
+    val replyToText: String = "",
+    val replyToSenderName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun effectiveTimestampMs(): Long = timestamp.takeIf { it > 0L } ?: (createdAt?.toDate()?.time ?: 0L)

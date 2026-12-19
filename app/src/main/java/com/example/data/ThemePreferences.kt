@@ -13,6 +13,7 @@ private const val KEY_PREFERRED_APP_LANGUAGE = "preferred_app_language"
 private const val KEY_LANGUAGE_SETUP_DONE_PREFIX = "language_setup_done_"
 private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
 private const val KEY_NOTIF_PERMISSION_PROMPTED = "notification_permission_prompted"
+private const val KEY_ONLINE_VISIBILITY_ENABLED = "online_visibility_enabled"
 
 class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
@@ -43,6 +44,9 @@ class ThemePreferences(context: Context) {
 
     private val _notificationsEnabled = MutableStateFlow(prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true))
     val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
+
+    private val _onlineVisibilityEnabled = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_VISIBILITY_ENABLED, true))
+    val onlineVisibilityEnabled: StateFlow<Boolean> = _onlineVisibilityEnabled.asStateFlow()
 
     fun setDarkMode(enabled: Boolean) {
         prefs.edit()
@@ -95,6 +99,13 @@ class ThemePreferences(context: Context) {
 
     fun markAskedNotificationPermission() {
         prefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
+    }
+
+    fun isOnlineVisibilityEnabledNow(): Boolean = prefs.getBoolean(KEY_ONLINE_VISIBILITY_ENABLED, true)
+
+    fun setOnlineVisibilityEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ONLINE_VISIBILITY_ENABLED, enabled).apply()
+        _onlineVisibilityEnabled.value = enabled
     }
 
     fun getAlertedNotificationIds(uid: String): Set<String> {

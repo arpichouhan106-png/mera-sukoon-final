@@ -48,6 +48,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -195,11 +207,21 @@ private enum class GupShupGameTab(val title: String, val emoji: String) {
 
 @Composable
 fun GupShupGamesBar(
+    roomId: String = "main",
+    currentUserId: String = "",
+    currentUserName: String = "Dost",
+    isGuestMode: Boolean = false,
     onShareToRoom: (String) -> Unit,
+    onSendVoiceToRoom: (audioBase64: String, durationSec: Long, effectTag: String?) -> Unit = { _, _, _ -> },
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(GupShupGameTab.QUIZ) }
+    val safeRoomId = remember(roomId) { roomId.trim().ifBlank { "main" }.replace("/", "_") }
+    val firestore = remember(isGuestMode) {
+        if (isGuestMode) null else runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+    }
 
     Column(
         modifier = modifier
@@ -309,9 +331,27 @@ fun GupShupGamesBar(
                         .padding(12.dp)
                 ) {
                     when (activeTab) {
-                        GupShupGameTab.QUIZ -> LiveQuizGameCard(onShareToRoom = onShareToRoom)
-                        GupShupGameTab.ANTAKSHARI -> AntakshariGameCard(onShareToRoom = onShareToRoom)
-                        GupShupGameTab.TAMBOLA -> TambolaGameCard(onShareToRoom = onShareToRoom)
+                        GupShupGameTab.QUIZ -> LiveQuizGameCard(
+                            firestore = firestore,
+                            roomId = safeRoomId,
+                            currentUserId = currentUserId,
+                            currentUserName = currentUserName,
+                            onShareToRoom = onShareToRoom
+                        )
+                        GupShupGameTab.ANTAKSHARI -> AntakshariGameCard(
+                            firestore = firestore,
+                            roomId = safeRoomId,
+                            currentUserName = currentUserName,
+                            onShareToRoom = onShareToRoom,
+                            onSendVoiceToRoom = onSendVoiceToRoom,
+                            onShowMessage = onShowMessage
+                        )
+                        GupShupGameTab.TAMBOLA -> TambolaGameCard(
+                            firestore = firestore,
+                            roomId = safeRoomId,
+                            currentUserName = currentUserName,
+                            onShareToRoom = onShareToRoom
+                        )
                     }
                 }
             }
@@ -420,17 +460,86 @@ private val GUPSHUP_QUIZ_QUESTIONS = listOf(
 )
 
 @Composable
-private fun LiveQuizGameCard(onShareToRoom: (String) -> Unit) {
+private fun LiveQuizGameCard(
+    firestore: FirebaseFirestore?,
+    roomId: String,
+    currentUserId: String,
+    currentUserName: String,
+    onShareToRoom: (String) -> Unit
+) {
     val optionLabels = remember { listOf("A", "B", "C", "D") }
     var currentIndex by remember { mutableIntStateOf(0) }
     var selectedOption by remember { mutableStateOf<Int?>(null) }
     var score by remember { mutableIntStateOf(0) }
     var streak by remember { mutableIntStateOf(0) }
     var answeredCount by remember { mutableIntStateOf(0) }
+    var roomWinnerName by remember { mutableStateOf("") }
+    var roomScores by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+
+    val quizDocRef = remember(firestore, roomId) {
+        firestore?.collection("gupshup_rooms")?.document(roomId)?.collection("game_state")?.document("quiz")
+    }
+    DisposableEffect(quizDocRef) {
+        val reg = quizDocRef?.addSnapshotListener { snap, _ ->
+            if (snap != null && snap.exists()) {
+                val remoteIdx = (snap.getLong("quizQuestionIndex") ?: 0L).toInt().coerceAtLeast(0)
+                if (remoteIdx != currentIndex) {
+                    currentIndex = remoteIdx
+                    selectedOption = null
+                }
+                roomWinnerName = snap.getString("lastWinnerName").orEmpty()
+                val scoresRaw = snap.get("scores") as? Map<*, *>
+                if (scoresRaw != null) {
+                    roomScores = scoresRaw.mapNotNull { (k, v) ->
+                        val name = k as? String
+                        val pts = (v as? Number)?.toLong()
+                        if (!name.isNullOrBlank() && pts != null) name to pts else null
+                    }.toMap()
+                    val myKey = currentUserName.take(28)
+                    roomScores[myKey]?.toInt()?.let { if (it > score) score = it }
+                }
+            }
+        }
+        onDispose { reg?.remove() }
+    }
 
     val question = GUPSHUP_QUIZ_QUESTIONS[currentIndex % GUPSHUP_QUIZ_QUESTIONS.size]
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (roomWinnerName.isNotBlank() || roomScores.isNotEmpty()) {
+            val topLeader = roomScores.entries.maxByOrNull { it.value }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (roomWinnerName.isNotBlank()) "Live • Sahi jawab: $roomWinnerName" else "Live Multiplayer Quiz",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (topLeader != null) {
+                        Text(
+                            text = "👑 ${topLeader.key}: ${topLeader.value}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -524,6 +633,21 @@ private fun LiveQuizGameCard(onShareToRoom: (String) -> Unit) {
                                     if (optIndex == question.correctIndex) {
                                         score += 10
                                         streak++
+                                        val playerKey = currentUserName.ifBlank { "Dost" }.take(28)
+                                        val updatedScores = roomScores.toMutableMap()
+                                        updatedScores[playerKey] = score.toLong()
+                                        roomScores = updatedScores
+                                        roomWinnerName = playerKey
+                                        quizDocRef?.set(
+                                            mapOf(
+                                                "quizQuestionIndex" to currentIndex.toLong(),
+                                                "lastWinnerName" to playerKey,
+                                                "lastWinnerUid" to currentUserId,
+                                                "scores" to updatedScores,
+                                                "updatedAtMs" to System.currentTimeMillis()
+                                            ),
+                                            SetOptions.merge()
+                                        )
                                     } else {
                                         streak = 0
                                     }
@@ -593,8 +717,18 @@ private fun LiveQuizGameCard(onShareToRoom: (String) -> Unit) {
                     }
                     Button(
                         onClick = {
+                            val nextIdx = (currentIndex + 1) % GUPSHUP_QUIZ_QUESTIONS.size
                             selectedOption = null
-                            currentIndex = (currentIndex + 1) % GUPSHUP_QUIZ_QUESTIONS.size
+                            currentIndex = nextIdx
+                            roomWinnerName = ""
+                            quizDocRef?.set(
+                                mapOf(
+                                    "quizQuestionIndex" to nextIdx.toLong(),
+                                    "lastWinnerName" to "",
+                                    "updatedAtMs" to System.currentTimeMillis()
+                                ),
+                                SetOptions.merge()
+                            )
                         },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -693,12 +827,78 @@ private fun nextAntakshariLetterFrom(song: String): AntakshariLetter {
 }
 
 @Composable
-private fun AntakshariGameCard(onShareToRoom: (String) -> Unit) {
+private fun AntakshariGameCard(
+    firestore: FirebaseFirestore?,
+    roomId: String,
+    currentUserName: String,
+    onShareToRoom: (String) -> Unit,
+    onSendVoiceToRoom: (audioBase64: String, durationSec: Long, effectTag: String?) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
     var targetLetter by remember { mutableStateOf(ANTAKSHARI_POOL.first()) }
     var songInput by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var streak by remember { mutableIntStateOf(0) }
     var lastAcceptedSong by remember { mutableStateOf<String?>(null) }
+    var lastSingerName by remember { mutableStateOf("") }
+
+    val antakshariDocRef = remember(firestore, roomId) {
+        firestore?.collection("gupshup_rooms")?.document(roomId)?.collection("game_state")?.document("antakshari")
+    }
+    DisposableEffect(antakshariDocRef) {
+        val reg = antakshariDocRef?.addSnapshotListener { snap, _ ->
+            if (snap != null && snap.exists()) {
+                val h = snap.getString("letterHindi").orEmpty()
+                val l = snap.getString("letterLatin").orEmpty()
+                if (h.isNotBlank() && l.isNotBlank()) {
+                    targetLetter = AntakshariLetter(h, l)
+                }
+                val s = snap.getString("lastSong").orEmpty()
+                if (s.isNotBlank()) lastAcceptedSong = s
+                lastSingerName = snap.getString("lastSinger").orEmpty()
+                streak = (snap.getLong("streak") ?: streak.toLong()).toInt()
+            }
+        }
+        onDispose { reg?.remove() }
+    }
+
+    val recorder = remember(context) { VoiceRecorderController(context, onShowMessage) }
+    val playbackController = rememberVoicePlaybackController(onShowMessage)
+    val recState = recorder.state
+    DisposableEffect(Unit) {
+        onDispose {
+            recorder.release()
+            playbackController.stopAndReset()
+        }
+    }
+    LaunchedEffect(recState is VoiceComposerState.Recording) {
+        while (recorder.state is VoiceComposerState.Recording) {
+            recorder.updateElapsedTick()
+            delay(250L)
+        }
+    }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            recorder.startRecording()
+        } else {
+            onShowMessage("Gaana gaane ke liye mic permission allow karein.")
+        }
+    }
+
+    fun startSingingMic() {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            recorder.startRecording()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     fun submitSong() {
         val trimmed = songInput.trim()
@@ -711,11 +911,24 @@ private fun AntakshariGameCard(onShareToRoom: (String) -> Unit) {
             return
         }
         val next = nextAntakshariLetterFrom(trimmed)
+        val newStreak = streak + 1
         lastAcceptedSong = trimmed
-        streak++
+        lastSingerName = currentUserName.ifBlank { "Dost" }
+        streak = newStreak
         targetLetter = next
         songInput = ""
         feedback = true to "Wah! Ab agla akshar '${next.hindi}' (${next.latin})!"
+        antakshariDocRef?.set(
+            mapOf(
+                "letterHindi" to next.hindi,
+                "letterLatin" to next.latin,
+                "lastSong" to trimmed.take(180),
+                "lastSinger" to lastSingerName.take(40),
+                "streak" to newStreak.toLong(),
+                "updatedAtMs" to System.currentTimeMillis()
+            ),
+            SetOptions.merge()
+        )
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -727,22 +940,166 @@ private fun AntakshariGameCard(onShareToRoom: (String) -> Unit) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier.weight(1f, fill = false)
             ) {
                 Text(
-                    text = "अक्षर '${targetLetter.hindi}' (${targetLetter.latin}) से गाना लिखें!",
+                    text = "अक्षर '${targetLetter.hindi}' (${targetLetter.latin}) से गाना लिखें या गायें!",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "🎵 $streak",
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+
+        if (!lastAcceptedSong.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Last: \"${lastAcceptedSong.orEmpty()}\" ${if (lastSingerName.isNotBlank()) "— $lastSingerName" else ""}",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Prominent Live Voice Singing Mic Button directly inside Antakshari card
+        when (recState) {
+            is VoiceComposerState.Idle -> {
+                Button(
+                    onClick = { startSingingMic() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7C61)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("antakshari_live_voice_mic_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = "Sing live voice clip",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "🎤 Gaana Gaakar Sunayein (Live Voice Mic)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+            is VoiceComposerState.Recording -> {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFFEBEE),
+                    border = BorderStroke(1.dp, Color(0xFFE53935)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "🔴 Recording... ${recState.elapsedSec}s",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFC62828)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { recorder.cancel(playbackController) },
+                                modifier = Modifier.testTag("antakshari_cancel_voice_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel recording", tint = Color(0xFFC62828))
+                            }
+                            Button(
+                                onClick = { recorder.stopRecordingToPreview() },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("antakshari_stop_voice_button")
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = "Stop recording", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+            is VoiceComposerState.Preview -> {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "🎶 Sung clip ready (${recState.durationSec}s)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { recorder.cancel(playbackController) },
+                                modifier = Modifier.testTag("antakshari_discard_voice_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Discard clip")
+                            }
+                            Button(
+                                onClick = {
+                                    val clip = recorder.consumePreviewAndReset(playbackController)
+                                    if (clip != null) {
+                                        onSendVoiceToRoom(clip.first, clip.second, null)
+                                        onShareToRoom("🎤 अंताक्षरी Live Voice ('${targetLetter.hindi}') — sun kar batao kaisa gaya! 🎶")
+                                        lastSingerName = currentUserName.ifBlank { "Dost" }
+                                        streak++
+                                        antakshariDocRef?.set(
+                                            mapOf(
+                                                "letterHindi" to targetLetter.hindi,
+                                                "letterLatin" to targetLetter.latin,
+                                                "lastSong" to "🎤 Live Voice Song",
+                                                "lastSinger" to lastSingerName.take(40),
+                                                "streak" to streak.toLong(),
+                                                "updatedAtMs" to System.currentTimeMillis()
+                                            ),
+                                            SetOptions.merge()
+                                        )
+                                        feedback = true to "Wah! Aapka gaana Room mein bhej diya gaya! 🎶"
+                                    }
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("antakshari_send_voice_button")
+                            ) {
+                                Text("Send Song 🎵", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -792,8 +1149,17 @@ private fun AntakshariGameCard(onShareToRoom: (String) -> Unit) {
             OutlinedButton(
                 onClick = {
                     val others = ANTAKSHARI_POOL.filter { it != targetLetter }
-                    targetLetter = others.random()
+                    val picked = others.random()
+                    targetLetter = picked
                     feedback = null
+                    antakshariDocRef?.set(
+                        mapOf(
+                            "letterHindi" to picked.hindi,
+                            "letterLatin" to picked.latin,
+                            "updatedAtMs" to System.currentTimeMillis()
+                        ),
+                        SetOptions.merge()
+                    )
                 },
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -835,13 +1201,46 @@ private fun generateTambolaTicket(): List<List<Int>> {
 }
 
 @Composable
-private fun TambolaGameCard(onShareToRoom: (String) -> Unit) {
+private fun TambolaGameCard(
+    firestore: FirebaseFirestore?,
+    roomId: String,
+    currentUserName: String,
+    onShareToRoom: (String) -> Unit
+) {
     var ticket by remember { mutableStateOf(generateTambolaTicket()) }
     var remainingPool by remember { mutableStateOf((1..90).shuffled()) }
     val calledNumbers = remember { mutableStateListOf<Int>() }
     val markedNumbers = remember { mutableStateListOf<Int>() }
     var isAutoCalling by remember { mutableStateOf(false) }
     var hintMessage by remember { mutableStateOf<String?>(null) }
+    var lastCallerName by remember { mutableStateOf("") }
+    var remoteWinnerBanner by remember { mutableStateOf("") }
+
+    val tambolaDocRef = remember(firestore, roomId) {
+        firestore?.collection("gupshup_rooms")?.document(roomId)?.collection("game_state")?.document("tambola")
+    }
+    DisposableEffect(tambolaDocRef) {
+        val reg = tambolaDocRef?.addSnapshotListener { snap, _ ->
+            if (snap != null && snap.exists()) {
+                val remoteCalled = (snap.get("calledNumbers") as? List<*>)
+                    ?.mapNotNull { (it as? Number)?.toInt() }
+                    ?.filter { it in 1..90 }
+                    ?.distinct()
+                    .orEmpty()
+                if (remoteCalled.isNotEmpty() || calledNumbers.isNotEmpty()) {
+                    if (remoteCalled != calledNumbers.toList()) {
+                        calledNumbers.clear()
+                        calledNumbers.addAll(remoteCalled)
+                        val calledSet = remoteCalled.toSet()
+                        remainingPool = (1..90).filter { it !in calledSet }.shuffled()
+                    }
+                }
+                lastCallerName = snap.getString("lastCallerName").orEmpty()
+                remoteWinnerBanner = snap.getString("winnerBanner").orEmpty()
+            }
+        }
+        onDispose { reg?.remove() }
+    }
 
     val latestCalled = calledNumbers.lastOrNull()
     val hasJaldi5 = markedNumbers.size >= 5
@@ -855,8 +1254,20 @@ private fun TambolaGameCard(onShareToRoom: (String) -> Unit) {
         }
         val next = remainingPool.first()
         remainingPool = remainingPool.drop(1)
-        calledNumbers.add(next)
+        if (next !in calledNumbers) {
+            calledNumbers.add(next)
+        }
+        lastCallerName = currentUserName.ifBlank { "Dost" }
         hintMessage = null
+        tambolaDocRef?.set(
+            mapOf(
+                "calledNumbers" to calledNumbers.map { it.toLong() },
+                "lastCallerName" to lastCallerName.take(40),
+                "winnerBanner" to remoteWinnerBanner.take(120),
+                "updatedAtMs" to System.currentTimeMillis()
+            ),
+            SetOptions.merge()
+        )
     }
 
     fun resetGame() {
@@ -866,6 +1277,17 @@ private fun TambolaGameCard(onShareToRoom: (String) -> Unit) {
         calledNumbers.clear()
         markedNumbers.clear()
         hintMessage = null
+        lastCallerName = currentUserName.ifBlank { "Dost" }
+        remoteWinnerBanner = ""
+        tambolaDocRef?.set(
+            mapOf(
+                "calledNumbers" to emptyList<Long>(),
+                "lastCallerName" to lastCallerName.take(40),
+                "winnerBanner" to "",
+                "updatedAtMs" to System.currentTimeMillis()
+            ),
+            SetOptions.merge()
+        )
     }
 
     LaunchedEffect(isAutoCalling, remainingPool.size) {

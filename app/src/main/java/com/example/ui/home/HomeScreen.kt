@@ -653,7 +653,7 @@ fun HomeScreen(
                             avatarBase64 = myProfile?.avatarBase64,
                             size = 34.dp,
                             showOnlineDot = true,
-                            isOnline = true,
+                            isOnline = myProfile?.online == true,
                             isVip = myProfile?.hasActiveVipFrame() == true
                         )
                     }

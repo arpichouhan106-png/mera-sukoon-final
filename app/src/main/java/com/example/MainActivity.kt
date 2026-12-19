@@ -879,6 +879,10 @@ private fun AuthenticatedApp(
                 onWithdrawToUpi = { upi ->
                     viewModel.withdrawToUpi(upi)
                 },
+                onlineVisibilityEnabled = themePrefs.onlineVisibilityEnabled.collectAsState().value,
+                onToggleOnlineVisibility = { enabled ->
+                    viewModel.toggleOnlineVisibility(enabled)
+                },
                 onAcceptFollowerRequest = { item ->
                     item.request?.let { viewModel.acceptFollowRequest(it) }
                 },

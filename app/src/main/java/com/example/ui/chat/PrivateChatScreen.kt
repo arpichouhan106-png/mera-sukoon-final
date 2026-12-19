@@ -9,8 +9,18 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -77,6 +87,7 @@ fun PrivateChatScreen(
     onSwitchToHostAi: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val themePrefs = remember(context) { ThemePreferences(context) }
     val darkModePref by themePrefs.isDarkMode.collectAsState()
     val isDarkAppTheme = darkModePref ?: isSystemInDarkTheme()
@@ -127,6 +138,7 @@ fun PrivateChatScreen(
     var showUnfollowConfirm by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("Abusive or unwanted messages") }
     var selectedPrivateMsgForOptions by remember { mutableStateOf<PrivateMessage?>(null) }
+    var replyingToMessage by remember { mutableStateOf<PrivateMessage?>(null) }
     var showExitInterstitial by remember { mutableStateOf(false) }
 
     var showRateListenerDialog by remember { mutableStateOf(false) }
@@ -190,7 +202,7 @@ fun PrivateChatScreen(
         val isRecent = (System.currentTimeMillis() - chatGestureAt) < 12_000L
         if (isFromFriend && ((prev >= 0L && chatGestureAt > prev) || (prev < 0L && isRecent))) {
             pulseEmoji = chatLastGestureEmoji.ifBlank { "💓" }
-            triggerHeartbeatLubDubVibration(context)
+            triggerStrongHeartbeatVibration(context, view)
             heartbeatPulseTrigger++
         }
     }
@@ -211,7 +223,7 @@ fun PrivateChatScreen(
         val isFromFriend = chatMoodFrom.isNotBlank() && chatMoodFrom != viewModel.currentUserId
         val isRecent = (System.currentTimeMillis() - chatMoodAt) < 15_000L
         if (isFromFriend && ((prev >= 0L && chatMoodAt > prev) || (prev < 0L && isRecent))) {
-            triggerGentleMoodVibration(context)
+            triggerGentleMoodVibration(context, view)
             val moodSummary = listOf(chatMoodEmoji, chatMoodText)
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
@@ -335,7 +347,7 @@ fun PrivateChatScreen(
         }
         CustomEmojiTouchDialog(
             onSendCustomEmoji = { pickedEmoji ->
-                triggerHeartbeatLubDubVibration(context)
+                triggerStrongHeartbeatVibration(context, view)
                 pulseEmoji = pickedEmoji
                 heartbeatPulseTrigger++
                 viewModel.sendCustomEmojiTouch(
@@ -577,6 +589,19 @@ fun PrivateChatScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    TextButton(
+                        onClick = {
+                            replyingToMessage = msg
+                            selectedPrivateMsgForOptions = null
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("private_reply_button")
+                    ) {
+                        Text(
+                            "↩ Reply to Message",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     if (isMyMessage) {
                         TextButton(
                             onClick = {
@@ -773,7 +798,7 @@ fun PrivateChatScreen(
                     ) {
                         RelationshipGestureBar(
                             onSendGesture = { option ->
-                                triggerHeartbeatLubDubVibration(context)
+                                triggerStrongHeartbeatVibration(context, view)
                                 pulseEmoji = option.emoji
                                 heartbeatPulseTrigger++
                                 showTouchTray = false
@@ -790,6 +815,13 @@ fun PrivateChatScreen(
                             viewModel.sendPrivateMessage(chatId, participants, starter)
                         }
                     )
+                    replyingToMessage?.let { quoted ->
+                        QuotedReplyPreviewBar(
+                            senderName = if (quoted.senderId == viewModel.currentUserId) "You" else quoted.senderName,
+                            replyText = quoted.text,
+                            onCancel = { replyingToMessage = null }
+                        )
+                    }
                     VoiceChatInputBar(
                         inputText = inputText,
                         onInputTextChange = { inputText = it },
@@ -800,8 +832,20 @@ fun PrivateChatScreen(
                         playbackController = playbackController,
                         onSendText = { msg ->
                             if (msg.isNotBlank()) {
-                                viewModel.sendPrivateMessage(chatId, participants, msg) {
+                                val quoted = replyingToMessage
+                                val qText = quoted?.text.orEmpty()
+                                val qSender = quoted?.let {
+                                    if (it.senderId == viewModel.currentUserId) "You" else it.senderName
+                                }.orEmpty()
+                                viewModel.sendPrivateMessage(
+                                    chatId = chatId,
+                                    participantIds = participants,
+                                    text = msg,
+                                    replyToText = qText,
+                                    replyToSenderName = qSender
+                                ) {
                                     inputText = ""
+                                    replyingToMessage = null
                                 }
                             }
                         },
@@ -816,7 +860,7 @@ fun PrivateChatScreen(
                         onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
                         showHeartbeatButton = true,
                         onSendHeartbeat = {
-                            triggerHeartbeatLubDubVibration(context)
+                            triggerStrongHeartbeatVibration(context, view)
                             pulseEmoji = "💓"
                             heartbeatPulseTrigger++
                             viewModel.sendHeartbeatTouch(chatId, participants)
@@ -1094,6 +1138,9 @@ fun PrivateChatScreen(
                                             onLongPress = {
                                                 selectedPrivateMsgForOptions = msg
                                             },
+                                            onSwipeToReply = {
+                                                replyingToMessage = msg
+                                            },
                                             onTapReactionBadge = {
                                                 viewModel.togglePrivateMessageReaction(chatId, msg, msg.reaction)
                                             }
@@ -1124,11 +1171,12 @@ private fun PrivateMessageBubbleItem(
     playbackController: VoicePlaybackController,
     onDoubleTap: () -> Unit,
     onLongPress: () -> Unit,
+    onSwipeToReply: () -> Unit,
     onTapReactionBadge: () -> Unit
 ) {
     val isHeartbeat = msg.messageType == "heartbeat" ||
         msg.messageType == "gesture" ||
-        msg.text == "💓 Sent a Heartbeat Touch"
+        msg.text.contains("Sent a Heartbeat Touch", ignoreCase = true)
     val isStoryReaction = msg.messageType == "story_reaction"
     val timeMs = msg.effectiveTimestampMs()
     val clockLabel = remember(timeMs) {
@@ -1147,72 +1195,135 @@ private fun PrivateMessageBubbleItem(
     val incomingBg = if (isDarkWallpaper) Color(0xFF20293D) else Color(0xFFFFFBF7)
     val incomingText = if (isDarkWallpaper) Color(0xFFF1F5F9) else Color(0xFF1E293B)
     val metaColor = when {
-        isHeartbeat -> Color.White.copy(alpha = 0.88f)
+        isHeartbeat -> if (isDarkWallpaper) Color.White.copy(alpha = 0.72f) else Color(0xFF475569)
         isMe -> Color.White.copy(alpha = 0.84f)
         else -> incomingText.copy(alpha = 0.62f)
     }
     val seenTickColor = Color(0xFF38BDF8)
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
-    ) {
-        Box(
-            modifier = Modifier
-                .widthIn(max = 286.dp)
-                .padding(bottom = if (msg.reaction.isNotBlank()) 10.dp else 0.dp)
-        ) {
-            val bubbleModifier = Modifier
-                .clip(bubbleShape)
-                .then(
-                    when {
-                        isHeartbeat -> Modifier.background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFFBE185D), Color(0xFFE11D48))
-                            )
-                        )
-                        isMe -> Modifier.background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF0F766E), Color(0xFF10B981))
-                            )
-                        )
-                        else -> Modifier.background(incomingBg)
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 52.dp.toPx() }
+    val maxSwipePx = with(density) { 80.dp.toPx() }
+    var dragOffsetPx by remember(msg.id) { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(msg.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragOffsetPx >= swipeThresholdPx) {
+                            onSwipeToReply()
+                        }
+                        dragOffsetPx = 0f
+                    },
+                    onDragCancel = { dragOffsetPx = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxSwipePx)
+                        dragOffsetPx = next
                     }
                 )
-                .pointerInput(msg.id) {
-                    detectTapGestures(
-                        onDoubleTap = { onDoubleTap() },
-                        onLongPress = { onLongPress() }
-                    )
-                }
-
-            Surface(
-                shape = bubbleShape,
-                color = Color.Transparent,
-                shadowElevation = if (isMe || isHeartbeat) 2.dp else 1.dp,
-                border = if (!isMe && !isHeartbeat) {
-                    BorderStroke(
-                        1.dp,
-                        if (isDarkWallpaper) Color.White.copy(alpha = 0.08f) else Color(0xFFE2E8F0)
-                    )
-                } else null,
-                modifier = bubbleModifier
+            }
+    ) {
+        if (dragOffsetPx > 12f) {
+            Text(
+                text = "↩",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary.copy(
+                    alpha = (dragOffsetPx / swipeThresholdPx).coerceIn(0.25f, 1f)
+                ),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(dragOffsetPx.roundToInt(), 0) },
+            horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 286.dp)
+                    .padding(bottom = if (msg.reaction.isNotBlank()) 10.dp else 0.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 8.dp,
-                        bottom = 6.dp
+                val bubbleModifier = Modifier
+                    .clip(bubbleShape)
+                    .then(
+                        when {
+                            isHeartbeat -> Modifier.background(Color.Transparent)
+                            isMe -> Modifier.background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF0F766E), Color(0xFF10B981))
+                                )
+                            )
+                            else -> Modifier.background(incomingBg)
+                        }
                     )
+                    .pointerInput(msg.id) {
+                        detectTapGestures(
+                            onDoubleTap = { onDoubleTap() },
+                            onLongPress = { onLongPress() }
+                        )
+                    }
+
+                Surface(
+                    shape = bubbleShape,
+                    color = Color.Transparent,
+                    shadowElevation = if (isHeartbeat) 0.dp else if (isMe) 2.dp else 1.dp,
+                    border = if (!isMe && !isHeartbeat) {
+                        BorderStroke(
+                            1.dp,
+                            if (isDarkWallpaper) Color.White.copy(alpha = 0.08f) else Color(0xFFE2E8F0)
+                        )
+                    } else null,
+                    modifier = bubbleModifier
                 ) {
-                    if (!msg.audioBase64.isNullOrBlank()) {
-                        VoiceMessageBubble(
-                            messageId = msg.id,
-                            audioBase64 = msg.audioBase64,
-                            durationSec = msg.durationSec,
-                            isMe = isMe,
-                            playbackController = playbackController,
+                    Column(
+                        modifier = Modifier.padding(
+                            start = if (isHeartbeat) 6.dp else 12.dp,
+                            end = if (isHeartbeat) 6.dp else 12.dp,
+                            top = if (isHeartbeat) 2.dp else 8.dp,
+                            bottom = if (isHeartbeat) 2.dp else 6.dp
+                        )
+                    ) {
+                        if (!isHeartbeat && msg.replyToText.isNotBlank()) {
+                            QuotedReplyBubbleHeader(
+                                senderName = msg.replyToSenderName,
+                                replyText = msg.replyToText,
+                                isMe = isMe,
+                                isDarkWallpaper = isDarkWallpaper
+                            )
+                        }
+                        if (isHeartbeat) {
+                            val emojiOnly = remember(msg.text) { extractLeadingEmoji(msg.text, "💓") }
+                            val infiniteTransition = rememberInfiniteTransition(label = "heartbeat_emoji_pulse")
+                            val pulseScale by infiniteTransition.animateFloat(
+                                initialValue = 0.94f,
+                                targetValue = 1.12f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 720),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "heartbeat_emoji_scale"
+                            )
+                            Text(
+                                text = emojiOnly,
+                                fontSize = 52.sp,
+                                modifier = Modifier
+                                    .align(if (isMe) Alignment.End else Alignment.Start)
+                                    .scale(pulseScale)
+                                    .testTag("heartbeat_emoji_only_${msg.id}")
+                            )
+                        } else if (!msg.audioBase64.isNullOrBlank()) {
+                            VoiceMessageBubble(
+                                messageId = msg.id,
+                                audioBase64 = msg.audioBase64,
+                                durationSec = msg.durationSec,
+                                isMe = isMe,
+                                playbackController = playbackController,
                             contentColor = if (isMe || isHeartbeat) Color.White else incomingText,
                             modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
                         )
@@ -1311,7 +1422,7 @@ private fun PrivateMessageBubbleItem(
                                 text = if (msg.isSeen) "✓✓" else "✓",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (msg.isSeen) seenTickColor else Color.White.copy(alpha = 0.65f),
+                                color = if (msg.isSeen) seenTickColor else if (isHeartbeat) metaColor else Color.White.copy(alpha = 0.65f),
                                 modifier = Modifier.testTag("msg_seen_tick_${msg.id}")
                             )
                         }
@@ -1349,6 +1460,7 @@ private fun PrivateMessageBubbleItem(
                     .padding(end = 6.dp, top = 2.dp)
                     .testTag("last_msg_seen_label")
             )
+        }
         }
     }
 }

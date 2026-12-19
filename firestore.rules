@@ -177,6 +177,8 @@ service cloud.firestore {
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
               (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 180000)) &&
               (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 25)) &&
+              (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
+              (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
               data.roomId is string && data.roomId == roomId &&
               data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -233,6 +235,8 @@ service cloud.firestore {
              (!('storyId' in data) || (data.storyId is string && data.storyId.size() <= 128)) &&
              (!('storyPreviewCaption' in data) || (data.storyPreviewCaption is string && data.storyPreviewCaption.size() <= 240)) &&
              (!('storyThumbnailBase64' in data) || (data.storyThumbnailBase64 is string && data.storyThumbnailBase64.size() <= 160000)) &&
+             (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
+             (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -441,7 +445,7 @@ service cloud.firestore {
       allow create: if isValidRoomId(roomId) &&
                        isValidId(messageId) &&
                        incoming().keys().hasAll(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'text', 'roomId', 'createdAt']) &&
-                       incoming().keys().hasOnly(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'senderAvatarBase64', 'text', 'audioBase64', 'durationSec', 'roomId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'senderName', 'senderUniqueId', 'senderAvatarIndex', 'senderAvatarBase64', 'text', 'audioBase64', 'durationSec', 'replyToText', 'replyToSenderName', 'roomId', 'createdAt']) &&
                        isValidRoomMessage(incoming(), roomId);
 
       allow update: if false;
@@ -484,7 +488,7 @@ service cloud.firestore {
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'participantIds', 'ownerUids', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'timestamp', 'isSeen', 'seenAt', 'reaction', 'messageType', 'storyId', 'storyPreviewCaption', 'storyThumbnailBase64', 'createdAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'participantIds', 'ownerUids', 'senderId', 'senderName', 'text', 'audioBase64', 'durationSec', 'timestamp', 'isSeen', 'seenAt', 'reaction', 'messageType', 'storyId', 'storyPreviewCaption', 'storyThumbnailBase64', 'replyToText', 'replyToSenderName', 'createdAt']) &&
                          isValidPrivateMessage(incoming(), chatId) &&
                          exists(/databases/$(database)/documents/private_chats/$(chatId)) &&
                          hasParticipantAccess(get(/databases/$(database)/documents/private_chats/$(chatId)).data) &&
@@ -984,6 +988,18 @@ service cloud.firestore {
                        incoming().isRead is bool;
 
       allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    // 15. Real-Time Multiplayer Games State (Quiz, Antakshari, Tambola)
+    match /gupshup_rooms/{roomId}/game_state/{gameId} {
+      allow get, list: if isSignedIn() && isValidId(roomId) && gameId in ['quiz', 'antakshari', 'tambola'];
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(roomId) &&
+                               gameId in ['quiz', 'antakshari', 'tambola'] &&
+                               request.resource.data.keys().size() <= 16;
+
+      allow delete: if isAdmin() && isValidId(roomId);
     }
   }
 }

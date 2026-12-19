@@ -251,6 +251,7 @@ suspend fun completeNewAccountRegistration(
     rawUsername: String,
     password: String,
     confirmPassword: String,
+    avatarBase64: String? = null,
     targetAuth: FirebaseAuth = FirebaseAuth.getInstance()
 ): Result<PasswordLoginResult> {
     val trimmedName = fullName.trim()
@@ -335,26 +336,28 @@ suspend fun completeNewAccountRegistration(
                 throw IllegalStateException("Username @$cleanUsername is already taken.")
             }
 
-            tx.set(
-                userRef,
-                mapOf(
-                    "uid" to uid,
-                    "userId" to uid,
-                    "ownerUid" to uid,
-                    "email" to googleEmail.take(200),
-                    "name" to trimmedName,
-                    "nickname" to trimmedName,
-                    "nicknameLower" to trimmedName.lowercase(),
-                    "username" to cleanUsername,
-                    "uniqueId" to displayHandle,
-                    "usernameLower" to cleanUsername,
-                    "avatarIndex" to 0L,
-                    "online" to true,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val userDoc = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "userId" to uid,
+                "ownerUid" to uid,
+                "email" to googleEmail.take(200),
+                "name" to trimmedName,
+                "nickname" to trimmedName,
+                "nicknameLower" to trimmedName.lowercase(),
+                "username" to cleanUsername,
+                "uniqueId" to displayHandle,
+                "usernameLower" to cleanUsername,
+                "avatarIndex" to 0L,
+                "online" to true,
+                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            val cleanAvatar = avatarBase64?.takeIf { it.isNotBlank() && it.length <= 360_000 }
+            if (cleanAvatar != null) {
+                userDoc["avatarBase64"] = cleanAvatar
+            }
+            tx.set(userRef, userDoc)
 
             tx.set(
                 privateRef,

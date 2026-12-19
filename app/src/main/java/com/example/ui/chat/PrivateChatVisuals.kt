@@ -80,46 +80,114 @@ import com.example.data.ChatGestureOption
 import com.example.data.ChatWallpaperTheme
 import kotlinx.coroutines.launch
 
-fun triggerGentleMoodVibration(context: Context) {
+import android.media.AudioAttributes
+import android.os.VibrationAttributes
+import android.view.HapticFeedbackConstants
+import android.view.View
+
+fun triggerStrongHeartbeatVibration(context: Context, view: View? = null) {
+    val pattern = longArrayOf(0L, 140L, 100L, 220L)
+    var vibrated = false
     runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            manager?.defaultVibrator?.vibrate(
-                VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE)
-            )
+            manager?.defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(
-                    VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE)
-                )
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator != null && vibrator.hasVibrator()) {
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                VibrationEffect.createWaveform(pattern, -1)
             } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(120L)
+                null
             }
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && effect != null -> {
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                    vibrated = true
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && effect != null -> {
+                    val audioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(effect, audioAttrs)
+                    vibrated = true
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP -> {
+                    val audioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, -1, audioAttrs)
+                    vibrated = true
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, -1)
+                    vibrated = true
+                }
+            }
+        }
+    }
+    if (!vibrated || view != null) {
+        runCatching {
+            view?.performHapticFeedback(
+                HapticFeedbackConstants.LONG_PRESS,
+                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+            )
         }
     }
 }
 
-fun triggerHeartbeatLubDubVibration(context: Context) {
+fun triggerGentleMoodVibration(context: Context, view: View? = null) {
     runCatching {
-        val pattern = longArrayOf(0L, 90L, 110L, 140L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            val vibrator = manager?.defaultVibrator
-            vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            manager?.defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(pattern, -1)
-            }
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val attrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_ALARM)
+                .build()
+            vibrator?.vibrate(
+                VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE),
+                attrs
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(
+                VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE),
+                audioAttrs
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(120L)
         }
     }
+    runCatching {
+        view?.performHapticFeedback(
+            HapticFeedbackConstants.LONG_PRESS,
+            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        )
+    }
+}
+
+fun triggerHeartbeatLubDubVibration(context: Context, view: View? = null) {
+    triggerStrongHeartbeatVibration(context, view)
 }
 
 fun ChatWallpaperTheme.isDarkWallpaper(): Boolean = this == ChatWallpaperTheme.STARRY_NIGHT
@@ -865,3 +933,129 @@ fun ChatWallpaperPickerDialog(
         }
     )
 }
+
+fun extractLeadingEmoji(rawText: String, fallback: String = "💓"): String {
+    val firstToken = rawText.trim().substringBefore(" ").trim()
+    return if (firstToken.isNotBlank() && firstToken.length <= 12 && firstToken.any { !it.isLetterOrDigit() }) {
+        firstToken
+    } else {
+        fallback
+    }
+}
+
+@Composable
+fun QuotedReplyPreviewBar(
+    senderName: String,
+    replyText: String,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("quoted_reply_preview_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Replying to ${senderName.ifBlank { "Dost" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = replyText.ifBlank { "Message" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier.testTag("cancel_quote_reply_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Cancel reply",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun QuotedReplyBubbleHeader(
+    senderName: String,
+    replyText: String,
+    isMe: Boolean,
+    isDarkWallpaper: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (isMe) {
+        Color.Black.copy(alpha = 0.18f)
+    } else if (isDarkWallpaper) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    }
+    val accentColor = if (isMe) Color.White else MaterialTheme.colorScheme.primary
+    val textColor = if (isMe) Color.White.copy(alpha = 0.88f) else if (isDarkWallpaper) Color(0xFFE2E8F0) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 5.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(accentColor)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(
+                text = senderName.ifBlank { "Dost" },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = replyText,
+                fontSize = 11.sp,
+                color = textColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

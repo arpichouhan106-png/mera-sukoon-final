@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ThemePreferences
+import com.example.ui.chat.triggerStrongHeartbeatVibration
 
 sealed interface NotificationDeepLink {
     data class PrivateChat(
@@ -32,7 +33,7 @@ sealed interface NotificationDeepLink {
 }
 
 object SukoonNotificationHelper {
-    const val CHANNEL_ID = "mera_sukoon_messages"
+    const val CHANNEL_ID = "mera_sukoon_messages_v2"
     const val CHANNEL_NAME = "Mera Sukoon Messages & Requests"
 
     private const val EXTRA_NOTIF_TYPE = "sukoon_notif_type"
@@ -54,7 +55,7 @@ object SukoonNotificationHelper {
 
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
 
@@ -63,16 +64,18 @@ object SukoonNotificationHelper {
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Real-time personal chat messages, voice notes, and follow request alerts."
+                description = "Instant real-time personal chat messages, voice notes, and follow request alerts."
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
+                enableLights(true)
+                vibrationPattern = longArrayOf(0L, 140L, 100L, 220L)
                 setSound(soundUri, audioAttrs)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(channel)
         }
     }
 
-    const val CHANNEL_ID_ALERTS = "mera_sukoon_alerts"
+    const val CHANNEL_ID_ALERTS = "mera_sukoon_alerts_v2"
     const val CHANNEL_NAME_ALERTS = "Mera Sukoon Alerts"
 
     fun ensureAlertsNotificationChannel(context: Context) {
@@ -83,7 +86,7 @@ object SukoonNotificationHelper {
 
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
 
@@ -92,10 +95,12 @@ object SukoonNotificationHelper {
                 CHANNEL_NAME_ALERTS,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Real-time alerts for story likes, replies, post likes, and follow requests."
+                description = "Instant alerts for story likes, replies, post likes, and follow requests."
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
+                enableLights(true)
+                vibrationPattern = longArrayOf(0L, 140L, 100L, 220L)
                 setSound(soundUri, audioAttrs)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(channel)
         }
@@ -103,7 +108,7 @@ object SukoonNotificationHelper {
 
     const val CHANNEL_ID_HOST_SERVICE = "mera_sukoon_host_service"
     const val CHANNEL_NAME_HOST_SERVICE = "Official Host Background Status"
-    const val CHANNEL_ID_OWNER_ESCALATIONS = "mera_sukoon_owner_escalations"
+    const val CHANNEL_ID_OWNER_ESCALATIONS = "mera_sukoon_owner_escalations_v2"
     const val CHANNEL_NAME_OWNER_ESCALATIONS = "Urgent Listener Escalations"
     const val OWNER_ESCALATION_VIBRATION_MS = 400L
 
@@ -137,7 +142,7 @@ object SukoonNotificationHelper {
 
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
 
@@ -148,6 +153,7 @@ object SukoonNotificationHelper {
             ).apply {
                 description = "Immediate sound and vibration alerts when a Listener chat escalates after 20 seconds."
                 enableVibration(true)
+                enableLights(true)
                 vibrationPattern = longArrayOf(0L, OWNER_ESCALATION_VIBRATION_MS, 180L, OWNER_ESCALATION_VIBRATION_MS, 180L, 350L)
                 setSound(soundUri, audioAttrs)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
@@ -235,6 +241,7 @@ object SukoonNotificationHelper {
             .build()
 
         return try {
+            triggerStrongHeartbeatVibration(appContext)
             NotificationManagerCompat.from(appContext).notify(requestCode, notification)
             true
         } catch (_: SecurityException) {
@@ -346,6 +353,7 @@ object SukoonNotificationHelper {
             .build()
 
         try {
+            triggerStrongHeartbeatVibration(appContext)
             NotificationManagerCompat.from(appContext).notify(requestCode, notification)
         } catch (_: SecurityException) {
             // Ignored gracefully if permission was revoked at runtime
@@ -398,6 +406,7 @@ object SukoonNotificationHelper {
             .build()
 
         try {
+            triggerStrongHeartbeatVibration(appContext)
             NotificationManagerCompat.from(appContext).notify(requestCode, notification)
         } catch (_: SecurityException) {
             // Ignored gracefully if permission was revoked at runtime
@@ -444,6 +453,7 @@ object SukoonNotificationHelper {
             .build()
 
         try {
+            triggerStrongHeartbeatVibration(appContext)
             NotificationManagerCompat.from(appContext).notify(requestCode, notification)
         } catch (_: SecurityException) {
             // Ignored gracefully

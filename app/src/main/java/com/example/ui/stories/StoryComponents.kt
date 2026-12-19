@@ -1003,6 +1003,14 @@ fun StoryViewerDialog(
         !currentStory.musicAudioBase64.isNullOrBlank() ||
         !currentStory.musicTitle.isNullOrBlank()
 
+    // Track whether video story is fully buffered & ready before starting music
+    var resolvedVideoFile by remember(currentStory.id) { mutableStateOf<File?>(null) }
+    var isLoadingVideo by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
+    var isVideoReady by remember(currentStory.id) { mutableStateOf(currentStory.storyType != "VIDEO") }
+    var isVideoBuffering by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
+    var videoPlayer by remember(currentStory.id) { mutableStateOf<ExoPlayer?>(null) }
+    val shouldPauseAudio = isPaused || (currentStory.storyType == "VIDEO" && (!isVideoReady || isLoadingVideo || isVideoBuffering))
+
     // Music Playback Controller (for streamed iTunes tracks + Phone Audio Clips)
     val audioPlayer = remember { StoryAudioPlayerController(context) }
     DisposableEffect(currentStory.id, currentStory.musicUrl, currentStory.musicAudioBase64) {
@@ -1018,7 +1026,7 @@ fun StoryViewerDialog(
                 synthPresetIndex = matchingTrackIdx,
                 muted = isMuted
             )
-            audioPlayer.setPaused(isPaused)
+            audioPlayer.setPaused(shouldPauseAudio)
         } else {
             audioPlayer.stop()
         }
@@ -1026,8 +1034,8 @@ fun StoryViewerDialog(
             audioPlayer.stop()
         }
     }
-    LaunchedEffect(currentStory.id, isPaused) {
-        audioPlayer.setPaused(isPaused)
+    LaunchedEffect(currentStory.id, shouldPauseAudio) {
+        audioPlayer.setPaused(shouldPauseAudio)
     }
 
     // Real LRCLIB synced lyrics with graceful fallback to dynamic 7-minute timeline
@@ -1096,27 +1104,44 @@ fun StoryViewerDialog(
     val activeStoryLyricLine = storyTimedLyrics.getOrNull(activeStoryLyricIdx)?.text
         ?: currentStory.musicLyricsText.orEmpty()
 
-    // Video Story Resolution + ExoPlayer Setup
-    var resolvedVideoFile by remember(currentStory.id) { mutableStateOf<File?>(null) }
-    var isLoadingVideo by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
-    var videoPlayer by remember(currentStory.id) { mutableStateOf<ExoPlayer?>(null) }
-
     LaunchedEffect(currentStory.id) {
         if (currentStory.storyType == "VIDEO") {
             isLoadingVideo = true
+            isVideoReady = false
+            isVideoBuffering = true
             val file = resolveVideoFileForPlayback(context, currentStory, firestore)
             resolvedVideoFile = file
             isLoadingVideo = false
         } else {
             resolvedVideoFile = null
             isLoadingVideo = false
+            isVideoReady = true
+            isVideoBuffering = false
         }
     }
 
     DisposableEffect(currentStory.id, resolvedVideoFile) {
         val file = resolvedVideoFile
         if (currentStory.storyType == "VIDEO" && file != null) {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> {
+                            isVideoReady = true
+                            isVideoBuffering = false
+                        }
+                        Player.STATE_BUFFERING -> {
+                            isVideoBuffering = true
+                        }
+                        Player.STATE_ENDED -> {
+                            isVideoBuffering = false
+                        }
+                        else -> Unit
+                    }
+                }
+            }
             val player = ExoPlayer.Builder(context).build().apply {
+                addListener(listener)
                 setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                 repeatMode = Player.REPEAT_MODE_OFF
                 // Default to sound ON unless user muted or attached background music
@@ -1126,6 +1151,7 @@ fun StoryViewerDialog(
             }
             videoPlayer = player
             onDispose {
+                player.removeListener(listener)
                 player.release()
                 if (videoPlayer === player) videoPlayer = null
             }

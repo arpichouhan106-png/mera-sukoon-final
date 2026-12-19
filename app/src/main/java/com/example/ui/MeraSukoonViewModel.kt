@@ -1088,7 +1088,13 @@ class MeraSukoonViewModel(
         }
     }
 
-    fun sendRoomMessage(roomId: String, text: String, onSent: () -> Unit = {}) {
+    fun sendRoomMessage(
+        roomId: String,
+        text: String,
+        replyToText: String = "",
+        replyToSenderName: String = "",
+        onSent: () -> Unit = {}
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed.length > 1000) {
             _statusBannerMessage.value = "Message 1 se 1000 characters ke beech hona chahiye."
@@ -1098,6 +1104,8 @@ class MeraSukoonViewModel(
             _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."
             return
         }
+        val cleanReplyText = replyToText.trim().take(300)
+        val cleanReplySender = replyToSenderName.trim().take(60)
         val profile = effectiveProfile()
         val messageId = UUID.randomUUID().toString()
         val optimisticMsg = RoomMessage(
@@ -1109,6 +1117,8 @@ class MeraSukoonViewModel(
             senderAvatarBase64 = profile.avatarBase64,
             text = trimmed,
             roomId = roomId,
+            replyToText = cleanReplyText,
+            replyToSenderName = cleanReplySender,
             createdAt = Timestamp.now()
         )
         val currentMap = _optimisticRoomMessages.value.toMutableMap()
@@ -1117,7 +1127,14 @@ class MeraSukoonViewModel(
         onSent()
 
         viewModelScope.launch {
-            repository.sendRoomMessage(roomId, profile, trimmed, messageId)
+            repository.sendRoomMessage(
+                roomId = roomId,
+                profile = profile,
+                rawText = trimmed,
+                messageId = messageId,
+                replyToText = cleanReplyText,
+                replyToSenderName = cleanReplySender
+            )
                 .onFailure { err ->
                     val updatedMap = _optimisticRoomMessages.value.toMutableMap()
                     updatedMap[roomId] = updatedMap[roomId].orEmpty().filter { it.id != messageId }
@@ -1338,7 +1355,14 @@ class MeraSukoonViewModel(
         }
     }
 
-    fun sendPrivateMessage(chatId: String, participantIds: List<String>, text: String, onSent: () -> Unit = {}) {
+    fun sendPrivateMessage(
+        chatId: String,
+        participantIds: List<String>,
+        text: String,
+        replyToText: String = "",
+        replyToSenderName: String = "",
+        onSent: () -> Unit = {}
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed.length > 1000) {
             _statusBannerMessage.value = "Message 1 se 1000 characters ke beech hona chahiye."
@@ -1348,6 +1372,8 @@ class MeraSukoonViewModel(
             _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."
             return
         }
+        val cleanReplyText = replyToText.trim().take(300)
+        val cleanReplySender = replyToSenderName.trim().take(60)
         val myProfile = effectiveProfile()
         val messageId = UUID.randomUUID().toString()
         val nowMs = System.currentTimeMillis()
@@ -1363,6 +1389,8 @@ class MeraSukoonViewModel(
             seenAt = 0L,
             reaction = "",
             messageType = "text",
+            replyToText = cleanReplyText,
+            replyToSenderName = cleanReplySender,
             createdAt = Timestamp.now()
         )
         val mapCopy = _optimisticPrivateMessages.value.toMutableMap()
@@ -1371,7 +1399,15 @@ class MeraSukoonViewModel(
         onSent()
 
         viewModelScope.launch {
-            repository.sendPrivateMessage(chatId, participantIds, myProfile, trimmed, messageId)
+            repository.sendPrivateMessage(
+                chatId = chatId,
+                participantIds = participantIds,
+                myProfile = myProfile,
+                rawText = trimmed,
+                messageId = messageId,
+                replyToText = cleanReplyText,
+                replyToSenderName = cleanReplySender
+            )
                 .onFailure { err ->
                     val updated = _optimisticPrivateMessages.value.toMutableMap()
                     updated[chatId] = updated[chatId].orEmpty().filter { it.id != messageId }
@@ -1738,8 +1774,8 @@ class MeraSukoonViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini AI reply failed", e)
-            _aiErrorMessage.value = e.localizedMessage ?: "Gemini AI se connect hone me samasya aayi."
+            Log.e(TAG, "Auto-reply failed", e)
+            _aiErrorMessage.value = "Abhi connect hone mein thodi samasya aayi. Kripya dubara bhejein."
         } finally {
             _isAiGenerating.value = false
             _streamingAiText.value = null
@@ -1908,8 +1944,30 @@ class MeraSukoonViewModel(
     }
 
     fun setOnline(online: Boolean) {
+        val allowedOnline = if (online) {
+            themePrefs?.isOnlineVisibilityEnabledNow() ?: true
+        } else {
+            false
+        }
         viewModelScope.launch {
-            repository.updateOnlineStatus(online)
+            repository.updateOnlineStatus(allowedOnline)
+        }
+    }
+
+    fun toggleOnlineVisibility(enabled: Boolean) {
+        themePrefs?.setOnlineVisibilityEnabled(enabled)
+        viewModelScope.launch {
+            repository.updateOnlineStatus(enabled)
+                .onSuccess {
+                    _statusBannerMessage.value = if (enabled) {
+                        "🟢 Aap ab dusre users ko Online dikhenge"
+                    } else {
+                        "⚪ Aap ab Not Active (hidden) hain"
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Status update failed."
+                }
         }
     }
 

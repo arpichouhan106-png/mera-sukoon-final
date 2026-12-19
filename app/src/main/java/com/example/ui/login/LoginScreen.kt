@@ -21,8 +21,15 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import com.example.ui.components.AvatarBadge
+import com.example.ui.profile.DpCropEditorDialog
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -123,6 +130,7 @@ fun LoginScreen(
     var usernameAvailableStatus by remember { mutableStateOf<Boolean?>(null) } // true=available, false=taken
     var profileCreationError by remember { mutableStateOf<String?>(null) }
     var isRegistering by remember { mutableStateOf(false) }
+    var registerAvatarBase64 by remember { mutableStateOf<String?>(null) }
 
     // Forgot Password Dialog State
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
@@ -474,11 +482,14 @@ fun LoginScreen(
                     showPassword = showRegisterPassword,
                     onToggleShowPassword = { showRegisterPassword = !showRegisterPassword },
                     isRegistering = isRegistering,
+                    avatarBase64 = registerAvatarBase64,
+                    onAvatarBase64Change = { registerAvatarBase64 = it },
                     profileCreationError = profileCreationError,
                     onBack = {
                         signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                         savedAccountsStore.setRegistrationPending(false)
                         verifiedGoogleUser = null
+                        registerAvatarBase64 = null
                         screenState = LoginScreenState.WELCOME
                     },
                     onSubmit = {
@@ -492,6 +503,7 @@ fun LoginScreen(
                                 rawUsername = usernameInput,
                                 password = registerPassword,
                                 confirmPassword = confirmPassword,
+                                avatarBase64 = registerAvatarBase64,
                                 targetAuth = activeAuth
                             )
                             if (res.isSuccess) {
@@ -1186,10 +1198,39 @@ private fun CompleteProfileScreenContent(
     showPassword: Boolean,
     onToggleShowPassword: () -> Unit,
     isRegistering: Boolean,
+    avatarBase64: String?,
+    onAvatarBase64Change: (String?) -> Unit,
     profileCreationError: String?,
     onBack: () -> Unit,
     onSubmit: () -> Unit
 ) {
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var dpPickerError by remember { mutableStateOf<String?>(null) }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            dpPickerError = null
+            pendingCropUri = uri
+        }
+    }
+
+    pendingCropUri?.let { cropUri ->
+        DpCropEditorDialog(
+            sourceUri = cropUri,
+            onCancel = { pendingCropUri = null },
+            onSaveDp = { base64 ->
+                onAvatarBase64Change(base64)
+                dpPickerError = null
+                pendingCropUri = null
+            },
+            onError = { errMsg ->
+                dpPickerError = errMsg
+                pendingCropUri = null
+            }
+        )
+    }
+
     val isValidForm = fullName.trim().length >= 2 &&
         isValidNewAccountUsername(username) &&
         usernameAvailableStatus == true &&
@@ -1205,7 +1246,7 @@ private fun CompleteProfileScreenContent(
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "Complete Your Profile ✨",
             style = MaterialTheme.typography.headlineSmall,
@@ -1213,13 +1254,80 @@ private fun CompleteProfileScreenContent(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Verified Gmail: $googleEmail\nApna Full Name, unique @Username aur password set karein.",
+            text = "Verified Gmail: $googleEmail\nApni Profile DP, Full Name, unique @Username aur password set karein.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(CircleShape)
+                .testTag("register_dp_picker_avatar")
+                .let { mod ->
+                    mod
+                }
+        ) {
+            AvatarBadge(
+                avatarIndex = 0L,
+                avatarBase64 = avatarBase64,
+                size = 88.dp,
+                showOnlineDot = false
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("register_pick_dp_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PhotoLibrary,
+                    contentDescription = "Choose profile photo",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (avatarBase64.isNullOrBlank()) "Choose Profile DP" else "Change DP",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (!avatarBase64.isNullOrBlank()) {
+                TextButton(
+                    onClick = { onAvatarBase64Change(null) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("register_remove_dp_button")
+                ) {
+                    Text("Remove", fontSize = 12.sp)
+                }
+            }
+        }
+        if (!dpPickerError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = dpPickerError!!,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
 
         OutlinedTextField(
             value = fullName,

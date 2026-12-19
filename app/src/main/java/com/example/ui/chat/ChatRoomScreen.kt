@@ -3,7 +3,10 @@ package com.example.ui.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,6 +87,7 @@ fun ChatRoomScreen(
     var showRulesDialog by remember { mutableStateOf(false) }
     var selectedMessageForProfile by remember { mutableStateOf<RoomMessage?>(null) }
     var selectedMessageForOptions by remember { mutableStateOf<RoomMessage?>(null) }
+    var replyingToRoomMessage by remember { mutableStateOf<RoomMessage?>(null) }
     var showReportDialogFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportReason by remember { mutableStateOf("Abusive or spam messages") }
     var showExitInterstitial by remember { mutableStateOf(false) }
@@ -411,6 +415,19 @@ fun ChatRoomScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    TextButton(
+                        onClick = {
+                            replyingToRoomMessage = msg
+                            selectedMessageForOptions = null
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("room_reply_button")
+                    ) {
+                        Text(
+                            "↩ Reply to Message",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     if (isMyMessage) {
                         TextButton(
                             onClick = {
@@ -548,6 +565,14 @@ fun ChatRoomScreen(
                         onDismiss = { showMagicVoicePicker = false }
                     )
                 }
+                replyingToRoomMessage?.let { quoted ->
+                    val isOwnQuoted = quoted.senderId == viewModel.currentUserId || quoted.senderId in migratedGuestIds
+                    QuotedReplyPreviewBar(
+                        senderName = if (isOwnQuoted) "You" else quoted.senderName,
+                        replyText = MagicVoiceEffect.stripTag(quoted.text),
+                        onCancel = { replyingToRoomMessage = null }
+                    )
+                }
                 VoiceChatInputBar(
                     inputText = inputText,
                     onInputTextChange = {
@@ -602,8 +627,18 @@ fun ChatRoomScreen(
                     },
                     onSendText = { msg ->
                         if (msg.isNotBlank()) {
-                            viewModel.sendRoomMessage(roomId, msg) {
+                            val quoted = replyingToRoomMessage
+                            val isOwnQuoted = quoted != null && (quoted.senderId == viewModel.currentUserId || quoted.senderId in migratedGuestIds)
+                            val qText = quoted?.let { MagicVoiceEffect.stripTag(it.text) }.orEmpty()
+                            val qSender = quoted?.let { if (isOwnQuoted) "You" else it.senderName }.orEmpty()
+                            viewModel.sendRoomMessage(
+                                roomId = roomId,
+                                text = msg,
+                                replyToText = qText,
+                                replyToSenderName = qSender
+                            ) {
                                 inputText = ""
+                                replyingToRoomMessage = null
                             }
                         }
                     },
@@ -669,11 +704,26 @@ fun ChatRoomScreen(
                 }
             }
 
-            // Expandable Live Games bar (Quiz, Antakshari, Tambola)
+            // Expandable Real-Time Multiplayer Live Games bar (Quiz, Antakshari + Voice Mic, Tambola)
+            val myProfileState by viewModel.myPublicProfile.collectAsState()
+            val currentPlayerName = (myProfileState as? UiState.Success)?.data?.publicDisplayName()?.takeIf { it.isNotBlank() } ?: "Dost"
             GupShupGamesBar(
+                roomId = roomId,
+                currentUserId = viewModel.currentUserId,
+                currentUserName = currentPlayerName,
+                isGuestMode = viewModel.isGuestMode,
                 onShareToRoom = { shareText ->
                     viewModel.sendRoomMessage(roomId, shareText)
-                }
+                },
+                onSendVoiceToRoom = { audioBase64, durationSec, effectTag ->
+                    viewModel.sendRoomVoiceMessage(
+                        roomId = roomId,
+                        audioBase64 = audioBase64,
+                        durationSec = durationSec,
+                        voiceEffectTag = effectTag
+                    )
+                },
+                onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
             )
 
             when (val state = roomMessagesState) {
@@ -760,70 +810,117 @@ fun ChatRoomScreen(
                         ) {
                             items(visibleMessages, key = { it.id }) { msg ->
                                 val isMe = msg.senderId == viewModel.currentUserId || msg.senderId in migratedGuestIds
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
-                                    verticalAlignment = Alignment.Bottom
+                                val density = LocalDensity.current
+                                val swipeThresholdPx = with(density) { 52.dp.toPx() }
+                                val maxSwipePx = with(density) { 80.dp.toPx() }
+                                var dragOffsetPx by remember(msg.id) { mutableFloatStateOf(0f) }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(msg.id) {
+                                            detectHorizontalDragGestures(
+                                                onDragEnd = {
+                                                    if (dragOffsetPx >= swipeThresholdPx) {
+                                                        replyingToRoomMessage = msg
+                                                    }
+                                                    dragOffsetPx = 0f
+                                                },
+                                                onDragCancel = { dragOffsetPx = 0f },
+                                                onHorizontalDrag = { _, dragAmount ->
+                                                    dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(0f, maxSwipePx)
+                                                }
+                                            )
+                                        }
                                 ) {
-                                    if (!isMe) {
-                                        AvatarBadge(
-                                            avatarIndex = msg.senderAvatarIndex,
-                                            avatarBase64 = msg.senderAvatarBase64,
-                                            size = 32.dp,
+                                    if (dragOffsetPx > 12f) {
+                                        Text(
+                                            text = "↩",
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary.copy(
+                                                alpha = (dragOffsetPx / swipeThresholdPx).coerceIn(0.25f, 1f)
+                                            ),
                                             modifier = Modifier
-                                                .padding(end = 6.dp)
-                                                .clickable { selectedMessageForProfile = msg }
+                                                .align(Alignment.CenterStart)
+                                                .padding(start = 6.dp)
                                         )
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(
-                                            topStart = 16.dp,
-                                            topEnd = 16.dp,
-                                            bottomStart = if (isMe) 16.dp else 4.dp,
-                                            bottomEnd = if (isMe) 4.dp else 16.dp
-                                        ),
-                                        color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                        tonalElevation = 1.dp,
+                                    Row(
                                         modifier = Modifier
-                                            .widthIn(max = 280.dp)
-                                            .pointerInput(msg.id) {
-                                                detectTapGestures(
-                                                    onLongPress = { selectedMessageForOptions = msg }
-                                                )
-                                            }
+                                            .fillMaxWidth()
+                                            .offset { IntOffset(dragOffsetPx.roundToInt(), 0) },
+                                        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
+                                        verticalAlignment = Alignment.Bottom
                                     ) {
-                                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                            if (!isMe) {
-                                                Text(
-                                                    text = "${msg.senderName} (${msg.senderUniqueId})",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.clickable {
-                                                        selectedMessageForProfile = msg
-                                                    }
-                                                )
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                            }
-                                            if (!msg.audioBase64.isNullOrBlank()) {
-                                                val voiceFx = MagicVoiceEffect.parseFromText(msg.text)
-                                                VoiceMessageBubble(
-                                                    messageId = msg.id,
-                                                    audioBase64 = msg.audioBase64,
-                                                    durationSec = msg.durationSec,
-                                                    isMe = isMe,
-                                                    playbackController = playbackController,
-                                                    voicePitch = voiceFx.pitch,
-                                                    voiceSpeed = voiceFx.speed,
-                                                    voiceEffectLabel = voiceFx.shortBadgeLabel,
-                                                    modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = msg.text,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
+                                        if (!isMe) {
+                                            AvatarBadge(
+                                                avatarIndex = msg.senderAvatarIndex,
+                                                avatarBase64 = msg.senderAvatarBase64,
+                                                size = 32.dp,
+                                                modifier = Modifier
+                                                    .padding(end = 6.dp)
+                                                    .clickable { selectedMessageForProfile = msg }
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(
+                                                topStart = 16.dp,
+                                                topEnd = 16.dp,
+                                                bottomStart = if (isMe) 16.dp else 4.dp,
+                                                bottomEnd = if (isMe) 4.dp else 16.dp
+                                            ),
+                                            color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 1.dp,
+                                            modifier = Modifier
+                                                .widthIn(max = 280.dp)
+                                                .pointerInput(msg.id) {
+                                                    detectTapGestures(
+                                                        onLongPress = { selectedMessageForOptions = msg }
+                                                    )
+                                                }
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                if (!isMe) {
+                                                    Text(
+                                                        text = "${msg.senderName} (${msg.senderUniqueId})",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.clickable {
+                                                            selectedMessageForProfile = msg
+                                                        }
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                }
+                                                if (msg.replyToText.isNotBlank()) {
+                                                    QuotedReplyBubbleHeader(
+                                                        senderName = msg.replyToSenderName,
+                                                        replyText = msg.replyToText,
+                                                        isMe = false,
+                                                        isDarkWallpaper = false
+                                                    )
+                                                }
+                                                if (!msg.audioBase64.isNullOrBlank()) {
+                                                    val voiceFx = MagicVoiceEffect.parseFromText(msg.text)
+                                                    VoiceMessageBubble(
+                                                        messageId = msg.id,
+                                                        audioBase64 = msg.audioBase64,
+                                                        durationSec = msg.durationSec,
+                                                        isMe = isMe,
+                                                        playbackController = playbackController,
+                                                        voicePitch = voiceFx.pitch,
+                                                        voiceSpeed = voiceFx.speed,
+                                                        voiceEffectLabel = voiceFx.shortBadgeLabel,
+                                                        modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = msg.text,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
                                             }
                                         }
                                     }

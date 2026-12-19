@@ -1228,8 +1228,12 @@ class MeraSukoonRepository(
         rawText: String,
         messageId: String = UUID.randomUUID().toString(),
         audioBase64: String? = null,
-        durationSec: Long = 0L
+        durationSec: Long = 0L,
+        replyToText: String = "",
+        replyToSenderName: String = ""
     ): Result<Unit> {
+        val cleanReplyText = replyToText.trim().take(300)
+        val cleanReplySender = replyToSenderName.trim().take(60)
         val isVoice = !audioBase64.isNullOrBlank()
         val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
         val trimmed = if (isVoice) {
@@ -1265,6 +1269,8 @@ class MeraSukoonRepository(
                 audioBase64 = audioBase64,
                 durationSec = if (isVoice) safeDuration else 0L,
                 roomId = roomId,
+                replyToText = cleanReplyText,
+                replyToSenderName = cleanReplySender,
                 createdAt = Timestamp.now()
             )
             val currentMap = guestRoomMessages.value.toMutableMap()
@@ -1293,6 +1299,10 @@ class MeraSukoonRepository(
             if (isVoice) {
                 payload["audioBase64"] = audioBase64!!
                 payload["durationSec"] = safeDuration
+            }
+            if (cleanReplyText.isNotBlank()) {
+                payload["replyToText"] = cleanReplyText
+                payload["replyToSenderName"] = cleanReplySender
             }
             msgRef.set(payload).await()
             Result.success(Unit)
@@ -1791,8 +1801,12 @@ class MeraSukoonRepository(
         messageType: String = if (!audioBase64.isNullOrBlank()) "voice" else "text",
         storyId: String? = null,
         storyPreviewCaption: String? = null,
-        storyThumbnailBase64: String? = null
+        storyThumbnailBase64: String? = null,
+        replyToText: String = "",
+        replyToSenderName: String = ""
     ): Result<Unit> {
+        val cleanReplyText = replyToText.trim().take(300)
+        val cleanReplySender = replyToSenderName.trim().take(60)
         val isVoice = !audioBase64.isNullOrBlank()
         val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
         val trimmed = if (isVoice) {
@@ -1848,6 +1862,8 @@ class MeraSukoonRepository(
                 storyId = cleanStoryId,
                 storyPreviewCaption = cleanStoryCaption,
                 storyThumbnailBase64 = cleanStoryThumb,
+                replyToText = cleanReplyText,
+                replyToSenderName = cleanReplySender,
                 createdAt = Timestamp.now()
             )
             val mapCopy = guestPrivateMessages.value.toMutableMap()
@@ -1898,6 +1914,10 @@ class MeraSukoonRepository(
                 if (cleanStoryId != null) msgPayload["storyId"] = cleanStoryId
                 if (cleanStoryCaption != null) msgPayload["storyPreviewCaption"] = cleanStoryCaption
                 if (cleanStoryThumb != null) msgPayload["storyThumbnailBase64"] = cleanStoryThumb
+            }
+            if (cleanReplyText.isNotBlank()) {
+                msgPayload["replyToText"] = cleanReplyText
+                msgPayload["replyToSenderName"] = cleanReplySender
             }
             msgRef.set(msgPayload).await()
 
