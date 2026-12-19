@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
@@ -46,6 +49,7 @@ import com.example.data.DilKiBaatPost
 import com.example.data.HostChatThread
 import com.example.data.OWNER_EMAIL
 import com.example.data.OWNER_PUBLIC_DISPLAY_NAME
+import com.example.data.LiveSettings
 import com.example.data.OwnerEscalationNotification
 import com.example.data.RewardClaim
 import com.example.data.UiState
@@ -63,6 +67,7 @@ private enum class AdminTab(val label: String) {
     PAYOUTS("💰 Payouts"),
     INBOX("💬 Inbox"),
     SUPPORT("🆘 Help"),
+    CLOUD("☁️ Cloud"),
     MODERATION("👥 Users")
 }
 
@@ -118,6 +123,7 @@ fun AdminControlScreen(
     val allThreadsState by viewModel.allHostThreads.collectAsStateWithLifecycle()
     val confessionsState by viewModel.confessions.collectAsStateWithLifecycle()
     val globalNotice by viewModel.globalNotice.collectAsStateWithLifecycle()
+    val liveSettings by viewModel.liveSettings.collectAsStateWithLifecycle()
     val officialHostPhotoBase64 by viewModel.officialHostPhotoBase64.collectAsStateWithLifecycle()
     val myPublicProfileState by viewModel.myPublicProfile.collectAsStateWithLifecycle()
     val currentHostDp = officialHostPhotoBase64
@@ -426,19 +432,32 @@ fun AdminControlScreen(
                             .testTag("admin_counter_payouts")
                     )
                 }
+
+                AdminOverviewCard(
+                    title = "☁️ Live Cloud Control (No-APK Settings)",
+                    value = "₹${liveSettings.postRewardAmount} / ${liveSettings.postLikeTarget}🪙",
+                    subLabel = if (liveSettings.bannerEnabled) "📢 Banner Live: \"${liveSettings.bannerText.take(24)}...\"" else "Instant cloud sync active • Tap to configure",
+                    accent = Color(0xFF00897B),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedTab = AdminTab.CLOUD }
+                        .testTag("admin_counter_cloud_control")
+                )
             }
 
-            // 3 Primary Management Tabs
-            TabRow(
+            // 5 Management Tabs (Scrollable for compact screens)
+            ScrollableTabRow(
                 selectedTabIndex = selectedTab.ordinal,
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary
+                contentColor = MaterialTheme.colorScheme.primary,
+                edgePadding = 8.dp
             ) {
                 AdminTab.entries.forEach { tab ->
                     val badgeCount = when (tab) {
                         AdminTab.PAYOUTS -> pendingPayoutsCount
                         AdminTab.INBOX -> unreadInboxCount
                         AdminTab.SUPPORT -> unreadHelpTicketsCount
+                        AdminTab.CLOUD -> if (liveSettings.bannerEnabled) 1 else 0
                         AdminTab.MODERATION -> 0
                     }
                     Tab(
@@ -448,7 +467,9 @@ fun AdminControlScreen(
                             .heightIn(min = 48.dp)
                             .testTag("admin_tab_${tab.name.lowercase(Locale.US)}"),
                         text = {
-                            val titleText = if (badgeCount > 0) "${tab.label} ($badgeCount)" else tab.label
+                            val titleText = if (badgeCount > 0 && tab != AdminTab.CLOUD) "${tab.label} ($badgeCount)"
+                                            else if (tab == AdminTab.CLOUD && liveSettings.bannerEnabled) "${tab.label} 🟢"
+                                            else tab.label
                             Text(
                                 text = titleText,
                                 fontSize = 12.sp,
@@ -592,22 +613,29 @@ fun AdminControlScreen(
                         }
                     }
 
+                    AdminTab.CLOUD -> {
+                        item(key = "hdr_cloud_control") {
+                            AdminSectionHeader(
+                                title = "☁️ Live Cloud Control (Instant Updates)",
+                                subtitle = "Target numbers, rewards, announcement banner aur feature switches instant live publish karein"
+                            )
+                        }
+                        item(key = "card_live_cloud_control") {
+                            AdminLiveCloudControlCard(
+                                liveSettings = liveSettings,
+                                onPublish = { updated ->
+                                    viewModel.updateLiveSettings(updated)
+                                }
+                            )
+                        }
+                    }
+
                     AdminTab.MODERATION -> {
-                        item(key = "global_notice_editor") {
-                            AdminGlobalNoticeCard(
-                                noticeMessage = noticeInput,
-                                isLive = globalNotice?.isActive == true && !globalNotice?.message.isNullOrBlank(),
-                                onNoticeChange = { noticeInput = it },
-                                onPublish = {
-                                    if (noticeInput.isNotBlank()) {
-                                        viewModel.publishGlobalNotice(noticeInput)
-                                    } else {
-                                        Toast.makeText(context, "Announcement message likhein", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onClear = {
-                                    noticeInput = ""
-                                    viewModel.clearGlobalNotice()
+                        item(key = "cloud_control_moderation_shortcut") {
+                            AdminLiveCloudControlCard(
+                                liveSettings = liveSettings,
+                                onPublish = { updated ->
+                                    viewModel.updateLiveSettings(updated)
                                 }
                             )
                         }
@@ -1086,6 +1114,300 @@ private fun AdminHostThreadCard(
         }
     }
 }
+
+@Composable
+private fun AdminLiveCloudControlCard(
+    liveSettings: LiveSettings,
+    onPublish: (LiveSettings) -> Unit
+) {
+    var postLikeTargetInput by remember(liveSettings.postLikeTarget) { mutableStateOf(liveSettings.postLikeTarget.toString()) }
+    var postRewardAmountInput by remember(liveSettings.postRewardAmount) { mutableStateOf(liveSettings.postRewardAmount.toString()) }
+    var listenerRateInput by remember(liveSettings.listenerRatePer10Min) {
+        mutableStateOf(String.format(Locale.US, "%.2f", liveSettings.listenerRatePer10Min))
+    }
+    var minWithdrawalInput by remember(liveSettings.minWithdrawalAmount) { mutableStateOf(liveSettings.minWithdrawalAmount.toString()) }
+    var bannerEnabled by remember(liveSettings.bannerEnabled) { mutableStateOf(liveSettings.bannerEnabled) }
+    var bannerText by remember(liveSettings.bannerText) { mutableStateOf(liveSettings.bannerText) }
+    var isRewardsClaimEnabled by remember(liveSettings.isRewardsClaimEnabled) { mutableStateOf(liveSettings.isRewardsClaimEnabled) }
+    var isGupShupGamesEnabled by remember(liveSettings.isGupShupGamesEnabled) { mutableStateOf(liveSettings.isGupShupGamesEnabled) }
+    var isPublishing by remember { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.5.dp, Color(0xFF00897B).copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_live_cloud_control_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = Color(0xFF00897B).copy(alpha = 0.15f),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("☁️", fontSize = 22.sp)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "☁️ Live Cloud Control",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00695C)
+                    )
+                    Text(
+                        text = "Instant Updates • Zero APK Re-Download Needed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (bannerEnabled) Color(0xFF0E7C61).copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = "Live Sync ⚡",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (bannerEnabled) Color(0xFF0E7C61) else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Section 1: Dynamic Reward & Target Numbers
+            Text(
+                text = "💰 Dynamic Reward & Target Numbers",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = postLikeTargetInput,
+                    onValueChange = { postLikeTargetInput = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Post Like Target") },
+                    placeholder = { Text("500") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("input_post_like_target")
+                )
+                OutlinedTextField(
+                    value = postRewardAmountInput,
+                    onValueChange = { postRewardAmountInput = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Post Reward (₹)") },
+                    placeholder = { Text("51") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("input_post_reward_amount")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = listenerRateInput,
+                    onValueChange = { listenerRateInput = it },
+                    label = { Text("Talk Rate/10m (₹)") },
+                    placeholder = { Text("0.50") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("input_listener_rate_10min")
+                )
+                OutlinedTextField(
+                    value = minWithdrawalInput,
+                    onValueChange = { minWithdrawalInput = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Min Withdrawal (₹)") },
+                    placeholder = { Text("51") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("input_min_withdrawal_amount")
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Section 2: Live Announcement / Offer Banner
+            Text(
+                text = "📢 Live Announcement / Offer Banner",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Show Live Banner to All Users", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text("App ke top par marquee/notice bar live ho jayega", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Switch(
+                        checked = bannerEnabled,
+                        onCheckedChange = { bannerEnabled = it },
+                        modifier = Modifier.testTag("switch_banner_enabled")
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = bannerText,
+                onValueChange = { bannerText = it },
+                label = { Text("Banner Message / Festive Offer Text") },
+                placeholder = { Text("e.g. 🎉 Diwali Special: Dil Ki Baat par paayein 2x Rewards!") },
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("input_banner_text")
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Section 3: Live Feature Toggles
+            Text(
+                text = "🎛️ Live Feature Toggles",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Allow UPI Reward Claims", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text("Turn off to temporarily pause user payout requests", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                        Switch(
+                            checked = isRewardsClaimEnabled,
+                            onCheckedChange = { isRewardsClaimEnabled = it },
+                            modifier = Modifier.testTag("switch_rewards_claim_enabled")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Enable GupShup Live Games", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text("Turn off to hide Quiz, Antakshari, Tambola bar in rooms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                        Switch(
+                            checked = isGupShupGamesEnabled,
+                            onCheckedChange = { isGupShupGamesEnabled = it },
+                            modifier = Modifier.testTag("switch_gupshup_games_enabled")
+                        )
+                    }
+                }
+            }
+
+            // Publish Button
+            Button(
+                onClick = {
+                    isPublishing = true
+                    val parsedTarget = postLikeTargetInput.trim().toIntOrNull()?.coerceAtLeast(1) ?: 500
+                    val parsedReward = postRewardAmountInput.trim().toIntOrNull()?.coerceAtLeast(1) ?: 51
+                    val parsedRate = listenerRateInput.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.50
+                    val parsedMinWithdrawal = minWithdrawalInput.trim().toIntOrNull()?.coerceAtLeast(1) ?: 51
+                    val newSettings = LiveSettings(
+                        postLikeTarget = parsedTarget,
+                        postRewardAmount = parsedReward,
+                        listenerRatePer10Min = parsedRate,
+                        minWithdrawalAmount = parsedMinWithdrawal,
+                        bannerEnabled = bannerEnabled,
+                        bannerText = bannerText.trim(),
+                        isRewardsClaimEnabled = isRewardsClaimEnabled,
+                        isGupShupGamesEnabled = isGupShupGamesEnabled
+                    )
+                    onPublish(newSettings)
+                    isPublishing = false
+                },
+                enabled = !isPublishing,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF00695C)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("publish_live_cloud_settings_button")
+            ) {
+                if (isPublishing) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Publishing...")
+                } else {
+                    Text(
+                        text = "🚀 Publish Live to All Users",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun AdminGlobalNoticeCard(

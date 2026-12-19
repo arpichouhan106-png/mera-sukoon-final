@@ -215,42 +215,6 @@ fun DilKiBaatComposerDialog(
                             color = if (confessionText.isBlank()) Color.White.copy(alpha = 0.65f) else Color.White,
                             modifier = Modifier.padding(vertical = 6.dp)
                         )
-
-                        selectedMusic?.let { music ->
-                            if (music.showLyrics && !music.lyricsText.isNullOrBlank()) {
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.36f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = music.lyricsText,
-                                        style = MusicLyricFontStyle.fromId(music.fontStyle).toTextStyle(13f),
-                                        color = Color.White.copy(alpha = 0.94f),
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.Black.copy(alpha = 0.35f))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                AlbumCoverArt(coverUrl = music.coverUrl, size = 24.dp)
-                                Text(
-                                    text = "${music.title} • ${music.artist}",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -499,7 +463,7 @@ fun DilKiBaatComposerDialog(
 }
 
 @Composable
-private fun StudioSectionLabel(title: String) {
+fun StudioSectionLabel(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,

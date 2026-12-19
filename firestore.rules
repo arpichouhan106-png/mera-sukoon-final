@@ -663,6 +663,7 @@ service cloud.firestore {
              (!('allowedOwnerUids' in data) || (data.allowedOwnerUids is list && data.allowedOwnerUids.size() <= 400)) &&
              data.viewerIds is list && data.viewerIds.size() <= 500 &&
              (!('likes' in data) || (data.likes is list && data.likes.size() <= 1000)) &&
+             (!('mentionedUserIds' in data) || (data.mentionedUserIds is list && data.mentionedUserIds.size() <= 30)) &&
              data.createdAtMs is int && data.createdAtMs > 0 &&
              data.expiresAtMs is int && data.expiresAtMs > data.createdAtMs &&
              data.expiresAtMs <= data.createdAtMs + 86460000 &&
@@ -685,7 +686,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'mentionedUserIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&
@@ -833,7 +834,7 @@ service cloud.firestore {
                        isOwnerOfProfile(incoming().senderUid) &&
                        incoming().senderUid != userId &&
                        incoming().senderName is string && incoming().senderName.size() <= 60 &&
-                       incoming().type in ['STORY_LIKE', 'FOLLOW_REQUEST', 'POST_LIKE', 'NEW_FOLLOWER', 'UNFOLLOWED'] &&
+                       incoming().type in ['STORY_LIKE', 'STORY_MENTION', 'FOLLOW_REQUEST', 'POST_LIKE', 'NEW_FOLLOWER', 'UNFOLLOWED'] &&
                        incoming().title is string && incoming().title.size() <= 100 &&
                        incoming().body is string && incoming().body.size() <= 300 &&
                        incoming().isRead == false &&
@@ -922,11 +923,25 @@ service cloud.firestore {
 
     // 13. Global App Config & Owner Announcement Banner
     match /app_config/{docId} {
-      allow get, list: if isSignedIn() && isValidId(docId);
+      allow get, list: if isValidId(docId);
 
       allow create, update: if isAdmin() &&
                                isValidId(docId) &&
                                (
+                                 (
+                                   docId == 'live_settings' &&
+                                   incoming().keys().hasOnly(['postLikeTarget', 'postRewardAmount', 'listenerRatePer10Min', 'minWithdrawalAmount', 'bannerEnabled', 'bannerText', 'isRewardsClaimEnabled', 'isGupShupGamesEnabled', 'updatedBy', 'updatedAt']) &&
+                                   (!('postLikeTarget' in incoming()) || (incoming().postLikeTarget is int && incoming().postLikeTarget >= 1)) &&
+                                   (!('postRewardAmount' in incoming()) || (incoming().postRewardAmount is int && incoming().postRewardAmount >= 1)) &&
+                                   (!('listenerRatePer10Min' in incoming()) || (incoming().listenerRatePer10Min is number && incoming().listenerRatePer10Min >= 0)) &&
+                                   (!('minWithdrawalAmount' in incoming()) || (incoming().minWithdrawalAmount is int && incoming().minWithdrawalAmount >= 1)) &&
+                                   (!('bannerEnabled' in incoming()) || incoming().bannerEnabled is bool) &&
+                                   (!('bannerText' in incoming()) || (incoming().bannerText is string && incoming().bannerText.size() <= 500)) &&
+                                   (!('isRewardsClaimEnabled' in incoming()) || incoming().isRewardsClaimEnabled is bool) &&
+                                   (!('isGupShupGamesEnabled' in incoming()) || incoming().isGupShupGamesEnabled is bool) &&
+                                   (!('updatedBy' in incoming()) || (incoming().updatedBy is string && incoming().updatedBy.size() <= 120)) &&
+                                   (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time))
+                                 ) ||
                                  (
                                    docId == 'rewards' &&
                                    incoming().keys().hasOnly(['likeGoalPerPost', 'postRewardRs', 'talkRatePerMinRs', 'minWithdrawalRs', 'freeIntroMinutes', 'updatedAt']) &&
@@ -946,7 +961,7 @@ service cloud.firestore {
                                    (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time))
                                  ) ||
                                  (
-                                   docId != 'rewards' && docId != 'host_profile' &&
+                                   docId != 'rewards' && docId != 'host_profile' && docId != 'live_settings' &&
                                    incoming().keys().hasAll(['message', 'isActive', 'updatedAt']) &&
                                    incoming().keys().hasOnly(['message', 'isActive', 'updatedBy', 'updatedAt']) &&
                                    incoming().message is string && incoming().message.size() <= 500 &&

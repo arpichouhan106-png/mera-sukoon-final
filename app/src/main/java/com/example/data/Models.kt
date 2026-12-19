@@ -41,6 +41,22 @@ data class RewardsConfig(
     val freeIntroMinutes: Long = DEFAULT_FREE_INTRO_MINUTES
 )
 
+@Keep
+@IgnoreExtraProperties
+data class LiveSettings(
+    val postLikeTarget: Int = 500,
+    val postRewardAmount: Int = 51,
+    val listenerRatePer10Min: Double = 0.50,
+    val minWithdrawalAmount: Int = 51,
+    val bannerEnabled: Boolean = false,
+    val bannerText: String = "",
+    val isRewardsClaimEnabled: Boolean = true,
+    val isGupShupGamesEnabled: Boolean = true,
+    @ServerTimestamp
+    val updatedAt: Timestamp? = null,
+    val updatedBy: String = ""
+)
+
 val LISTENER_MOOD_TOPICS = listOf(
     "❤️ Love & Romance",
     "😂 Comedy & Fun",
@@ -388,6 +404,7 @@ data class StoryItem(
     val allowedOwnerUids: List<String> = emptyList(),
     val viewerIds: List<String> = emptyList(),
     val likes: List<String> = emptyList(),
+    val mentionedUserIds: List<String> = emptyList(),
     val createdAtMs: Long = 0L,
     val expiresAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null

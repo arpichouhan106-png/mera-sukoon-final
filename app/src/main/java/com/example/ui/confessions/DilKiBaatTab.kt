@@ -6,12 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -49,6 +53,8 @@ fun DilKiBaatTab(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val confessionsState by viewModel.confessions.collectAsState()
+    val privateChatsState by viewModel.privateChats.collectAsState()
+    val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
 
     val wallAudioPlayer = remember { StoryAudioPlayerController(context) }
     var isLifecycleActive by remember { mutableStateOf(true) }
@@ -73,6 +79,7 @@ fun DilKiBaatTab(
     }
 
     var showComposer by remember { mutableStateOf(false) }
+    var showShareSheetForPost by remember { mutableStateOf<DilKiBaatPost?>(null) }
     var rewardAdTitle by remember { mutableStateOf("") }
     var rewardAutoComplete by remember { mutableStateOf(false) }
     var pendingRewardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -347,6 +354,7 @@ fun DilKiBaatTab(
                                     isWallMuted = isWallMuted,
                                     onToggleMute = { isWallMuted = !isWallMuted },
                                     onToggleReaction = { type -> viewModel.toggleConfessionReaction(post, type) },
+                                    onShareClick = { showShareSheetForPost = post },
                                     onGoldHighlightClick = {
                                         rewardAdTitle = "Watch 1 Ad to Highlight Your Post in Gold for 2 Hours"
                                         rewardAutoComplete = false
@@ -367,6 +375,127 @@ fun DilKiBaatTab(
             }
         }
     }
+
+    showShareSheetForPost?.let { post ->
+        val shareText = buildString {
+            append("✨ Dil Ki Baat (${post.displayAlias.ifBlank { "Ek Anjaan Saathi" }}):\n")
+            append("\"${post.text}\"\n\n")
+            append("Mera Sukoon par aur dil ki baatein padhein 👇\n")
+            append("https://github.com/arpichouhan106-png/mera-sukoon-final/releases/latest/download/Mera-Sukoon.apk")
+        }
+        AlertDialog(
+            onDismissRequest = { showShareSheetForPost = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text("📤 Share Dil Ki Baat", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Apne dost ko Mera Sukoon chat mein bhejein ya external apps par share karein.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            showShareSheetForPost = null
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Dil Ki Baat"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("confession_share_external_button")
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("WhatsApp / Instagram / Share Externally", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    HorizontalDivider()
+                    Text(
+                        text = "Send Inside Mera Sukoon Chat",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (acceptedChats.isEmpty()) {
+                        Text(
+                            text = "Abhi koi connected friend chat nahi hai. Friends se judne ke baad yahan directly bhej sakte hain.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            acceptedChats.take(20).forEach { chat ->
+                                val isU1 = chat.user1Id == viewModel.currentUserId
+                                val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
+                                val friendUniqueId = if (isU1) chat.user2UniqueId else chat.user1UniqueId
+                                Surface(
+                                    onClick = {
+                                        showShareSheetForPost = null
+                                        viewModel.sendPrivateMessage(
+                                            chatId = chat.id,
+                                            participantIds = chat.participantIds,
+                                            text = "✨ Dil Ki Baat:\n\"${post.text}\"",
+                                            onSent = {
+                                                viewModel.showStatusBanner("Dil Ki Baat $friendName ko bhej di gayi! 📤")
+                                            }
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("confession_send_friend_${chat.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(friendName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                            if (friendUniqueId.isNotBlank()) {
+                                                Text(friendUniqueId, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                        Text("Send ➔", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShareSheetForPost = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -376,6 +505,7 @@ private fun ConfessionCard(
     isWallMuted: Boolean,
     onToggleMute: () -> Unit,
     onToggleReaction: (String) -> Unit,
+    onShareClick: () -> Unit = {},
     onGoldHighlightClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -532,7 +662,7 @@ private fun ConfessionCard(
                     }
                 }
 
-                // Center Content: Confession Text & Optional Lyrics
+                 // Center Content: Confession Text Only
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -546,26 +676,9 @@ private fun ConfessionCard(
                         color = Color.White,
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    if (post.musicShowLyrics && !post.musicLyricsText.isNullOrBlank()) {
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.30f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = post.musicLyricsText,
-                                style = MusicLyricFontStyle.fromId(post.musicFontStyle).toTextStyle(14f),
-                                color = Color.White.copy(alpha = 0.95f),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
-                        }
-                    }
                 }
 
-                // Bottom Footer: Reactions & Gold Pin (no song bar / cover strip)
+                // Bottom Footer: Reactions, Share & Gold Pin
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -596,16 +709,26 @@ private fun ConfessionCard(
                             )
                         }
 
-                        if (isAuthor && !isGold) {
-                            TextButton(
-                                onClick = onGoldHighlightClick,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("gold_highlight_button_${post.id}")
-                            ) {
-                                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFD54F), modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Gold Pin (2h)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFE082))
-                            }
+                        TextButton(
+                            onClick = onShareClick,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("confession_share_button_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Dil Ki Baat",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Share",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                         }
                     }
                 }

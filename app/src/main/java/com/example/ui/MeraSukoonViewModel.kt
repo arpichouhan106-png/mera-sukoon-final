@@ -18,6 +18,8 @@ import com.example.data.HostChatMessage
 import com.example.data.HostChatThread
 import com.example.data.LISTENER_MOOD_TOPICS
 import com.example.data.LiveListenerRequest
+import com.example.data.DEFAULT_FREE_INTRO_MINUTES
+import com.example.data.LiveSettings
 import com.example.data.MIN_REWARD_WITHDRAWAL_RS
 import com.example.data.RewardsConfig
 import com.example.data.MeraSukoonRepository
@@ -271,17 +273,32 @@ class MeraSukoonViewModel(
                 initialValue = emptyList()
             )
 
-    val rewardsConfig: StateFlow<RewardsConfig> =
-        repository.observeRewardsConfig()
+    val liveSettings: StateFlow<LiveSettings> =
+        repository.observeLiveSettings()
             .catch { error ->
                 if (error is CancellationException) throw error
-                emit(RewardsConfig())
+                emit(LiveSettings())
             }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = RewardsConfig()
+                initialValue = LiveSettings()
             )
+
+    val rewardsConfig: StateFlow<RewardsConfig> =
+        liveSettings.map { ls ->
+            RewardsConfig(
+                likeGoalPerPost = ls.postLikeTarget.toLong(),
+                postRewardRs = ls.postRewardAmount.toDouble(),
+                talkRatePerMinRs = ls.listenerRatePer10Min / 10.0,
+                minWithdrawalRs = ls.minWithdrawalAmount.toLong(),
+                freeIntroMinutes = DEFAULT_FREE_INTRO_MINUTES
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = RewardsConfig()
+        )
 
     val officialHostPhotoBase64: StateFlow<String?> =
         repository.observeOfficialHostPhotoBase64()
@@ -404,16 +421,29 @@ class MeraSukoonViewModel(
         initialValue = emptySet()
     )
 
-    val globalNotice: StateFlow<GlobalNotice?> = repository.observeGlobalNotice()
-        .catch { err ->
-            if (err is CancellationException) throw err
-            emit(null)
+    val globalNotice: StateFlow<GlobalNotice?> = combine(
+        repository.observeGlobalNotice(),
+        liveSettings
+    ) { repoNotice, ls ->
+        if (ls.bannerEnabled && ls.bannerText.isNotBlank()) {
+            GlobalNotice(
+                id = "live_settings_banner",
+                message = ls.bannerText,
+                isActive = true,
+                updatedBy = ls.updatedBy,
+                updatedAt = ls.updatedAt
+            )
+        } else {
+            repoNotice
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = null
-        )
+    }.catch { err ->
+        if (err is CancellationException) throw err
+        emit(null)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = null
+    )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val ownerEscalations: StateFlow<List<OwnerEscalationNotification>> = myPublicProfile
@@ -1880,6 +1910,24 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun updateLiveSettings(settings: LiveSettings, onDone: (Boolean) -> Unit = {}) {
+        if (!isOwner) {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.updateLiveSettings(settings)
+                .onSuccess {
+                    _statusBannerMessage.value = "☁️ Live settings published instantly to all users!"
+                    onDone(true)
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Failed to publish live settings."
+                    onDone(false)
+                }
+        }
+    }
+
     fun escalateListenerChatToOwner(
         listenerProfile: UserPublicProfile?,
         userMessagePreview: String,
@@ -2089,6 +2137,7 @@ class MeraSukoonViewModel(
         caption: String,
         bgStyleIndex: Long = 0L,
         visibility: String = "EVERYONE",
+        mentionedUserIds: List<String> = emptyList(),
         bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
@@ -2131,7 +2180,8 @@ class MeraSukoonViewModel(
                 bgStyleIndex = bgStyleIndex,
                 visibility = visibility,
                 allowedViewerIds = allowedIds,
-                allowedOwnerUids = allowedOwnerUids
+                allowedOwnerUids = allowedOwnerUids,
+                mentionedUserIds = mentionedUserIds
             ).onSuccess {
                 repository.incrementDailyStoryOrPostCount(priv)
                 _statusBannerMessage.value = when (storyType) {

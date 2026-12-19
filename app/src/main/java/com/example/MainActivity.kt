@@ -99,6 +99,8 @@ import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.launch
 
 private const val TAG = "AppCheckInit"
@@ -156,6 +158,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 class MainActivity : ComponentActivity() {
     private var showSplash by mutableStateOf(true)
     private var pendingDeepLink by mutableStateOf<NotificationDeepLink?>(null)
+    private var incomingSharedMedia by mutableStateOf<Pair<String, Uri>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,6 +167,13 @@ class MainActivity : ComponentActivity() {
         // Always start with the Animated Splash Screen on launch; only skip if recreating for a config change
         if (savedInstanceState?.getBoolean(KEY_SPLASH_COMPLETED) == true) {
             showSplash = false
+        }
+
+        if (savedInstanceState == null) {
+            parseIncomingSharedMedia(this, intent)?.let { shared ->
+                incomingSharedMedia = shared
+                showSplash = false
+            }
         }
 
         pendingDeepLink = SukoonNotificationHelper.parseDeepLink(intent)
@@ -214,7 +224,9 @@ class MainActivity : ComponentActivity() {
                                 themePrefs.setAppLanguage(lang)
                             },
                             pendingDeepLink = pendingDeepLink,
-                            onConsumeDeepLink = { pendingDeepLink = null }
+                            onConsumeDeepLink = { pendingDeepLink = null },
+                            incomingSharedMedia = incomingSharedMedia,
+                            onConsumeIncomingSharedMedia = { incomingSharedMedia = null }
                         )
                     }
                 }
@@ -225,6 +237,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        parseIncomingSharedMedia(this, intent)?.let { shared ->
+            showSplash = false
+            incomingSharedMedia = shared
+        }
         val link = SukoonNotificationHelper.parseDeepLink(intent)
         if (link != null) {
             showSplash = false
@@ -255,7 +271,9 @@ fun AppContent(
     appLanguage: String,
     onSelectLanguage: (String) -> Unit,
     pendingDeepLink: NotificationDeepLink?,
-    onConsumeDeepLink: () -> Unit
+    onConsumeDeepLink: () -> Unit,
+    incomingSharedMedia: Pair<String, Uri>? = null,
+    onConsumeIncomingSharedMedia: () -> Unit = {}
 ) {
     val auth = remember { runCatching { Firebase.auth }.getOrNull() }
     val currentUser by (auth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null))
@@ -354,6 +372,8 @@ fun AppContent(
                     onLanguageSelectionCompleted = { requireLanguageSelection = false },
                     pendingDeepLink = pendingDeepLink,
                     onConsumeDeepLink = onConsumeDeepLink,
+                    incomingSharedMedia = incomingSharedMedia,
+                    onConsumeIncomingSharedMedia = onConsumeIncomingSharedMedia,
                     onSwitchActiveProfile = { targetAccount ->
                         val targetUid = targetAccount.uid.ifBlank { user.uid }
                         savedAccountsStore.clearExplicitLogoutFlag()
@@ -438,6 +458,8 @@ private fun AuthenticatedApp(
     onLanguageSelectionCompleted: () -> Unit = {},
     pendingDeepLink: NotificationDeepLink?,
     onConsumeDeepLink: () -> Unit,
+    incomingSharedMedia: Pair<String, Uri>? = null,
+    onConsumeIncomingSharedMedia: () -> Unit = {},
     onSwitchActiveProfile: (SavedAccount) -> Unit,
     onGoogleAccountSelected: (String) -> Unit,
     onStartAddAnotherAccount: () -> Unit,
@@ -783,6 +805,8 @@ private fun AuthenticatedApp(
                 onSelectLanguage = onSelectLanguage,
                 requestedTab = requestedHomeTab,
                 onRequestedTabConsumed = { requestedHomeTab = null },
+                incomingSharedMedia = incomingSharedMedia,
+                onConsumeIncomingSharedMedia = onConsumeIncomingSharedMedia,
                 onOpenChatRoom = { roomId, roomTitle ->
                     val encodedTitle = Uri.encode(roomTitle)
                     navController.navigate("chat_room/$roomId/$encodedTitle")
@@ -879,10 +903,6 @@ private fun AuthenticatedApp(
                 onWithdrawToUpi = { upi ->
                     viewModel.withdrawToUpi(upi)
                 },
-                onlineVisibilityEnabled = themePrefs.onlineVisibilityEnabled.collectAsState().value,
-                onToggleOnlineVisibility = { enabled ->
-                    viewModel.toggleOnlineVisibility(enabled)
-                },
                 onAcceptFollowerRequest = { item ->
                     item.request?.let { viewModel.acceptFollowRequest(it) }
                 },
@@ -934,6 +954,7 @@ private fun AuthenticatedApp(
                         caption = request.caption,
                         bgStyleIndex = request.bgStyleIndex,
                         visibility = request.visibility,
+                        mentionedUserIds = request.mentionedUserIds,
                         bypassDailyQuota = bypassQuota,
                         onNeedRewardAd = onNeedAd,
                         onPosted = onDone
@@ -975,6 +996,7 @@ private fun AuthenticatedApp(
             val paidTalkMinutes by viewModel.paidTalkMinutes.collectAsStateWithLifecycle()
             val estimatedRewardBalanceDouble by viewModel.estimatedRewardBalanceDouble.collectAsStateWithLifecycle()
             val rewardsConfig by viewModel.rewardsConfig.collectAsStateWithLifecycle()
+            val liveSettings by viewModel.liveSettings.collectAsStateWithLifecycle()
             val myRewardClaims by viewModel.myRewardClaims.collectAsStateWithLifecycle()
             EarningsWalletScreen(
                 profile = myProfile,
@@ -984,6 +1006,7 @@ private fun AuthenticatedApp(
                 paidTalkMinutes = paidTalkMinutes,
                 estimatedRewardBalanceDouble = estimatedRewardBalanceDouble,
                 rewardsConfig = rewardsConfig,
+                liveSettings = liveSettings,
                 myRewardClaims = myRewardClaims,
                 onSaveUpiId = { upi -> viewModel.saveUpiId(upi) },
                 onWithdrawToUpi = { upi -> viewModel.withdrawToUpi(upi) },
@@ -1004,6 +1027,10 @@ private fun AuthenticatedApp(
                 onToggleTheme = onToggleTheme,
                 notificationsEnabled = notificationsEnabled,
                 onToggleNotifications = onToggleNotifications,
+                onlineVisibilityEnabled = themePrefs.onlineVisibilityEnabled.collectAsState().value,
+                onToggleOnlineVisibility = { enabled ->
+                    viewModel.toggleOnlineVisibility(enabled)
+                },
                 appLanguage = appLanguage,
                 isDeletingAccount = isDeletingAccount,
                 onOpenAccountsCenter = {
@@ -1330,3 +1357,50 @@ private fun buildFollowConnections(
     val following = (acceptedList + pendingOutgoing).distinctBy { it.userId }
     return followers to following
 }
+
+private fun parseIncomingSharedMedia(context: Context, intent: Intent?): Pair<String, Uri>? {
+    if (intent == null || intent.action != Intent.ACTION_SEND) return null
+    val mime = intent.type.orEmpty().lowercase()
+    val mediaType = when {
+        mime.startsWith("image/") -> "PHOTO"
+        mime.startsWith("video/") -> "VIDEO"
+        else -> return null
+    }
+    val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    }
+    if (streamUri == null) return null
+
+    return try {
+        val ext = when {
+            mime.contains("png") -> "png"
+            mime.contains("webp") -> "webp"
+            mime.startsWith("video/") -> "mp4"
+            else -> "jpg"
+        }
+        val dir = File(context.cacheDir, "incoming_share").apply { mkdirs() }
+        // Clean old incoming files older than 24h so cache stays bounded
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        dir.listFiles()?.forEach { f -> if (f.lastModified() < cutoff) f.delete() }
+        val target = File(dir, "shared_${System.currentTimeMillis()}.$ext")
+        val copied = context.contentResolver.openInputStream(streamUri)?.use { input ->
+            FileOutputStream(target).use { output ->
+                input.copyTo(output)
+            }
+            true
+        } == true
+        if (copied && target.length() > 0L) {
+            mediaType to Uri.fromFile(target)
+        } else {
+            target.delete()
+            null
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to copy incoming shared media", e)
+        null
+    }
+}
+

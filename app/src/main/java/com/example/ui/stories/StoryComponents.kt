@@ -115,12 +115,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import android.content.Intent
+import android.graphics.Bitmap
+import android.util.Base64
 import androidx.compose.material.icons.filled.HeadsetMic
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
+import com.example.data.PrivateChat
 import com.example.data.ProfanityFilter
 import com.example.data.StoryItem
 import com.example.data.UserPublicProfile
@@ -131,6 +137,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.decodeBase64Bitmap
 import com.example.ui.profile.FullHdDpViewerDialog
 import com.google.firebase.firestore.FirebaseFirestore
+import java.io.FileOutputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -469,6 +476,8 @@ fun StoriesBar(
 @Composable
 fun StoryCreatorDialog(
     remainingPostsToday: Int,
+    initialEditorMedia: Pair<String, Uri>? = null,
+    availableFriends: List<Pair<String, String>> = emptyList(),
     onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
     @Suppress("UNUSED_PARAMETER")
     onPostTextStory: (caption: String, bgIndex: Long, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
@@ -480,11 +489,11 @@ fun StoryCreatorDialog(
 ) {
     val context = LocalContext.current
 
-    var storyMode by remember { mutableStateOf("PHOTO") } // "PHOTO", "VIDEO"
+    var storyMode by remember { mutableStateOf(initialEditorMedia?.first ?: "PHOTO") } // "PHOTO", "VIDEO"
     var isPublishing by remember { mutableStateOf(false) }
     var visibility by remember { mutableStateOf("EVERYONE") } // "EVERYONE" or "FOLLOWERS"
 
-    var pendingEditorMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) } // "PHOTO"/"VIDEO" to Uri
+    var pendingEditorMedia by remember(initialEditorMedia) { mutableStateOf<Pair<String, Uri>?>(initialEditorMedia) } // "PHOTO"/"VIDEO" to Uri
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraAction by remember { mutableStateOf("PHOTO") } // "PHOTO" or "VIDEO"
     var pendingDirectPublishAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -637,6 +646,7 @@ fun StoryCreatorDialog(
             initialMode = editorPair.first,
             mediaUri = editorPair.second,
             initialVisibility = visibility,
+            availableFriends = availableFriends,
             isPublishing = isPublishing,
             onCancel = { pendingEditorMedia = null },
             onShare = { publishRequest ->
@@ -951,6 +961,10 @@ fun StoryViewerDialog(
     onAcceptFollowRequest: (ChatRequest, (String) -> Unit) -> Unit = { _, _ -> },
     onOpenAuthorChat: (UserPublicProfile) -> Unit = {},
     onOpenOfficialHostChat: () -> Unit = {},
+    acceptedChats: List<PrivateChat> = emptyList(),
+    onSendStoryToFriend: (PrivateChat, StoryItem) -> Unit = { _, _ -> },
+    onReshareStoryToMine: (StoryItem) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onRequireGoogleLogin: () -> Unit = {},
     onClose: () -> Unit
 ) {
@@ -982,6 +996,7 @@ fun StoryViewerDialog(
     var heartAnimationTrigger by remember { mutableLongStateOf(0L) }
     var showStoryAd by remember { mutableStateOf(false) }
     var showSongBottomSheet by remember(currentStory.id) { mutableStateOf(false) }
+    var showStoryShareSheet by remember(currentStory.id) { mutableStateOf(false) }
     var showAuthorProfileSheet by remember(currentStory.id) { mutableStateOf(false) }
     var showAuthorFullHdDp by remember(currentStory.authorId) { mutableStateOf(false) }
     var authorProfilePreview by remember(currentStory.authorId) { mutableStateOf<UserPublicProfile?>(null) }
@@ -996,7 +1011,7 @@ fun StoryViewerDialog(
     val focusManager = LocalFocusManager.current
     val isOwnStory = currentStory.authorId == currentUserId
     val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() ||
-        showViewersSheet || showStoryAd || showSongBottomSheet ||
+        showViewersSheet || showStoryAd || showSongBottomSheet || showStoryShareSheet ||
         showAuthorProfileSheet || showAuthorFullHdDp || isZoomed
 
     val hasMusic = !currentStory.musicUrl.isNullOrBlank() ||
@@ -1798,6 +1813,17 @@ fun StoryViewerDialog(
                         }
                     }
 
+                    IconButton(
+                        onClick = { showStoryShareSheet = true },
+                        modifier = Modifier.testTag("story_viewer_share_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share Story",
+                            tint = Color.White
+                        )
+                    }
+
                     IconButton(onClick = onClose, modifier = Modifier.testTag("close_story_viewer_button")) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -2181,6 +2207,262 @@ fun StoryViewerDialog(
                 }
             },
             onDismiss = { showAuthorProfileSheet = false }
+        )
+    }
+
+    if (showStoryShareSheet) {
+        val isMentionedMe = currentUserId in currentStory.mentionedUserIds
+        val shareLink = "https://github.com/arpichouhan106-png/mera-sukoon-final/releases/latest/download/Mera-Sukoon.apk"
+        val shareCaptionText = buildString {
+            if (currentStory.caption.isNotBlank()) {
+                append("\"${currentStory.caption}\"\n")
+            } else {
+                append("Mera Sukoon par yeh Story dekhein ✨\n")
+            }
+            append("Download Mera Sukoon App:\n$shareLink")
+        }
+
+        fun prepareShareableStoryMedia(): Pair<Uri, String>? {
+            return runCatching {
+                val shareDir = File(context.cacheDir, "shared_stories").apply { mkdirs() }
+                if (currentStory.storyType == "VIDEO" && resolvedVideoFile != null && resolvedVideoFile!!.exists()) {
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        resolvedVideoFile!!
+                    )
+                    uri to "video/*"
+                } else if (currentStory.storyType == "PHOTO" && !currentStory.imageBase64.isNullOrBlank()) {
+                    val raw = currentStory.imageBase64
+                    val bytes = Base64.decode(raw, Base64.DEFAULT)
+                    val outFile = File(shareDir, "story_${currentStory.id.ifBlank { "img" }}.jpg")
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        outFile
+                    )
+                    uri to "image/*"
+                } else null
+            }.getOrNull()
+        }
+
+        fun shareToWhatsAppStatus() {
+            val media = prepareShareableStoryMedia()
+            val intent = if (media != null) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = media.second
+                    putExtra(Intent.EXTRA_STREAM, media.first)
+                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    setPackage("com.whatsapp")
+                }
+            } else {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                    setPackage("com.whatsapp")
+                }
+            }
+            runCatching {
+                context.startActivity(intent)
+            }.onFailure {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = media?.second ?: "text/plain"
+                    if (media != null) {
+                        putExtra(Intent.EXTRA_STREAM, media.first)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                }
+                context.startActivity(Intent.createChooser(fallback, "Share Story to WhatsApp"))
+            }
+        }
+
+        fun shareToFacebookStory() {
+            val media = prepareShareableStoryMedia()
+            val fbIntent = if (media != null) {
+                Intent("com.facebook.stories.ADD_TO_STORY").apply {
+                    setDataAndType(media.first, media.second)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    setPackage("com.facebook.katana")
+                    putExtra("com.facebook.platform.extra.APPLICATION_ID", "merasukoon")
+                }
+            } else null
+            val startedFb = if (fbIntent != null && fbIntent.resolveActivity(context.packageManager) != null) {
+                runCatching { context.startActivity(fbIntent) }.isSuccess
+            } else false
+            if (!startedFb) {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = media?.second ?: "text/plain"
+                    if (media != null) {
+                        putExtra(Intent.EXTRA_STREAM, media.first)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                    setPackage("com.facebook.katana")
+                }
+                runCatching {
+                    context.startActivity(fallback)
+                }.onFailure {
+                    val chooser = Intent(Intent.ACTION_SEND).apply {
+                        type = media?.second ?: "text/plain"
+                        if (media != null) {
+                            putExtra(Intent.EXTRA_STREAM, media.first)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                    }
+                    context.startActivity(Intent.createChooser(chooser, "Share Story to Facebook"))
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showStoryShareSheet = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text("📤 Share Story", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!isOwnStory && !isGuestMode) {
+                        Button(
+                            onClick = {
+                                showStoryShareSheet = false
+                                onReshareStoryToMine(currentStory)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isMentionedMe) Color(0xFF0E7C61) else MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("story_reshare_to_mine_button")
+                        ) {
+                            Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isMentionedMe) "🔁 Add to My Story (Mentioned!)" else "🔁 Add to My Story",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showStoryShareSheet = false
+                            shareToWhatsAppStatus()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("story_share_whatsapp_button")
+                    ) {
+                        Text("💬 Share to WhatsApp Status", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showStoryShareSheet = false
+                            shareToFacebookStory()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("story_share_facebook_button")
+                    ) {
+                        Text("📘 Share to Facebook Story", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showStoryShareSheet = false
+                            val media = prepareShareableStoryMedia()
+                            val chooserIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = media?.second ?: "text/plain"
+                                if (media != null) {
+                                    putExtra(Intent.EXTRA_STREAM, media.first)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                            }
+                            context.startActivity(Intent.createChooser(chooserIntent, "Share Story"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("story_share_other_apps_button")
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Other Apps / Share Link", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    if (!isGuestMode) {
+                        HorizontalDivider()
+                        Text(
+                            text = "Send Story to Friend",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (acceptedChats.isEmpty()) {
+                            Text(
+                                text = "Abhi koi connected friend chat nahi hai.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        } else {
+                            acceptedChats.take(15).forEach { chat ->
+                                val isUser1 = chat.user1Id == currentUserId
+                                val friendName = (if (isUser1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
+                                Surface(
+                                    onClick = {
+                                        showStoryShareSheet = false
+                                        onSendStoryToFriend(chat, currentStory)
+                                        onShowMessage("Story $friendName ko bhej di gayi! 📤")
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("story_send_friend_${chat.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(friendName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                        Text("Send ➔", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStoryShareSheet = false }) {
+                    Text("Close")
+                }
+            }
         )
     }
 }

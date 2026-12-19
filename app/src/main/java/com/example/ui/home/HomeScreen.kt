@@ -1,6 +1,7 @@
 package com.example.ui.home
 
 import android.app.Activity
+import android.net.Uri
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -86,6 +87,8 @@ fun HomeScreen(
     onSelectLanguage: (String) -> Unit = {},
     requestedTab: Int? = null,
     onRequestedTabConsumed: () -> Unit = {},
+    incomingSharedMedia: Pair<String, Uri>? = null,
+    onConsumeIncomingSharedMedia: () -> Unit = {},
     onOpenChatRoom: (String, String) -> Unit,
     onOpenPrivateChat: (String, String, String, Long, String) -> Unit,
     onOpenAiChat: (String?) -> Unit,
@@ -214,7 +217,16 @@ fun HomeScreen(
 
     val activeStoriesState by viewModel.activeStories.collectAsState()
     var showStoryCreator by remember { mutableStateOf(false) }
+    var pendingIncomingMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var viewerInitialGroupIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(incomingSharedMedia) {
+        if (incomingSharedMedia != null) {
+            pendingIncomingMedia = incomingSharedMedia
+            showStoryCreator = true
+            onConsumeIncomingSharedMedia()
+        }
+    }
 
     // Name or Username/ID Search state
     var searchIdQuery by remember { mutableStateOf("") }
@@ -272,11 +284,28 @@ fun HomeScreen(
         groupStoriesByAuthor(visibleStories, viewModel.currentUserId)
     }
 
+    val acceptedChats = remember(privateChatsState, blockedIds, viewModel.currentUserId) {
+        (privateChatsState as? UiState.Success)?.data.orEmpty().filter { chat ->
+            val otherId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
+            otherId.isNotBlank() && otherId !in blockedIds
+        }
+    }
+    val availableMentionFriends = remember(acceptedChats, viewModel.currentUserId) {
+        acceptedChats.map { chat ->
+            val isU1 = chat.user1Id == viewModel.currentUserId
+            val friendId = if (isU1) chat.user2Id else chat.user1Id
+            val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
+            friendId to friendName
+        }.distinctBy { it.first }
+    }
+
     if (showStoryCreator) {
         @Suppress("UNUSED_VARIABLE")
         val privForQuota = (privateInfoState as? UiState.Success)?.data
         StoryCreatorDialog(
             remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
+            initialEditorMedia = pendingIncomingMedia,
+            availableFriends = availableMentionFriends,
             onPostPhotoStory = { b64, caption, visibility, bypassQuota, onNeedAd, onDone ->
                 viewModel.postPhotoStory(b64, caption, visibility, bypassQuota, onNeedAd, onDone)
             },
@@ -308,14 +337,21 @@ fun HomeScreen(
                     caption = request.caption,
                     bgStyleIndex = request.bgStyleIndex,
                     visibility = request.visibility,
+                    mentionedUserIds = request.mentionedUserIds,
                     bypassDailyQuota = bypassQuota,
                     onNeedRewardAd = onNeedAd,
-                    onPosted = onDone
+                    onPosted = {
+                        pendingIncomingMedia = null
+                        onDone()
+                    }
                 )
             },
             onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },
             onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
-            onDismiss = { showStoryCreator = false }
+            onDismiss = {
+                showStoryCreator = false
+                pendingIncomingMedia = null
+            }
         )
     }
 
@@ -369,6 +405,69 @@ fun HomeScreen(
                 viewerInitialGroupIndex = null
                 onOpenAiChat("Dil Se Sukoon")
             },
+            acceptedChats = acceptedChats,
+            onSendStoryToFriend = { chat, story ->
+                val captionPart = story.caption.takeIf { it.isNotBlank() }?.let { "\n\"$it\"" }.orEmpty()
+                val overlayPart = story.overlayText?.takeIf { it.isNotBlank() }?.let { "\n\"$it\"" }.orEmpty()
+                val shareMsg = "✨ Shared ${story.authorName}'s Story$overlayPart$captionPart"
+                viewModel.sendPrivateMessage(
+                    chatId = chat.id,
+                    participantIds = chat.participantIds,
+                    text = shareMsg,
+                    onSent = {
+                        viewModel.showStatusBanner("Story sent to ${if (chat.user1Id == viewModel.currentUserId) chat.user2Name else chat.user1Name} 💬")
+                    }
+                )
+            },
+            onReshareStoryToMine = { story ->
+                val hasInlineMedia = !story.imageBase64.isNullOrBlank() || !story.videoBase64.isNullOrBlank()
+                val resolvedType = when {
+                    story.storyType == "VIDEO" && !story.videoBase64.isNullOrBlank() -> "VIDEO"
+                    !story.imageBase64.isNullOrBlank() -> "PHOTO"
+                    else -> "TEXT"
+                }
+                val reshareCaption = buildString {
+                    if (story.caption.isNotBlank()) append(story.caption)
+                    if (story.authorName.isNotBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append("via @${story.authorUniqueId.removePrefix("#").ifBlank { story.authorName }}")
+                    }
+                }
+                viewModel.postRichStory(
+                    storyType = resolvedType,
+                    imageBase64 = if (resolvedType == "PHOTO") story.imageBase64 else null,
+                    videoBase64 = if (resolvedType == "VIDEO") story.videoBase64 else null,
+                    musicTitle = story.musicTitle,
+                    musicArtist = story.musicArtist,
+                    musicCoverUrl = story.musicCoverUrl,
+                    musicUrl = story.musicUrl,
+                    musicAudioBase64 = story.musicAudioBase64,
+                    musicStartMs = story.musicStartMs,
+                    musicDurationMs = story.musicDurationMs,
+                    musicShowLyrics = story.musicShowLyrics,
+                    musicLyricsText = story.musicLyricsText,
+                    musicFontStyle = story.musicFontStyle,
+                    overlayText = story.overlayText,
+                    overlayTextColor = story.overlayTextColor,
+                    overlayTextFont = story.overlayTextFont,
+                    overlayTextX = story.overlayTextX,
+                    overlayTextY = story.overlayTextY,
+                    caption = reshareCaption,
+                    bgStyleIndex = story.bgStyleIndex,
+                    visibility = "EVERYONE",
+                    bypassDailyQuota = true,
+                    onNeedRewardAd = {},
+                    onPosted = {
+                        viewerInitialGroupIndex = null
+                        if (story.storyType == "VIDEO" && !hasInlineMedia) {
+                            viewModel.showStatusBanner("Story added to your story! 🔁")
+                        } else {
+                            viewModel.showStatusBanner("Added to Your Story! 🔁")
+                        }
+                    }
+                )
+            },
+            onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
             onRequireGoogleLogin = {
                 viewerInitialGroupIndex = null
                 showGuestGoogleDialog = true

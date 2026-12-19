@@ -705,26 +705,29 @@ fun ChatRoomScreen(
             }
 
             // Expandable Real-Time Multiplayer Live Games bar (Quiz, Antakshari + Voice Mic, Tambola)
+            val liveSettings by viewModel.liveSettings.collectAsState()
             val myProfileState by viewModel.myPublicProfile.collectAsState()
             val currentPlayerName = (myProfileState as? UiState.Success)?.data?.publicDisplayName()?.takeIf { it.isNotBlank() } ?: "Dost"
-            GupShupGamesBar(
-                roomId = roomId,
-                currentUserId = viewModel.currentUserId,
-                currentUserName = currentPlayerName,
-                isGuestMode = viewModel.isGuestMode,
-                onShareToRoom = { shareText ->
-                    viewModel.sendRoomMessage(roomId, shareText)
-                },
-                onSendVoiceToRoom = { audioBase64, durationSec, effectTag ->
-                    viewModel.sendRoomVoiceMessage(
-                        roomId = roomId,
-                        audioBase64 = audioBase64,
-                        durationSec = durationSec,
-                        voiceEffectTag = effectTag
-                    )
-                },
-                onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
-            )
+            if (liveSettings.isGupShupGamesEnabled) {
+                GupShupGamesBar(
+                    roomId = roomId,
+                    currentUserId = viewModel.currentUserId,
+                    currentUserName = currentPlayerName,
+                    isGuestMode = viewModel.isGuestMode,
+                    onShareToRoom = { shareText ->
+                        viewModel.sendRoomMessage(roomId, shareText)
+                    },
+                    onSendVoiceToRoom = { audioBase64, durationSec, effectTag ->
+                        viewModel.sendRoomVoiceMessage(
+                            roomId = roomId,
+                            audioBase64 = audioBase64,
+                            durationSec = durationSec,
+                            voiceEffectTag = effectTag
+                        )
+                    },
+                    onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                )
+            }
 
             when (val state = roomMessagesState) {
                 is UiState.Loading -> {

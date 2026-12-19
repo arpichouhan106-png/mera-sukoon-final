@@ -35,6 +35,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusEvent
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -1182,6 +1186,7 @@ private fun LoginScreenContent(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CompleteProfileScreenContent(
     googleEmail: String,
@@ -1231,6 +1236,9 @@ private fun CompleteProfileScreenContent(
         )
     }
 
+    val scope = rememberCoroutineScope()
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+
     val isValidForm = fullName.trim().length >= 2 &&
         isValidNewAccountUsername(username) &&
         usernameAvailableStatus == true &&
@@ -1240,6 +1248,7 @@ private fun CompleteProfileScreenContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp)
             .statusBarsPadding()
@@ -1419,6 +1428,8 @@ private fun CompleteProfileScreenContent(
             },
             modifier = Modifier
                 .fillMaxWidth()
+                .bringIntoViewRequester(bringIntoViewRequester)
+                .onFocusEvent { if (it.isFocused) scope.launch { bringIntoViewRequester.bringIntoView() } }
                 .testTag("register_password_input")
         )
 
@@ -1478,8 +1489,6 @@ private fun CompleteProfileScreenContent(
             Text("Create Account & Start Chatting", fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
         TextButton(
             enabled = !isRegistering,
             onClick = onBack,
@@ -1487,6 +1496,8 @@ private fun CompleteProfileScreenContent(
         ) {
             Text("Cancel / Back to Welcome")
         }
+
+        Spacer(modifier = Modifier.height(36.dp))
     }
 }
 

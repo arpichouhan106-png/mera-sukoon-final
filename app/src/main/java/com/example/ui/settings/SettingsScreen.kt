@@ -135,6 +135,8 @@ fun SettingsScreen(
     onOpenProfile: (() -> Unit)? = null,
     hasActiveVipFrame: Boolean = false,
     onUnlockVipFrame: () -> Unit = {},
+    onlineVisibilityEnabled: Boolean = true,
+    onToggleOnlineVisibility: (Boolean) -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
     onBack: () -> Unit
@@ -579,6 +581,43 @@ fun SettingsScreen(
                                 checked = notificationsEnabled,
                                 onCheckedChange = { handleNotificationsToggle(it) },
                                 modifier = Modifier.testTag("settings_notifications_switch")
+                            )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
+
+                        // Online / Not Active Visibility Toggle
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_online_visibility_row")
+                                .clickable { onToggleOnlineVisibility(!onlineVisibilityEnabled) }
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (onlineVisibilityEnabled) "🟢 Online" else "⚪ Not Active",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (onlineVisibilityEnabled) "Dusre users aapko Online dekh sakte hain" else "Aapka online status dusron se chhupa hai",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            Switch(
+                                checked = onlineVisibilityEnabled,
+                                onCheckedChange = { onToggleOnlineVisibility(it) },
+                                modifier = Modifier.testTag("settings_online_visibility_switch")
                             )
                         }
 

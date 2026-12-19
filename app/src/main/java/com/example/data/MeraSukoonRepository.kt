@@ -11,6 +11,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -121,6 +122,7 @@ class MeraSukoonRepository(
     private val guestRewardClaims = MutableStateFlow<List<RewardClaim>>(emptyList())
     private val guestLiveRequests = MutableStateFlow<List<LiveListenerRequest>>(emptyList())
     private val guestGlobalNotice = MutableStateFlow<GlobalNotice?>(null)
+    private val guestLiveSettings = MutableStateFlow(LiveSettings())
     private val guestHostPhotoBase64 = MutableStateFlow<String?>(null)
     private val guestOwnerEscalations = MutableStateFlow<List<OwnerEscalationNotification>>(emptyList())
 
@@ -2970,7 +2972,8 @@ class MeraSukoonRepository(
         bgStyleIndex: Long,
         visibility: String,
         allowedViewerIds: List<String>,
-        allowedOwnerUids: List<String> = emptyList()
+        allowedOwnerUids: List<String> = emptyList(),
+        mentionedUserIds: List<String> = emptyList()
     ): Result<Unit> {
         val cleanType = when (storyType) {
             "PHOTO" -> "PHOTO"
@@ -3061,6 +3064,7 @@ class MeraSukoonRepository(
                 allowedViewerIds = cleanAllowed,
                 viewerIds = emptyList(),
                 likes = emptyList(),
+                mentionedUserIds = mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20),
                 createdAtMs = nowMs,
                 expiresAtMs = expiresAtMs,
                 createdAt = Timestamp.now()
@@ -3093,6 +3097,7 @@ class MeraSukoonRepository(
                 "allowedOwnerUids" to cleanAllowedOwners,
                 "viewerIds" to emptyList<String>(),
                 "likes" to emptyList<String>(),
+                "mentionedUserIds" to mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20),
                 "createdAtMs" to nowMs,
                 "expiresAtMs" to expiresAtMs,
                 "createdAt" to FieldValue.serverTimestamp()
@@ -3148,6 +3153,26 @@ class MeraSukoonRepository(
                             "chunkIndex" to idx,
                             "data" to chunkData,
                             "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            val cleanMentions = mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20)
+            cleanMentions.forEach { targetUid ->
+                runCatching {
+                    val notifRef = firestore.collection("notifications")
+                        .document(targetUid)
+                        .collection("items")
+                        .document()
+                    notifRef.set(
+                        mapOf(
+                            "type" to "STORY_MENTION",
+                            "senderUid" to uid,
+                            "senderName" to myProfile.publicDisplayName(),
+                            "title" to "${myProfile.publicDisplayName()} ne aapko Story mein @mention kiya!",
+                            "body" to "Story dekhein aur 🔁 Add to My Story se re-share karein.",
+                            "isRead" to false,
+                            "timestamp" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
@@ -5019,6 +5044,77 @@ class MeraSukoonRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeLiveSettings(): Flow<LiveSettings> {
+        if (isGuestMode || db == null) return guestLiveSettings
+        return requireDb().collection("app_config").document("live_settings")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) {
+                    LiveSettings()
+                } else {
+                    val postLikeTarget = (snap.getLong("postLikeTarget") ?: 500L).toInt().coerceAtLeast(1)
+                    val postRewardAmount = (snap.getLong("postRewardAmount") ?: 51L).toInt().coerceAtLeast(1)
+                    val listenerRate = (snap.getDouble("listenerRatePer10Min") ?: snap.getLong("listenerRatePer10Min")?.toDouble() ?: 0.50).coerceAtLeast(0.0)
+                    val minWithdrawal = (snap.getLong("minWithdrawalAmount") ?: 51L).toInt().coerceAtLeast(1)
+                    val bannerEnabled = snap.getBoolean("bannerEnabled") ?: false
+                    val bannerText = snap.getString("bannerText").orEmpty()
+                    val isRewardsClaimEnabled = snap.getBoolean("isRewardsClaimEnabled") ?: true
+                    val isGupShupGamesEnabled = snap.getBoolean("isGupShupGamesEnabled") ?: true
+                    val updatedAt = snap.getTimestamp("updatedAt")
+                    val updatedBy = snap.getString("updatedBy").orEmpty()
+                    LiveSettings(
+                        postLikeTarget = postLikeTarget,
+                        postRewardAmount = postRewardAmount,
+                        listenerRatePer10Min = listenerRate,
+                        minWithdrawalAmount = minWithdrawal,
+                        bannerEnabled = bannerEnabled,
+                        bannerText = bannerText,
+                        isRewardsClaimEnabled = isRewardsClaimEnabled,
+                        isGupShupGamesEnabled = isGupShupGamesEnabled,
+                        updatedAt = updatedAt,
+                        updatedBy = updatedBy
+                    )
+                }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(REPO_TAG, "observeLiveSettings warning: ${err.message}")
+                emit(LiveSettings())
+            }
+    }
+
+    suspend fun updateLiveSettings(settings: LiveSettings): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestLiveSettings.value = settings
+            return Result.success(Unit)
+        }
+        val path = "app_config/live_settings"
+        return try {
+            requireUserId()
+            val data = mapOf(
+                "postLikeTarget" to settings.postLikeTarget,
+                "postRewardAmount" to settings.postRewardAmount,
+                "listenerRatePer10Min" to settings.listenerRatePer10Min,
+                "minWithdrawalAmount" to settings.minWithdrawalAmount,
+                "bannerEnabled" to settings.bannerEnabled,
+                "bannerText" to settings.bannerText.take(500),
+                "isRewardsClaimEnabled" to settings.isRewardsClaimEnabled,
+                "isGupShupGamesEnabled" to settings.isGupShupGamesEnabled,
+                "updatedBy" to OWNER_EMAIL,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            requireDb().collection("app_config").document("live_settings")
+                .set(data, SetOptions.merge())
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

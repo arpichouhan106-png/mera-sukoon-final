@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DilKiBaatPost
+import com.example.data.LiveSettings
 import com.example.data.RewardClaim
 import com.example.data.RewardsConfig
 import com.example.data.UserPublicProfile
@@ -91,6 +92,7 @@ fun EarningsWalletScreen(
     paidTalkMinutes: Long,
     estimatedRewardBalanceDouble: Double,
     rewardsConfig: RewardsConfig,
+    liveSettings: LiveSettings = LiveSettings(),
     myRewardClaims: List<RewardClaim>,
     onSaveUpiId: (String) -> Unit,
     onWithdrawToUpi: (String) -> Unit,
@@ -136,7 +138,8 @@ fun EarningsWalletScreen(
     val hasQualityEligibility = (ratingCount > 0L && rating >= 4.0) || claimablePostCount > 0
     val hasMinBalance = estimatedRewardBalanceDouble + 1e-6 >= minWithdrawal.toDouble()
     val hasValidUpi = effectiveUpi.contains("@") && effectiveUpi.length >= 3
-    val canWithdraw = !isGuestMode && hasMinBalance && hasQualityEligibility && hasValidUpi
+    val isWithdrawalsEnabled = liveSettings.isRewardsClaimEnabled
+    val canWithdraw = !isGuestMode && hasMinBalance && hasQualityEligibility && hasValidUpi && isWithdrawalsEnabled
 
     val balanceProgress by animateFloatAsState(
         targetValue = (estimatedRewardBalanceDouble.toFloat() / minWithdrawal.toFloat()).coerceIn(0f, 1f),
@@ -151,7 +154,10 @@ fun EarningsWalletScreen(
     }
 
     if (showHindiRulesDialog) {
-        HindiRulesDialog(onDismiss = { showHindiRulesDialog = false })
+        HindiRulesDialog(
+            liveSettings = liveSettings,
+            onDismiss = { showHindiRulesDialog = false }
+        )
     }
 
     Scaffold(
@@ -266,7 +272,7 @@ fun EarningsWalletScreen(
                             iconTint = MaterialTheme.colorScheme.primary,
                             label = "Talking Minutes",
                             value = "$paidTalkMinutes Min",
-                            sub = "₹0.50 / 10 Min",
+                            sub = "₹${String.format(Locale.US, "%.2f", liveSettings.listenerRatePer10Min)} / 10 Min",
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stat_talking_minutes")
@@ -276,7 +282,7 @@ fun EarningsWalletScreen(
                             iconTint = Color(0xFFE65100),
                             label = "Like Game Coins",
                             value = "$likeGameCoins 🪙",
-                            sub = "500 = ₹${rewardsConfig.postRewardRs.toLong()}",
+                            sub = "${liveSettings.postLikeTarget} = ₹${liveSettings.postRewardAmount}",
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stat_like_game_coins")
@@ -484,6 +490,21 @@ fun EarningsWalletScreen(
                                     }
                                 }
 
+                                if (!isWithdrawalsEnabled) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "⚠️ UPI Withdrawals are temporarily paused by Admin. Please check back soon.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+
                                 Button(
                                     onClick = {
                                         if (isGuestMode) showGuestGoogleDialog = true
@@ -500,10 +521,10 @@ fun EarningsWalletScreen(
                                         .testTag("withdraw_upi_button")
                                 ) {
                                     Text(
-                                        text = if (canWithdraw) {
-                                            "Withdraw $formattedBalance to UPI"
-                                        } else {
-                                            "Withdraw to UPI (Min ₹$minWithdrawal)"
+                                        text = when {
+                                            !isWithdrawalsEnabled -> "⚠️ Withdrawals Temporarily Paused"
+                                            canWithdraw -> "Withdraw $formattedBalance to UPI"
+                                            else -> "Withdraw to UPI (Min ₹$minWithdrawal)"
                                         },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp
@@ -730,7 +751,10 @@ private fun PostCoinProgressCard(
 }
 
 @Composable
-private fun HindiRulesDialog(onDismiss: () -> Unit) {
+private fun HindiRulesDialog(
+    liveSettings: LiveSettings,
+    onDismiss: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -747,17 +771,17 @@ private fun HindiRulesDialog(onDismiss: () -> Unit) {
             ) {
                 RuleSection(
                     title = "1. Talking Minutes की कमाई:",
-                    body = "पहले 3 मिनट फ्री परिचय के बाद, अलग-अलग यूज़र्स से की गई बातचीत के मिनट जुड़ते रहेंगे और हर 10 मिनट पर ₹0.50 (5 पैसे प्रति मिनट) मिलेंगे (शर्त: 4.0★ या उससे ऊपर रेटिंग)।"
+                    body = "पहले 3 मिनट फ्री परिचय के बाद, अलग-अलग यूज़र्स से की गई बातचीत के मिनट जुड़ते रहेंगे और हर 10 मिनट पर ₹${String.format(Locale.US, "%.2f", liveSettings.listenerRatePer10Min)} मिलेंगे (शर्त: 4.0★ या उससे ऊपर रेटिंग)।"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RuleSection(
                     title = "2. Like Game Coins की कमाई:",
-                    body = "आपकी किसी भी नई Dil Ki Baat पोस्ट पर 500 असली Likes (500 Game Coins) पूरे होने पर सीधा ₹51 का इनाम मिलेगा (एक पोस्ट पर एक बार इनाम मिलने के बाद वह पोस्ट लॉक होकर ऐप में हमेशा लाइव रहेगी; दोबारा जीतने के लिए नई पोस्ट डालें)।"
+                    body = "आपकी किसी भी नई Dil Ki Baat पोस्ट पर ${liveSettings.postLikeTarget} असली Likes (${liveSettings.postLikeTarget} Game Coins) पूरे होने पर सीधा ₹${liveSettings.postRewardAmount} का इनाम मिलेगा (एक पोस्ट पर एक बार इनाम मिलने के बाद वह पोस्ट लॉक होकर ऐप में हमेशा लाइव रहेगी; दोबारा जीतने के लिए नई पोस्ट डालें)।"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RuleSection(
                     title = "3. पेमेंट निकालने का नियम:",
-                    body = "वॉलेट में ₹51 पूरे होते ही आप अपनी UPI ID डालकर पेमेंट रिक्वेस्ट भेज सकते हैं (1 Gmail = 1 असली अकाउंट, फ़र्ज़ी लाइक्स या कॉपी-पेस्ट मान्य नहीं)।"
+                    body = "वॉलेट में ₹${liveSettings.minWithdrawalAmount} पूरे होते ही आप अपनी UPI ID डालकर पेमेंट रिक्वेस्ट भेज सकते हैं (1 Gmail = 1 असली अकाउंट, फ़र्ज़ी लाइक्स या कॉपी-पेस्ट मान्य नहीं)।"
                 )
             }
         },

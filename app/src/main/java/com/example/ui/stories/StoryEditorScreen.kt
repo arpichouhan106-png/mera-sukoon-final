@@ -102,7 +102,8 @@ data class StoryPublishRequest(
     val overlayTextY: Double = 0.5,
     val caption: String = "",
     val bgStyleIndex: Long = 0L,
-    val visibility: String = "EVERYONE"
+    val visibility: String = "EVERYONE",
+    val mentionedUserIds: List<String> = emptyList()
 )
 
 @OptIn(UnstableApi::class)
@@ -111,6 +112,7 @@ fun StoryEditorDialog(
     initialMode: String, // "PHOTO" or "VIDEO"
     mediaUri: Uri,
     initialVisibility: String = "EVERYONE",
+    availableFriends: List<Pair<String, String>> = emptyList(),
     isPublishing: Boolean = false,
     onCancel: () -> Unit,
     onShare: (StoryPublishRequest) -> Unit,
@@ -123,6 +125,7 @@ fun StoryEditorDialog(
 
     var caption by remember { mutableStateOf("") }
     var visibility by remember { mutableStateOf(initialVisibility) }
+    var selectedMentionUids by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
 
@@ -499,6 +502,45 @@ fun StoryEditorDialog(
                                 .testTag("story_editor_caption_input")
                         )
 
+                        if (availableFriends.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "@Mention:",
+                                    color = Color(0xFF80CBC4),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                availableFriends.take(15).forEach { (friendUid, friendLabel) ->
+                                    val isMentioned = friendUid in selectedMentionUids
+                                    FilterChip(
+                                        selected = isMentioned,
+                                        onClick = {
+                                            selectedMentionUids = if (isMentioned) {
+                                                selectedMentionUids - friendUid
+                                            } else {
+                                                selectedMentionUids + friendUid
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "@$friendLabel",
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("story_mention_chip_$friendUid")
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -565,7 +607,8 @@ fun StoryEditorDialog(
                                                         overlayTextX = overlayXNorm.toDouble(),
                                                         overlayTextY = overlayYNorm.toDouble(),
                                                         caption = caption,
-                                                        visibility = visibility
+                                                        visibility = visibility,
+                                                        mentionedUserIds = selectedMentionUids
                                                     )
                                                 )
                                             }
@@ -605,7 +648,8 @@ fun StoryEditorDialog(
                                                         overlayTextX = overlayXNorm.toDouble(),
                                                         overlayTextY = overlayYNorm.toDouble(),
                                                         caption = caption,
-                                                        visibility = visibility
+                                                        visibility = visibility,
+                                                        mentionedUserIds = selectedMentionUids
                                                     )
                                                 )
                                             }
