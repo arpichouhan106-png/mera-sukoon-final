@@ -180,7 +180,7 @@ fun AdminControlScreen(
         nonOwnerUsers.count { it.listenerMode && !it.blockedByOwner }
     }
     val onlineListenersCount = remember(nonOwnerUsers) {
-        nonOwnerUsers.count { it.listenerMode && it.online && !it.blockedByOwner }
+        nonOwnerUsers.count { it.listenerMode && it.isCurrentlyOnline && !it.blockedByOwner }
     }
     val pendingPayoutsCount = remember(allClaims) {
         allClaims.count { it.status.equals("pending", ignoreCase = true) }
@@ -389,7 +389,7 @@ fun AdminControlScreen(
                     AdminOverviewCard(
                         title = "👥 Total Users",
                         value = "${nonOwnerUsers.size}",
-                        subLabel = "${nonOwnerUsers.count { it.online }} online",
+                        subLabel = "${nonOwnerUsers.count { it.isCurrentlyOnline }} online",
                         accent = Color(0xFF0E7C61),
                         modifier = Modifier
                             .weight(1f)
@@ -1518,8 +1518,8 @@ private fun AdminUserModerationCard(
                     avatarIndex = user.avatarIndex,
                     avatarBase64 = user.avatarBase64,
                     size = 44.dp,
-                    showOnlineDot = true,
-                    isOnline = user.online,
+                    showOnlineDot = user.showOnlineStatus,
+                    isOnline = user.effectiveIsOnline(),
                     isVip = user.hasActiveVipFrame()
                 )
                 Spacer(modifier = Modifier.width(10.dp))

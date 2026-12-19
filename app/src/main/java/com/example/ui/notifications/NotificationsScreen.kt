@@ -404,8 +404,8 @@ fun NotificationsScreen(
                                                     avatarIndex = senderProfile?.avatarIndex ?: req.requesterAvatarIndex,
                                                     avatarBase64 = senderProfile?.avatarBase64,
                                                     size = 46.dp,
-                                                    showOnlineDot = senderProfile != null,
-                                                    isOnline = senderProfile?.online == true,
+                                                    showOnlineDot = senderProfile?.showOnlineStatus == true,
+                                                    isOnline = senderProfile?.effectiveIsOnline() == true,
                                                     isVip = senderProfile?.hasActiveVipFrame() == true
                                                 )
                                                 Spacer(modifier = Modifier.width(12.dp))

@@ -255,7 +255,8 @@ fun PrivateChatScreen(
     var escalatedForKeyMs by remember(chatId) { mutableLongStateOf(-1L) }
     LaunchedEffect(
         isListenerSession,
-        friendProfile?.online,
+        friendProfile?.showOnlineStatus,
+        friendProfile?.isCurrentlyOnline,
         friendProfile?.listenerStatus,
         lastUserMsgMs,
         hasFriendRepliedAfter
@@ -265,7 +266,7 @@ fun PrivateChatScreen(
 
         val referenceMs = if (lastUserMsgMs > 0L) lastUserMsgMs else sessionStartMs
         val isListenerOffline = friendProfile != null && (
-            !friendProfile.online ||
+            !friendProfile.isCurrentlyOnline ||
                 friendProfile.listenerStatus.equals("OFFLINE", ignoreCase = true)
             )
         if (!isListenerOffline) {
@@ -651,8 +652,8 @@ fun PrivateChatScreen(
                             avatarIndex = friendProfile?.avatarIndex ?: friendAvatarIndex,
                             avatarBase64 = friendProfile?.avatarBase64,
                             size = 38.dp,
-                            showOnlineDot = true,
-                            isOnline = friendProfile?.online ?: false
+                            showOnlineDot = friendProfile?.showOnlineStatus == true,
+                            isOnline = friendProfile?.effectiveIsOnline() == true
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
@@ -669,8 +670,10 @@ fun PrivateChatScreen(
                                 }
                                 " • 🗣️ $cleaned"
                             } else ""
+                            val presenceStatus = friendProfile?.formatPresenceStatus()
+                            val presenceSegment = presenceStatus?.let { " • $it" }.orEmpty()
                             Text(
-                                text = "$friendUniqueId • ${if (friendProfile?.online == true) "Online" else "Offline"} • $friendLiveMood$listenerLangSuffix",
+                                text = "$friendUniqueId$presenceSegment • $friendLiveMood$listenerLangSuffix",
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

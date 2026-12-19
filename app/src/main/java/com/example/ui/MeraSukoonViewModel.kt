@@ -49,9 +49,11 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -642,6 +644,14 @@ class MeraSukoonViewModel(
         if (!isGuestMode && appContext != null) {
             startRealTimeNotificationObservers(appContext.applicationContext)
         }
+        viewModelScope.launch {
+            myPublicProfile.collect { state ->
+                val profile = (state as? UiState.Success)?.data ?: return@collect
+                if (!profile.isOwnerAccount()) {
+                    themePrefs?.setOnlineVisibilityEnabled(profile.showOnlineStatus)
+                }
+            }
+        }
     }
 
     fun deleteMessageForMe(messageId: String) {
@@ -693,6 +703,32 @@ class MeraSukoonViewModel(
 
     fun setAppInForeground(inForeground: Boolean) {
         isAppInForeground = inForeground
+    }
+
+    fun onAppLifecycleStart() {
+        isAppInForeground = true
+        if (isOwner) return
+        val showStatus = (myPublicProfile.value as? UiState.Success)?.data?.showOnlineStatus
+            ?: (themePrefs?.isOnlineVisibilityEnabledNow() ?: true)
+        viewModelScope.launch {
+            repository.updatePresenceLifecycle(
+                isCurrentlyOnline = true,
+                showOnlineStatus = showStatus
+            )
+        }
+    }
+
+    fun onAppLifecycleStop() {
+        isAppInForeground = false
+        if (isOwner) return
+        val showStatus = (myPublicProfile.value as? UiState.Success)?.data?.showOnlineStatus
+            ?: (themePrefs?.isOnlineVisibilityEnabledNow() ?: true)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            repository.updatePresenceLifecycle(
+                isCurrentlyOnline = false,
+                showOnlineStatus = showStatus
+            )
+        }
     }
 
     fun setMeriChatsOpen(isOpen: Boolean) {
@@ -1992,23 +2028,26 @@ class MeraSukoonViewModel(
     }
 
     fun setOnline(online: Boolean) {
-        val allowedOnline = if (online) {
-            themePrefs?.isOnlineVisibilityEnabledNow() ?: true
-        } else {
-            false
-        }
+        val showStatus = (myPublicProfile.value as? UiState.Success)?.data?.showOnlineStatus
+            ?: (themePrefs?.isOnlineVisibilityEnabledNow() ?: true)
         viewModelScope.launch {
-            repository.updateOnlineStatus(allowedOnline)
+            repository.updatePresenceLifecycle(
+                isCurrentlyOnline = online,
+                showOnlineStatus = showStatus
+            )
         }
     }
 
     fun toggleOnlineVisibility(enabled: Boolean) {
         themePrefs?.setOnlineVisibilityEnabled(enabled)
         viewModelScope.launch {
-            repository.updateOnlineStatus(enabled)
+            repository.updateShowOnlineStatus(
+                showOnlineStatus = enabled,
+                isCurrentlyOnline = isAppInForeground
+            )
                 .onSuccess {
                     _statusBannerMessage.value = if (enabled) {
-                        "🟢 Aap ab dusre users ko Online dikhenge"
+                        "🟢 Aap ab dusre users ko Active now dikhenge"
                     } else {
                         "⚪ Aap ab Not Active (hidden) hain"
                     }
@@ -2627,7 +2666,7 @@ class MeraSukoonViewModel(
                 listenerId = targetId,
                 listenerMood = mood
             ).onSuccess { chatId ->
-                val isOffline = !listenerProfile.online ||
+                val isOffline = !listenerProfile.effectiveIsOnline() ||
                     listenerProfile.listenerStatus.equals("OFFLINE", ignoreCase = true)
                 if (isOffline) {
                     viewModelScope.launch {
@@ -2669,7 +2708,7 @@ class MeraSukoonViewModel(
             val uid = listener.userId.ifBlank { listener.id }
             uid != currentUserId &&
                 !listener.isOwnerAccount() &&
-                listener.online &&
+                listener.effectiveIsOnline() &&
                 !listener.listenerStatus.equals("OFFLINE", ignoreCase = true) &&
                 (listener.listenerTopics.isEmpty() || chosenMood in listener.listenerTopics)
         }

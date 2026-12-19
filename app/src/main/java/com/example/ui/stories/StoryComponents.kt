@@ -949,6 +949,7 @@ fun StoryViewerDialog(
     storyGroups: List<AuthorStoryGroup>,
     initialGroupIndex: Int,
     currentUserId: String,
+    currentUserUniqueId: String = "",
     firestore: FirebaseFirestore? = null,
     isGuestMode: Boolean = false,
     onMarkViewed: (StoryItem) -> Unit,
@@ -1023,13 +1024,33 @@ fun StoryViewerDialog(
     var isLoadingVideo by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
     var isVideoReady by remember(currentStory.id) { mutableStateOf(currentStory.storyType != "VIDEO") }
     var isVideoBuffering by remember(currentStory.id) { mutableStateOf(currentStory.storyType == "VIDEO") }
+    var isVideoPlaying by remember(currentStory.id) { mutableStateOf(currentStory.storyType != "VIDEO") }
     var videoPlayer by remember(currentStory.id) { mutableStateOf<ExoPlayer?>(null) }
-    val shouldPauseAudio = isPaused || (currentStory.storyType == "VIDEO" && (!isVideoReady || isLoadingVideo || isVideoBuffering))
 
     // Music Playback Controller (for streamed iTunes tracks + Phone Audio Clips)
     val audioPlayer = remember { StoryAudioPlayerController(context) }
-    DisposableEffect(currentStory.id, currentStory.musicUrl, currentStory.musicAudioBase64) {
-        if (hasMusic && (!currentStory.musicUrl.isNullOrBlank() || !currentStory.musicAudioBase64.isNullOrBlank())) {
+    val isSongReady by audioPlayer.isSongReady.collectAsState()
+    val isSongBuffering by audioPlayer.isSongBuffering.collectAsState()
+    val hasSongError by audioPlayer.hasSongError.collectAsState()
+    val hasStreamableSong = hasMusic && (!currentStory.musicUrl.isNullOrBlank() || !currentStory.musicAudioBase64.isNullOrBlank())
+
+    // Mutual two-way lock flags between Video, Song, and Top Progress Bar:
+    // 1. Song must NEVER start before Video is loaded & ready.
+    // 2. If Video pauses/buffers/user holds -> pause Song & Progress Bar.
+    // 3. If Song isn't ready or buffers -> pause Video & Progress Bar.
+    // 4. Resume both + Progress Bar together when BOTH Video & Song are ready and unpaused.
+    val isVideoReadyForAudio = currentStory.storyType != "VIDEO" || (isVideoReady && !isLoadingVideo)
+    val isVideoPausedOrBuffering = currentStory.storyType == "VIDEO" && (!isVideoReady || isLoadingVideo || isVideoBuffering)
+    val isSongBlocked = hasStreamableSong && !hasSongError && (!isSongReady || isSongBuffering)
+
+    val shouldPauseVideo = isPaused || isLoadingVideo || isSongBlocked
+    val shouldPauseSong = isPaused || isVideoPausedOrBuffering ||
+        (currentStory.storyType == "VIDEO" && videoPlayer != null && !isVideoPlaying && !isSongBlocked)
+    val shouldPauseProgress = isPaused || isVideoPausedOrBuffering || isSongBlocked ||
+        (currentStory.storyType == "VIDEO" && !isVideoPlaying)
+
+    DisposableEffect(currentStory.id, currentStory.musicUrl, currentStory.musicAudioBase64, isVideoReadyForAudio) {
+        if (hasStreamableSong && isVideoReadyForAudio) {
             val matchingTrackIdx = SOOTHING_ONLINE_TRACKS.indexOfFirst { it.title == currentStory.musicTitle }
                 .takeIf { it >= 0 } ?: 0
             val clipDurMs = currentStory.musicDurationMs.takeIf { it in 3_000L..30_000L } ?: 15_000L
@@ -1041,7 +1062,7 @@ fun StoryViewerDialog(
                 synthPresetIndex = matchingTrackIdx,
                 muted = isMuted
             )
-            audioPlayer.setPaused(shouldPauseAudio)
+            audioPlayer.setPaused(shouldPauseSong)
         } else {
             audioPlayer.stop()
         }
@@ -1049,8 +1070,10 @@ fun StoryViewerDialog(
             audioPlayer.stop()
         }
     }
-    LaunchedEffect(currentStory.id, shouldPauseAudio) {
-        audioPlayer.setPaused(shouldPauseAudio)
+    LaunchedEffect(currentStory.id, shouldPauseSong, isVideoReadyForAudio, hasStreamableSong) {
+        if (hasStreamableSong && isVideoReadyForAudio) {
+            audioPlayer.setPaused(shouldPauseSong)
+        }
     }
 
     // Real LRCLIB synced lyrics with graceful fallback to dynamic 7-minute timeline
@@ -1096,12 +1119,12 @@ fun StoryViewerDialog(
     var currentMusicPosMs by remember(currentStory.id) {
         mutableLongStateOf(currentStory.musicStartMs.coerceAtLeast(0L))
     }
-    LaunchedEffect(currentStory.id, isPaused, hasMusic, currentStory.musicStartMs, currentStory.musicDurationMs) {
+    LaunchedEffect(currentStory.id, shouldPauseProgress, hasMusic, currentStory.musicStartMs, currentStory.musicDurationMs) {
         if (!currentStory.musicShowLyrics || storyTimedLyrics.isEmpty()) return@LaunchedEffect
         val baseStartMs = currentStory.musicStartMs.coerceAtLeast(0L)
         val clipSpanMs = currentStory.musicDurationMs.takeIf { it > 0L } ?: 15_000L
         while (true) {
-            if (!isPaused) {
+            if (!shouldPauseProgress) {
                 val playerPos = audioPlayer.getCurrentPositionMs()
                 currentMusicPosMs = if (playerPos > baseStartMs) {
                     playerPos.coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
@@ -1124,6 +1147,7 @@ fun StoryViewerDialog(
             isLoadingVideo = true
             isVideoReady = false
             isVideoBuffering = true
+            isVideoPlaying = false
             val file = resolveVideoFileForPlayback(context, currentStory, firestore)
             resolvedVideoFile = file
             isLoadingVideo = false
@@ -1132,6 +1156,7 @@ fun StoryViewerDialog(
             isLoadingVideo = false
             isVideoReady = true
             isVideoBuffering = false
+            isVideoPlaying = true
         }
     }
 
@@ -1150,9 +1175,14 @@ fun StoryViewerDialog(
                         }
                         Player.STATE_ENDED -> {
                             isVideoBuffering = false
+                            isVideoPlaying = false
                         }
                         else -> Unit
                     }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    isVideoPlaying = isPlaying
                 }
             }
             val player = ExoPlayer.Builder(context).build().apply {
@@ -1161,7 +1191,7 @@ fun StoryViewerDialog(
                 repeatMode = Player.REPEAT_MODE_OFF
                 // Default to sound ON unless user muted or attached background music
                 volume = if (isMuted || hasMusic) 0f else 1f
-                playWhenReady = !isPaused
+                playWhenReady = !shouldPauseVideo
                 prepare()
             }
             videoPlayer = player
@@ -1175,8 +1205,15 @@ fun StoryViewerDialog(
         }
     }
 
-    LaunchedEffect(videoPlayer, isPaused) {
-        videoPlayer?.playWhenReady = !isPaused
+    LaunchedEffect(videoPlayer, shouldPauseVideo) {
+        val vp = videoPlayer ?: return@LaunchedEffect
+        if (shouldPauseVideo) {
+            vp.playWhenReady = false
+            vp.pause()
+        } else {
+            vp.playWhenReady = true
+            vp.play()
+        }
     }
     LaunchedEffect(isMuted, videoPlayer, hasMusic) {
         audioPlayer.setMuted(isMuted)
@@ -1226,24 +1263,25 @@ fun StoryViewerDialog(
     }
 
     // Dynamic Progress Bar Sync:
-    // - Video Stories sync cleanly to exact ExoPlayer position / duration (up to 30s)
-    // - Photo/Text Stories with Music run up to 15s (without music: 5s)
-    LaunchedEffect(currentStory.id, isPaused, videoPlayer, isLoadingVideo) {
+    // - Video Stories sync cleanly to exact ExoPlayer position / duration and pause whenever Video or Song pauses/buffers
+    // - Photo/Text Stories with Music wait for Song readiness & advance smoothly up to 15s (without music: 5s)
+    LaunchedEffect(currentStory.id, shouldPauseProgress, videoPlayer, isLoadingVideo) {
         if (currentStory.storyType == "VIDEO") {
             val expectedDurationMs = currentStory.videoDurationMs.coerceIn(2_000L, 30_000L)
             while (progress < 1f) {
-                if (isPaused || isLoadingVideo) {
+                val vp = videoPlayer
+                val reachedEnd = vp != null && vp.playbackState == Player.STATE_ENDED
+                if (reachedEnd) {
+                    progress = 1f
+                    break
+                }
+                if (shouldPauseProgress || isLoadingVideo) {
                     delay(80L)
                 } else {
-                    val vp = videoPlayer
                     if (vp != null) {
                         val dur = vp.duration.takeIf { it > 0L } ?: expectedDurationMs
                         val pos = vp.currentPosition.coerceAtLeast(0L)
-                        progress = if (vp.playbackState == Player.STATE_ENDED) {
-                            1f
-                        } else {
-                            (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                        }
+                        progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                     }
                     delay(50L)
                 }
@@ -1260,7 +1298,7 @@ fun StoryViewerDialog(
             val stepMs = 50L
             val delta = stepMs.toFloat() / totalMs.toFloat()
             while (progress < 1f) {
-                if (isPaused) {
+                if (shouldPauseProgress) {
                     delay(80L)
                 } else {
                     delay(stepMs)
@@ -1474,19 +1512,30 @@ fun StoryViewerDialog(
                                 Text("Loading Video Story...", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                             }
                         } else if (vp != null) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    PlayerView(ctx).apply {
-                                        player = vp
-                                        useController = false
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    }
-                                },
-                                update = { view ->
-                                    if (view.player !== vp) view.player = vp
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        PlayerView(ctx).apply {
+                                            player = vp
+                                            useController = false
+                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        }
+                                    },
+                                    update = { view ->
+                                        if (view.player !== vp) view.player = vp
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if ((isVideoBuffering || isSongBlocked) && !isPaused) {
+                                    CircularProgressIndicator(
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .size(36.dp)
+                                    )
+                                }
+                            }
                         } else {
                             Text("Video unavailable", color = Color.White)
                         }
@@ -2211,7 +2260,11 @@ fun StoryViewerDialog(
     }
 
     if (showStoryShareSheet) {
-        val isMentionedMe = currentUserId in currentStory.mentionedUserIds
+        val cleanHandle = currentUserUniqueId.trim().removePrefix("@").removePrefix("#").lowercase()
+        val isMentionedMe = currentUserId in currentStory.mentionedUserIds ||
+            (cleanHandle.isNotBlank() && currentStory.mentionedUserIds.any { raw ->
+                raw.trim().removePrefix("@").removePrefix("#").lowercase() == cleanHandle
+            })
         val shareLink = "https://github.com/arpichouhan106-png/mera-sukoon-final/releases/latest/download/Mera-Sukoon.apk"
         val shareCaptionText = buildString {
             if (currentStory.caption.isNotBlank()) {
@@ -2337,14 +2390,14 @@ fun StoryViewerDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (!isOwnStory && !isGuestMode) {
+                    if (!isOwnStory && !isGuestMode && isMentionedMe) {
                         Button(
                             onClick = {
                                 showStoryShareSheet = false
                                 onReshareStoryToMine(currentStory)
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isMentionedMe) Color(0xFF0E7C61) else MaterialTheme.colorScheme.primary
+                                containerColor = Color(0xFF0E7C61)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2354,7 +2407,7 @@ fun StoryViewerDialog(
                             Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isMentionedMe) "🔁 Add to My Story (Mentioned!)" else "🔁 Add to My Story",
+                                text = "🔁 Add to My Story (Mentioned!)",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
                             )
@@ -2538,8 +2591,8 @@ private fun StoryAuthorProfileBottomSheet(
                     avatarIndex = profile.avatarIndex,
                     avatarBase64 = profile.avatarBase64,
                     size = 86.dp,
-                    showOnlineDot = true,
-                    isOnline = profile.online,
+                    showOnlineDot = profile.showOnlineStatus,
+                    isOnline = profile.effectiveIsOnline(),
                     isVip = profile.hasActiveVipFrame()
                 )
             }
@@ -2565,8 +2618,9 @@ private fun StoryAuthorProfileBottomSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val authorPresence = profile.formatPresenceStatus()
                 Text(
-                    text = if (profile.online) "Online now • Tap DP for Full HD" else "Offline • Tap DP for Full HD",
+                    text = if (authorPresence != null) "$authorPresence • Tap DP for Full HD" else "Tap DP for Full HD",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.62f)
                 )

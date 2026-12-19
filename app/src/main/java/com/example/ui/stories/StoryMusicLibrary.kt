@@ -10,6 +10,7 @@ import android.util.Base64
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.activity.compose.BackHandler
@@ -72,6 +73,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -513,6 +517,15 @@ class StoryAudioPlayerController(private val context: Context) {
     private var lastSeekTriggeredAtMs: Long = 0L
     private val scope = CoroutineScope(Dispatchers.Main)
 
+    private val _isSongReady = MutableStateFlow(false)
+    val isSongReady: StateFlow<Boolean> = _isSongReady.asStateFlow()
+
+    private val _isSongBuffering = MutableStateFlow(false)
+    val isSongBuffering: StateFlow<Boolean> = _isSongBuffering.asStateFlow()
+
+    private val _hasSongError = MutableStateFlow(false)
+    val hasSongError: StateFlow<Boolean> = _hasSongError.asStateFlow()
+
     fun start(
         streamUrl: String?,
         audioBase64: String?,
@@ -526,6 +539,10 @@ class StoryAudioPlayerController(private val context: Context) {
         stop()
         isCurrentlyPaused = false
         isMuted = muted
+        _isSongReady.value = false
+        _hasSongError.value = false
+        val hasSource = localUri != null || !audioBase64.isNullOrBlank() || !streamUrl.isNullOrBlank()
+        _isSongBuffering.value = hasSource
 
         val cleanStart = startMs.coerceAtLeast(0L)
         val cleanDur = durationMs.coerceIn(3_000L, 30_000L)
@@ -547,7 +564,10 @@ class StoryAudioPlayerController(private val context: Context) {
                         Uri.fromFile(file) to 0L
                     }
                     !streamUrl.isNullOrBlank() -> Uri.parse(streamUrl) to cleanStart
-                    else -> return@launch
+                    else -> {
+                        _isSongBuffering.value = false
+                        return@launch
+                    }
                 }
                 if (!isActive) return@launch
                 playWithExoPlayer(
@@ -558,6 +578,7 @@ class StoryAudioPlayerController(private val context: Context) {
                 )
             } catch (_: Exception) {
                 stop()
+                _hasSongError.value = true
             }
         }
     }
@@ -625,20 +646,41 @@ class StoryAudioPlayerController(private val context: Context) {
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && !didSyncDuration && exoPlayer === player) {
-                    val rawDur = player.duration
-                    if (rawDur > 3_000L && rawDur != C.TIME_UNSET) {
-                        didSyncDuration = true
-                        onDurationKnown?.invoke(rawDur)
-                        val safeSeek = activeSeekMs.coerceIn(0L, (rawDur - 1000L).coerceAtLeast(0L))
-                        activeSeekMs = safeSeek
-                        activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(rawDur)
-                        if (safeSeek > 0L && kotlin.math.abs(player.currentPosition - safeSeek) > 600L) {
-                            lastSeekTriggeredAtMs = System.currentTimeMillis()
-                            player.seekTo(safeSeek)
+                if (exoPlayer !== player) return
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        _isSongBuffering.value = true
+                    }
+                    Player.STATE_READY -> {
+                        _isSongReady.value = true
+                        _isSongBuffering.value = false
+                        _hasSongError.value = false
+                        if (!didSyncDuration) {
+                            val rawDur = player.duration
+                            if (rawDur > 3_000L && rawDur != C.TIME_UNSET) {
+                                didSyncDuration = true
+                                onDurationKnown?.invoke(rawDur)
+                                val safeSeek = activeSeekMs.coerceIn(0L, (rawDur - 1000L).coerceAtLeast(0L))
+                                activeSeekMs = safeSeek
+                                activeLoopEndMs = (safeSeek + clipDurationMs).coerceAtMost(rawDur)
+                                if (safeSeek > 0L && kotlin.math.abs(player.currentPosition - safeSeek) > 600L) {
+                                    lastSeekTriggeredAtMs = System.currentTimeMillis()
+                                    player.seekTo(safeSeek)
+                                }
+                            }
                         }
                     }
+                    Player.STATE_ENDED, Player.STATE_IDLE -> {
+                        _isSongBuffering.value = false
+                    }
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (exoPlayer !== player) return
+                _isSongReady.value = false
+                _isSongBuffering.value = false
+                _hasSongError.value = true
             }
         })
 
@@ -692,8 +734,13 @@ class StoryAudioPlayerController(private val context: Context) {
         isCurrentlyPaused = paused
         val player = exoPlayer ?: return
         runCatching {
-            player.playWhenReady = !paused
-            if (!paused) player.play()
+            if (paused) {
+                player.playWhenReady = false
+                player.pause()
+            } else {
+                player.playWhenReady = true
+                player.play()
+            }
         }
     }
 
@@ -709,6 +756,9 @@ class StoryAudioPlayerController(private val context: Context) {
             }
         }
         exoPlayer = null
+        _isSongReady.value = false
+        _isSongBuffering.value = false
+        _hasSongError.value = false
     }
 }
 

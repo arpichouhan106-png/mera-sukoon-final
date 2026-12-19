@@ -349,6 +349,9 @@ suspend fun completeNewAccountRegistration(
                 "usernameLower" to cleanUsername,
                 "avatarIndex" to 0L,
                 "online" to true,
+                "showOnlineStatus" to true,
+                "isCurrentlyOnline" to true,
+                "lastActiveAt" to System.currentTimeMillis(),
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()

@@ -237,6 +237,9 @@ class MeraSukoonRepository(
                         "usernameLower" to adminHandle,
                         "avatarIndex" to 0L,
                         "online" to false,
+                        "showOnlineStatus" to false,
+                        "isCurrentlyOnline" to false,
+                        "lastActiveAt" to System.currentTimeMillis(),
                         "listenerMode" to false,
                         "listenerStatus" to "BUSY",
                         "lastSeenAt" to FieldValue.serverTimestamp(),
@@ -274,11 +277,17 @@ class MeraSukoonRepository(
             // Returning Google user: preserve existing Nickname, Custom Username, DP, and chats!
             val existingNick = userSnap.getString("nickname").orEmpty()
             val existingUnique = userSnap.getString("uniqueId").orEmpty()
+            val existingShowStatus = userSnap.getBoolean("showOnlineStatus") ?: !isAdminEmail
             val loginUpdates = mutableMapOf<String, Any>(
-                "online" to !isAdminEmail,
+                "online" to (!isAdminEmail && existingShowStatus),
+                "isCurrentlyOnline" to !isAdminEmail,
+                "lastActiveAt" to System.currentTimeMillis(),
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (userSnap.getBoolean("showOnlineStatus") == null) {
+                loginUpdates["showOnlineStatus"] = !isAdminEmail
+            }
             if (isAdminEmail) {
                 loginUpdates["listenerMode"] = false
                 loginUpdates["listenerStatus"] = "BUSY"
@@ -378,6 +387,9 @@ class MeraSukoonRepository(
                     "usernameLower" to chosenKey.lowercase(),
                     "avatarIndex" to 0L,
                     "online" to true,
+                    "showOnlineStatus" to true,
+                    "isCurrentlyOnline" to true,
+                    "lastActiveAt" to System.currentTimeMillis(),
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -641,8 +653,14 @@ class MeraSukoonRepository(
     }
 
     suspend fun updateOnlineStatus(online: Boolean): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
         if (isGuestMode || db == null) {
-            guestPublicProfile.value = guestPublicProfile.value?.copy(online = online, updatedAt = Timestamp.now())
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                online = online,
+                isCurrentlyOnline = online,
+                lastActiveAt = nowMs,
+                updatedAt = Timestamp.now()
+            )
             return Result.success(Unit)
         }
         val uid = effectiveUidOrNull() ?: return Result.success(Unit)
@@ -651,6 +669,81 @@ class MeraSukoonRepository(
             requireDb().collection("users").document(uid).update(
                 mapOf(
                     "online" to online,
+                    "isCurrentlyOnline" to online,
+                    "lastActiveAt" to nowMs,
+                    "lastSeenAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePresenceLifecycle(
+        isCurrentlyOnline: Boolean,
+        showOnlineStatus: Boolean
+    ): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                online = isCurrentlyOnline && showOnlineStatus,
+                isCurrentlyOnline = isCurrentlyOnline,
+                showOnlineStatus = showOnlineStatus,
+                lastActiveAt = nowMs,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = effectiveUidOrNull() ?: return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "isCurrentlyOnline" to isCurrentlyOnline,
+                    "online" to (isCurrentlyOnline && showOnlineStatus),
+                    "lastActiveAt" to nowMs,
+                    "lastSeenAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateShowOnlineStatus(
+        showOnlineStatus: Boolean,
+        isCurrentlyOnline: Boolean
+    ): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                showOnlineStatus = showOnlineStatus,
+                isCurrentlyOnline = isCurrentlyOnline,
+                online = showOnlineStatus && isCurrentlyOnline,
+                lastActiveAt = nowMs,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = effectiveUidOrNull() ?: return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "showOnlineStatus" to showOnlineStatus,
+                    "isCurrentlyOnline" to isCurrentlyOnline,
+                    "online" to (showOnlineStatus && isCurrentlyOnline),
+                    "lastActiveAt" to nowMs,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -805,6 +898,9 @@ class MeraSukoonRepository(
                         "usernameLower" to targetLowerKey,
                         "avatarIndex" to avatarIndex,
                         "online" to true,
+                        "showOnlineStatus" to true,
+                        "isCurrentlyOnline" to true,
+                        "lastActiveAt" to System.currentTimeMillis(),
                         "lastSeenAt" to FieldValue.serverTimestamp(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1101,7 +1197,7 @@ class MeraSukoonRepository(
                                 else -> 3
                             }
                         },
-                        { !it.online },
+                        { !it.effectiveIsOnline() },
                         { it.nickname.lowercase() }
                     )
                 )
@@ -3921,6 +4017,9 @@ class MeraSukoonRepository(
                     "usernameLower" to targetLowerKey,
                     "avatarIndex" to avatarIndex,
                     "online" to true,
+                    "showOnlineStatus" to true,
+                    "isCurrentlyOnline" to true,
+                    "lastActiveAt" to System.currentTimeMillis(),
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -4381,7 +4480,7 @@ class MeraSukoonRepository(
                 snap.toObjects(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .filterNot { it.isOwnerAccount() }
                     .sortedWith(
-                        compareByDescending<UserPublicProfile> { it.online && it.listenerStatus == "ONLINE" }
+                        compareByDescending<UserPublicProfile> { it.effectiveIsOnline() && it.listenerStatus == "ONLINE" }
                             .thenByDescending { it.computedListenerRating() }
                             .thenByDescending { it.listenerSessionsCount }
                     )

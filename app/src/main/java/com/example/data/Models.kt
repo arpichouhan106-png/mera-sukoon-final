@@ -157,6 +157,9 @@ data class UserPublicProfile(
     val avatarIndex: Long = 0L,
     val avatarBase64: String? = null,
     val online: Boolean = true,
+    val showOnlineStatus: Boolean = true,
+    val isCurrentlyOnline: Boolean = false,
+    val lastActiveAt: Long = 0L,
     val vipFrameUntilMs: Long = 0L,
     val listenerMode: Boolean = false,
     val listenerStatus: String = "ONLINE", // "ONLINE" or "BUSY"
@@ -184,6 +187,32 @@ data class UserPublicProfile(
     fun publicDisplayName(): String =
         if (isOwnerAccount()) OWNER_PUBLIC_DISPLAY_NAME
         else nickname.ifBlank { name.ifBlank { "Dost" } }
+
+    fun effectiveIsOnline(): Boolean = showOnlineStatus && isCurrentlyOnline
+
+    fun resolvedLastActiveAtMs(): Long = when {
+        lastActiveAt > 0L -> lastActiveAt
+        lastSeenAt != null -> lastSeenAt.toDate().time
+        updatedAt != null -> updatedAt.toDate().time
+        else -> 0L
+    }
+
+    fun formatPresenceStatus(nowMs: Long = System.currentTimeMillis()): String? {
+        if (!showOnlineStatus) return null
+        if (isCurrentlyOnline) return "🟢 Active now"
+        val ts = resolvedLastActiveAtMs()
+        if (ts <= 0L) return "Last seen recently"
+        val diffMs = (nowMs - ts).coerceAtLeast(0L)
+        val mins = diffMs / 60_000L
+        val hours = diffMs / 3_600_000L
+        val days = diffMs / 86_400_000L
+        return when {
+            mins < 1L -> "Last seen Just now"
+            mins < 60L -> "Last seen ${mins}m ago"
+            hours < 24L -> "Last seen ${hours}h ago"
+            else -> "Last seen ${days}d ago"
+        }
+    }
 }
 
 @Keep

@@ -290,13 +290,35 @@ fun HomeScreen(
             otherId.isNotBlank() && otherId !in blockedIds
         }
     }
-    val availableMentionFriends = remember(acceptedChats, viewModel.currentUserId) {
-        acceptedChats.map { chat ->
+    val availableMentionFriends = remember(acceptedChats, allRequests, viewModel.currentUserId) {
+        val fromChats = acceptedChats.map { chat ->
             val isU1 = chat.user1Id == viewModel.currentUserId
             val friendId = if (isU1) chat.user2Id else chat.user1Id
             val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
-            friendId to friendName
-        }.distinctBy { it.first }
+            val friendHandle = (if (isU1) chat.user2UniqueId else chat.user1UniqueId).trim()
+            val label = if (friendHandle.isNotBlank()) "$friendName ($friendHandle)" else friendName
+            friendId to label
+        }
+        val fromRequests = allRequests.mapNotNull { req ->
+            when {
+                req.receiverId == viewModel.currentUserId && req.requesterId.isNotBlank() -> {
+                    val name = req.requesterName.ifBlank { "Dost" }
+                    val handle = req.requesterUniqueId.trim()
+                    val label = if (handle.isNotBlank()) "$name ($handle)" else name
+                    req.requesterId to label
+                }
+                req.requesterId == viewModel.currentUserId && req.receiverId.isNotBlank() -> {
+                    val name = req.receiverName.ifBlank { "Dost" }
+                    val handle = req.receiverUniqueId.trim()
+                    val label = if (handle.isNotBlank()) "$name ($handle)" else name
+                    req.receiverId to label
+                }
+                else -> null
+            }
+        }
+        (fromChats + fromRequests)
+            .filter { it.first.isNotBlank() && it.first != viewModel.currentUserId && it.first !in blockedIds }
+            .distinctBy { it.first }
     }
 
     if (showStoryCreator) {
@@ -360,6 +382,7 @@ fun HomeScreen(
             storyGroups = storyGroups,
             initialGroupIndex = initialIdx,
             currentUserId = viewModel.currentUserId,
+            currentUserUniqueId = myProfile?.uniqueId.orEmpty(),
             firestore = viewModel.firestoreForMedia(),
             isGuestMode = viewModel.isGuestMode,
             onMarkViewed = { story -> viewModel.markStoryViewed(story) },
@@ -509,8 +532,8 @@ fun HomeScreen(
                             avatarIndex = foundUser.avatarIndex,
                             avatarBase64 = foundUser.avatarBase64,
                             size = 76.dp,
-                            showOnlineDot = true,
-                            isOnline = foundUser.online,
+                            showOnlineDot = foundUser.showOnlineStatus,
+                            isOnline = foundUser.effectiveIsOnline(),
                             isVip = foundUser.hasActiveVipFrame()
                         )
                     }
@@ -526,11 +549,13 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = if (foundUser.online) "Online now" else "Offline",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
+                    foundUser.formatPresenceStatus()?.let { statusLabel ->
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                     Spacer(modifier = Modifier.height(18.dp))
                     if (foundUser.userId == viewModel.currentUserId) {
                         Text(
@@ -751,8 +776,8 @@ fun HomeScreen(
                             avatarIndex = myProfile?.avatarIndex ?: 0L,
                             avatarBase64 = myProfile?.avatarBase64,
                             size = 34.dp,
-                            showOnlineDot = true,
-                            isOnline = myProfile?.online == true,
+                            showOnlineDot = myProfile?.showOnlineStatus == true,
+                            isOnline = myProfile?.effectiveIsOnline() == true,
                             isVip = myProfile?.hasActiveVipFrame() == true
                         )
                     }
@@ -1303,7 +1328,7 @@ fun HomeScreen(
                                     }
                                 } else {
                                     matchingListeners.take(8).forEach { listener ->
-                                        val isListenerOnline = listener.online && listener.listenerStatus == "ONLINE"
+                                        val isListenerOnline = listener.effectiveIsOnline() && listener.listenerStatus == "ONLINE"
                                         val ratingLabel = if (listener.ratingCount > 0L) {
                                             "${String.format(Locale.US, "%.1f", listener.computedListenerRating())} ★"
                                         } else {
@@ -2087,7 +2112,8 @@ private fun PrivateChatRow(
     val friendName = cachedFriendProfile?.nickname ?: if (isUser1) chat.user2Name else chat.user1Name
     val friendAvatar = cachedFriendProfile?.avatarIndex ?: if (isUser1) chat.user2AvatarIndex else chat.user1AvatarIndex
     val friendUniqueId = if (isUser1) chat.user2UniqueId else chat.user1UniqueId
-    val isOnline = cachedFriendProfile?.online ?: false
+    val showOnlineDot = cachedFriendProfile?.showOnlineStatus == true
+    val isOnline = cachedFriendProfile?.effectiveIsOnline() == true
     var showRowMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(friendId) {
@@ -2116,7 +2142,7 @@ private fun PrivateChatRow(
                 avatarIndex = friendAvatar,
                 avatarBase64 = cachedFriendProfile?.avatarBase64,
                 size = 48.dp,
-                showOnlineDot = true,
+                showOnlineDot = showOnlineDot,
                 isOnline = isOnline,
                 isVip = cachedFriendProfile?.hasActiveVipFrame() == true
             )
@@ -2227,8 +2253,8 @@ private fun UserSearchResultRow(
                 avatarIndex = user.avatarIndex,
                 avatarBase64 = user.avatarBase64,
                 size = 44.dp,
-                showOnlineDot = true,
-                isOnline = user.online,
+                showOnlineDot = user.showOnlineStatus,
+                isOnline = user.effectiveIsOnline(),
                 isVip = user.hasActiveVipFrame()
             )
             Spacer(modifier = Modifier.width(10.dp))

@@ -97,6 +97,7 @@ fun ProfileSettingsScreen(
     isGuestMode: Boolean,
     followers: List<FollowConnectionItem>,
     following: List<FollowConnectionItem>,
+    availableFriends: List<Pair<String, String>> = emptyList(),
     remainingPostsToday: Int = 2,
     myDilKiBaatLikes: Long = 0L,
     estimatedRewardBalance: Long = 0L,
@@ -188,6 +189,7 @@ fun ProfileSettingsScreen(
     if (showStoryCreator) {
         StoryCreatorDialog(
             remainingPostsToday = remainingPostsToday,
+            availableFriends = availableFriends,
             onPostPhotoStory = onPostPhotoStory,
             onPostTextStory = onPostTextStory,
             onPostRichStory = onPostRichStory,

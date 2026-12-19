@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.merasukoon.chatdost"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val appVersionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10
+    versionCode = appVersionCode
+    versionName = "1.0.${appVersionCode}"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

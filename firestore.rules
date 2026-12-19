@@ -118,6 +118,9 @@ service cloud.firestore {
              (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24)) &&
              data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 6 &&
              data.online is bool &&
+             (!('showOnlineStatus' in data) || (data.showOnlineStatus is bool)) &&
+             (!('isCurrentlyOnline' in data) || (data.isCurrentlyOnline is bool)) &&
+             (!('lastActiveAt' in data) || (data.lastActiveAt is int && data.lastActiveAt >= 0)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
@@ -302,7 +305,7 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -324,7 +327,7 @@ service cloud.firestore {
                               incoming().email.lower() == request.auth.token.email.lower())
                            ) &&
                            isValidUserPublicProfile(incoming(), userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'updatedAt'])
                          ) ||
                          (
                            !isOwnerOfProfile(userId) &&

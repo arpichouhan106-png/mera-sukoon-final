@@ -145,7 +145,7 @@ fun HostPanelScreen(
         }
     }
     val threads = (allThreadsState as? UiState.Success)?.data.orEmpty()
-    val onlineListenersCount = nonOwnerUsers.count { it.listenerMode && it.online && !it.blockedByOwner }
+    val onlineListenersCount = nonOwnerUsers.count { it.listenerMode && it.isCurrentlyOnline && !it.blockedByOwner }
     val unreadAlertsCount = escalations.count { !it.isRead } +
         threads.count { it.unreadForOwner > 0L || it.lastMessageBy == "USER" }
     val pendingPayoutsCount = allClaims.count { it.status.equals("pending", ignoreCase = true) }
@@ -906,8 +906,8 @@ private fun OwnerUserModerationCard(
                 avatarIndex = user.avatarIndex,
                 avatarBase64 = user.avatarBase64,
                 size = 42.dp,
-                showOnlineDot = true,
-                isOnline = user.online,
+                showOnlineDot = user.showOnlineStatus,
+                isOnline = user.effectiveIsOnline(),
                 isVip = user.hasActiveVipFrame()
             )
             Spacer(modifier = Modifier.width(10.dp))

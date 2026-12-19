@@ -18,18 +18,22 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -126,6 +130,7 @@ fun StoryEditorDialog(
     var caption by remember { mutableStateOf("") }
     var visibility by remember { mutableStateOf(initialVisibility) }
     var selectedMentionUids by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showMentionPickerDialog by remember { mutableStateOf(false) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
 
@@ -502,42 +507,75 @@ fun StoryEditorDialog(
                                 .testTag("story_editor_caption_input")
                         )
 
-                        if (availableFriends.isNotEmpty()) {
-                            Row(
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { showMentionPickerDialog = true },
+                                shape = RoundedCornerShape(20.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selectedMentionUids.isNotEmpty()) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.35f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selectedMentionUids.isNotEmpty()) Color(0xFF008069).copy(alpha = 0.38f) else Color.White.copy(alpha = 0.08f),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("story_open_mention_picker_button")
                             ) {
-                                Text(
-                                    text = "@Mention:",
-                                    color = Color(0xFF80CBC4),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                Icon(
+                                    imageVector = Icons.Default.AlternateEmail,
+                                    contentDescription = "Mention Friends",
+                                    tint = Color(0xFF80CBC4),
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                availableFriends.take(15).forEach { (friendUid, friendLabel) ->
-                                    val isMentioned = friendUid in selectedMentionUids
-                                    FilterChip(
-                                        selected = isMentioned,
-                                        onClick = {
-                                            selectedMentionUids = if (isMentioned) {
-                                                selectedMentionUids - friendUid
-                                            } else {
-                                                selectedMentionUids + friendUid
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = "@$friendLabel",
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("story_mention_chip_$friendUid")
-                                    )
-                                }
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (selectedMentionUids.isEmpty()) {
+                                        "Mention Friends"
+                                    } else {
+                                        "Mentioned (${selectedMentionUids.size})"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            val friendLabelByUid = remember(availableFriends) {
+                                availableFriends.toMap()
+                            }
+                            selectedMentionUids.forEach { mentionUid ->
+                                val rawLabel = friendLabelByUid[mentionUid] ?: mentionUid
+                                val shortName = rawLabel.substringBefore(" (").ifBlank { rawLabel }
+                                InputChip(
+                                    selected = true,
+                                    onClick = { selectedMentionUids = selectedMentionUids - mentionUid },
+                                    label = {
+                                        Text(
+                                            text = "@$shortName",
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remove mention",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("story_mention_selected_chip_$mentionUid")
+                                )
                             }
                         }
 
@@ -1011,6 +1049,143 @@ fun StoryEditorDialog(
                 }
             }
         }
+    }
+
+    if (showMentionPickerDialog) {
+        var mentionSearchQuery by remember { mutableStateOf("") }
+        val filteredFriends = remember(availableFriends, mentionSearchQuery) {
+            val q = mentionSearchQuery.trim().lowercase()
+            if (q.isEmpty()) availableFriends
+            else availableFriends.filter { (uid, label) ->
+                label.lowercase().contains(q) || uid.lowercase().contains(q)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showMentionPickerDialog = false },
+            title = {
+                Text(
+                    text = "@ Mention Friends & Followers",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("story_mention_picker_dialog"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = mentionSearchQuery,
+                        onValueChange = { mentionSearchQuery = it },
+                        placeholder = { Text("Search name or @username...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (mentionSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { mentionSearchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_mention_search_input")
+                    )
+
+                    if (availableFriends.isEmpty()) {
+                        Text(
+                            text = "Abhi koi connected friend ya follower nahi hai. Pehle kisi dost ko follow karein.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else if (filteredFriends.isEmpty()) {
+                        Text(
+                            text = "Koi matching friend ya follower nahi mila.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredFriends, key = { it.first }) { (friendUid, friendLabel) ->
+                                val isMentioned = friendUid in selectedMentionUids
+                                Surface(
+                                    onClick = {
+                                        selectedMentionUids = if (isMentioned) {
+                                            selectedMentionUids - friendUid
+                                        } else {
+                                            selectedMentionUids + friendUid
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isMentioned) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("story_mention_row_$friendUid")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isMentioned,
+                                            onCheckedChange = null
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = friendLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isMentioned) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showMentionPickerDialog = false },
+                    modifier = Modifier.testTag("story_mention_picker_done_button")
+                ) {
+                    Text(
+                        text = if (selectedMentionUids.isEmpty()) "Done" else "Done (${selectedMentionUids.size})",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                if (selectedMentionUids.isNotEmpty()) {
+                    TextButton(onClick = { selectedMentionUids = emptyList() }) {
+                        Text("Clear All")
+                    }
+                } else {
+                    TextButton(onClick = { showMentionPickerDialog = false }) {
+                        Text("Close")
+                    }
+                }
+            }
+        )
     }
 }
 

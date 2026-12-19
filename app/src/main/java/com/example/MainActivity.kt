@@ -497,8 +497,15 @@ private fun AuthenticatedApp(
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppLifecycleStart()
                 Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
                 Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
+                Lifecycle.Event.ON_STOP -> {
+                    val isChangingConfig = (context as? android.app.Activity)?.isChangingConfigurations == true
+                    if (!isChangingConfig) {
+                        viewModel.onAppLifecycleStop()
+                    }
+                }
                 else -> {}
             }
         }
@@ -880,6 +887,17 @@ private fun AuthenticatedApp(
             val (followers, following) = remember(acceptedChats, allRequests, viewModel.currentUserId) {
                 buildFollowConnections(viewModel.currentUserId, acceptedChats, allRequests)
             }
+            val availableFriendsForStory = remember(followers, following) {
+                (followers + following)
+                    .distinctBy { it.userId }
+                    .filter { it.userId.isNotBlank() }
+                    .map { item ->
+                        val name = item.nickname.ifBlank { "Dost" }
+                        val handle = item.uniqueId.trim()
+                        val label = if (handle.isNotBlank()) "$name ($handle)" else name
+                        item.userId to label
+                    }
+            }
 
             ProfileSettingsScreen(
                 profile = myProfile,
@@ -890,6 +908,7 @@ private fun AuthenticatedApp(
                 isGuestMode = false,
                 followers = followers,
                 following = following,
+                availableFriends = availableFriendsForStory,
                 remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
                 myDilKiBaatLikes = myDilKiBaatLikes,
                 estimatedRewardBalance = estimatedRewardBalance,
@@ -1016,6 +1035,7 @@ private fun AuthenticatedApp(
 
         composable("settings") {
             val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
+            val prefOnlineVisibility by themePrefs.onlineVisibilityEnabled.collectAsState()
             SettingsScreen(
                 currentUid = sessionKey,
                 currentAuthUid = user.uid,
@@ -1027,7 +1047,7 @@ private fun AuthenticatedApp(
                 onToggleTheme = onToggleTheme,
                 notificationsEnabled = notificationsEnabled,
                 onToggleNotifications = onToggleNotifications,
-                onlineVisibilityEnabled = themePrefs.onlineVisibilityEnabled.collectAsState().value,
+                onlineVisibilityEnabled = myProfile?.showOnlineStatus ?: prefOnlineVisibility,
                 onToggleOnlineVisibility = { enabled ->
                     viewModel.toggleOnlineVisibility(enabled)
                 },
