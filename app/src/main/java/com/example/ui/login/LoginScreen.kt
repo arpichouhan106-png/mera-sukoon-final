@@ -57,6 +57,7 @@ import com.example.auth.signInWithUsernameAndPasswordWithProfile
 import com.example.auth.signOutUser
 import com.example.data.SavedAccount
 import com.example.data.SavedAccountsStore
+import com.example.ui.language.EmeraldAuroraStarlightBackground
 import com.example.ui.theme.SoftCoral
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -77,6 +78,7 @@ fun LoginScreen(
     infoBanner: String? = null,
     isAddingAnotherAccount: Boolean = false,
     onBackFromAddAccount: () -> Unit = {},
+    onFreshLoginOrSignup: () -> Unit = {},
     onAuthSuccess: (user: FirebaseUser, preferredProfileId: String?, preferredUsername: String?) -> Unit
 ) {
     val context = LocalContext.current
@@ -430,6 +432,7 @@ fun LoginScreen(
                                     username = loginResult.resolvedUsername,
                                     email = loginResult.user.email.orEmpty()
                                 )
+                                onFreshLoginOrSignup()
                                 onAuthSuccess(
                                     loginResult.user,
                                     loginResult.resolvedProfileId,
@@ -527,6 +530,7 @@ fun LoginScreen(
                                     username = loginResult.resolvedUsername,
                                     email = finalUser.email.orEmpty()
                                 )
+                                onFreshLoginOrSignup()
                                 onAuthSuccess(
                                     finalUser,
                                     finalUser.uid,
@@ -752,218 +756,192 @@ private fun WelcomeScreenContent(
     onOpenLogin: () -> Unit,
     onCreateNewAccountClick: () -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .testTag("welcome_landing_screen")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(280.dp)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
-                contentDescription = "Mera Sukoon evening chai atmosphere",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
+        EmeraldAuroraStarlightBackground()
+
+        if (showBackButton) {
+            IconButton(
+                onClick = onBackClick,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.75f)
-                            )
-                        )
-                    )
-            )
-            if (showBackButton) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .statusBarsPadding()
-                        .padding(8.dp)
-                        .testTag("add_account_back_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Profile",
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
+                    .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 24.dp)
+                    .padding(8.dp)
+                    .testTag("add_account_back_button")
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.opacityCompat(0.9f),
-                    shape = RoundedCornerShape(20.dp)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Sukoon Bhara Adda ✨",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Profile",
+                        tint = Color.White
                     )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Mera Sukoon - Chat & Dost",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Chai, GupShup aur Dil Ki Baat",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.92f)
-                )
             }
         }
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .weight(1f, fill = true)
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
+                    .widthIn(max = 560.dp)
+                    .fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "❤️",
-                            style = MaterialTheme.typography.headlineMedium
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "✨ Mera Sukoon — Dil Se Dil Tak",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Aapke apne sukoon bhare adda me swagat hai",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
+                Spacer(modifier = Modifier.weight(1.1f))
 
-            Spacer(modifier = Modifier.weight(1f, fill = true))
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (isLoading) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(44.dp)
+                // Only these two clean text lines centered above the buttons
+                Text(
+                    text = "Mera Sukoon - Chat & Dost",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 30.sp,
+                        lineHeight = 36.sp,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Verifying with Google...",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
+                    text = "✨ Dil Se Dil Tak",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        letterSpacing = 0.6.sp
+                    ),
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFA7F3D0),
+                    textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(16.dp))
-            } else {
-                // Strict 2-button system: Login and Create New Account
-                Button(
-                    onClick = onOpenLogin,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("welcome_login_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Key,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Login",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+
+                Spacer(modifier = Modifier.weight(1.0f))
+
+                if (!successBanner.isNullOrBlank()) {
+                    Surface(
+                        color = Color(0xFF0E7C61).copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, Color(0xFF6EE7B7).copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = successBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                OutlinedButton(
-                    onClick = onCreateNewAccountClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("welcome_create_account_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                ) {
-                    Text(
-                        text = "G",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = SoftCoral
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Create New Account",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = if (!existingUsernameBadge.isNullOrBlank()) {
+                                "$errorMessage ($existingUsernameBadge)"
+                            } else {
+                                errorMessage
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
                 }
+
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF34D399),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Verifying with Google...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFA7F3D0)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                } else {
+                    // Clean bottom Login and Create New Account buttons
+                    Button(
+                        onClick = onOpenLogin,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("welcome_login_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF10B981),
+                            contentColor = Color(0xFF022019)
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Login",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    OutlinedButton(
+                        onClick = onCreateNewAccountClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("welcome_create_account_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White.copy(alpha = 0.08f),
+                            contentColor = Color.White
+                        ),
+                        border = BorderStroke(1.3.dp, Color(0xFF6EE7B7).copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "G",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = SoftCoral
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Create New Account",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }

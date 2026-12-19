@@ -1957,6 +1957,32 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun updatePreferredAppLanguage(languageCode: String): Result<Unit> {
+        val cleanLang = languageCode.trim().take(40).ifBlank { "Hindi" }
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                preferredAppLanguage = cleanLang,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = requireUserId()
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "preferredAppLanguage" to cleanLang,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "Failed to save preferredAppLanguage to Firestore", e)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateUserLiveMood(
         mood: String,
         chatId: String? = null,

@@ -153,6 +153,7 @@ data class UserPublicProfile(
     val paidTalkMinutes: Long = 0L,
     val upiId: String = "",
     val liveMood: String = "🌿 Sukoon",
+    val preferredAppLanguage: String = "",
     val blockedByOwner: Boolean = false,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,

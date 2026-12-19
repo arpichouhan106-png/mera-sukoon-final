@@ -135,6 +135,7 @@ service cloud.firestore {
              (!('paidTalkMinutes' in data) || (data.paidTalkMinutes is int && data.paidTalkMinutes >= 0)) &&
              (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120)) &&
              (!('liveMood' in data) || (data.liveMood is string && data.liveMood.size() <= 80)) &&
+             (!('preferredAppLanguage' in data) || (data.preferredAppLanguage is string && data.preferredAppLanguage.size() <= 40)) &&
              (!('blockedByOwner' in data) || (data.blockedByOwner is bool));
     }
 
@@ -297,7 +298,7 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -319,7 +320,7 @@ service cloud.firestore {
                               incoming().email.lower() == request.auth.token.email.lower())
                            ) &&
                            isValidUserPublicProfile(incoming(), userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'lastSeenAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'updatedAt'])
                          ) ||
                          (
                            !isOwnerOfProfile(userId) &&

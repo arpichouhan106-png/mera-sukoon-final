@@ -1452,6 +1452,12 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun savePreferredAppLanguage(languageCode: String) {
+        viewModelScope.launch {
+            repository.updatePreferredAppLanguage(languageCode)
+        }
+    }
+
     fun updateMyLiveMood(
         mood: String,
         chatId: String? = null,

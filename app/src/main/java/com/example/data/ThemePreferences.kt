@@ -9,6 +9,8 @@ private const val THEME_PREFS_NAME = "mera_sukoon_settings_prefs"
 private const val KEY_DARK_MODE_SET = "dark_mode_is_set"
 private const val KEY_DARK_MODE_ENABLED = "dark_mode_enabled"
 private const val KEY_APP_LANGUAGE = "app_language"
+private const val KEY_PREFERRED_APP_LANGUAGE = "preferred_app_language"
+private const val KEY_LANGUAGE_SETUP_DONE_PREFIX = "language_setup_done_"
 private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
 private const val KEY_NOTIF_PERMISSION_PROMPTED = "notification_permission_prompted"
 
@@ -34,6 +36,11 @@ class ThemePreferences(context: Context) {
     private val _appLanguage = MutableStateFlow(readLanguage())
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
+    private val _preferredAppLanguage = MutableStateFlow(
+        prefs.getString(KEY_PREFERRED_APP_LANGUAGE, "").orEmpty().ifBlank { "Hindi" }
+    )
+    val preferredAppLanguage: StateFlow<String> = _preferredAppLanguage.asStateFlow()
+
     private val _notificationsEnabled = MutableStateFlow(prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true))
     val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
 
@@ -51,6 +58,28 @@ class ThemePreferences(context: Context) {
             .putString(KEY_APP_LANGUAGE, normalized)
             .apply()
         _appLanguage.value = normalized
+    }
+
+    fun getPreferredAppLanguage(): String =
+        prefs.getString(KEY_PREFERRED_APP_LANGUAGE, "").orEmpty().ifBlank { "Hindi" }
+
+    fun setPreferredAppLanguage(languageCode: String) {
+        val clean = languageCode.trim().take(40).ifBlank { "Hindi" }
+        prefs.edit()
+            .putString(KEY_PREFERRED_APP_LANGUAGE, clean)
+            .apply()
+        _preferredAppLanguage.value = clean
+        setAppLanguage(clean)
+    }
+
+    fun hasCompletedLanguageSelection(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return prefs.getBoolean("$KEY_LANGUAGE_SETUP_DONE_PREFIX$uid", false)
+    }
+
+    fun markLanguageSelectionCompleted(uid: String) {
+        if (uid.isBlank()) return
+        prefs.edit().putBoolean("$KEY_LANGUAGE_SETUP_DONE_PREFIX$uid", true).apply()
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {

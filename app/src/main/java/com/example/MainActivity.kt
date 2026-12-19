@@ -77,6 +77,7 @@ import com.example.ui.chat.PrivateChatScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.host.AdminControlScreen
 import com.example.ui.host.HostPanelScreen
+import com.example.ui.language.LanguageSelectionScreen
 import com.example.ui.login.LoginScreen
 import com.example.ui.notifications.NotificationsScreen
 import com.example.ui.profile.EarningsWalletScreen
@@ -309,9 +310,14 @@ fun AppContent(
         }
     }
 
+    var requireLanguageSelection by remember { mutableStateOf(false) }
+
     if (user == null || isExplicitlyLoggedOut || !isAuthenticatedSession) {
         LoginScreen(
             infoBanner = loginInfoBanner,
+            onFreshLoginOrSignup = {
+                requireLanguageSelection = true
+            },
             onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
                 loginInfoBanner = null
                 val resolvedProfileId = preferredProfileId?.takeIf { it.isNotBlank() } ?: loggedInUser.uid
@@ -344,6 +350,8 @@ fun AppContent(
                     themePrefs = themePrefs,
                     appLanguage = appLanguage,
                     onSelectLanguage = onSelectLanguage,
+                    requireLanguageSelection = requireLanguageSelection,
+                    onLanguageSelectionCompleted = { requireLanguageSelection = false },
                     pendingDeepLink = pendingDeepLink,
                     onConsumeDeepLink = onConsumeDeepLink,
                     onSwitchActiveProfile = { targetAccount ->
@@ -388,6 +396,9 @@ fun AppContent(
                     onBackFromAddAccount = {
                         isAddingAnotherAccount = false
                     },
+                    onFreshLoginOrSignup = {
+                        requireLanguageSelection = true
+                    },
                     onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
                         loginInfoBanner = null
                         val resolvedProfileId = preferredProfileId?.takeIf { it.isNotBlank() } ?: loggedInUser.uid
@@ -423,6 +434,8 @@ private fun AuthenticatedApp(
     themePrefs: ThemePreferences,
     appLanguage: String,
     onSelectLanguage: (String) -> Unit,
+    requireLanguageSelection: Boolean = false,
+    onLanguageSelectionCompleted: () -> Unit = {},
     pendingDeepLink: NotificationDeepLink?,
     onConsumeDeepLink: () -> Unit,
     onSwitchActiveProfile: (SavedAccount) -> Unit,
@@ -736,10 +749,31 @@ private fun AuthenticatedApp(
     }
 
     val initialDestination = remember(sessionKey) {
-        if (viewModel.isOwner) "host_panel" else "home"
+        when {
+            viewModel.isOwner -> "host_panel"
+            requireLanguageSelection || !themePrefs.hasCompletedLanguageSelection(activeProfileId) -> "language_selection"
+            else -> "home"
+        }
     }
 
     NavHost(navController = navController, startDestination = initialDestination) {
+        composable("language_selection") {
+            LanguageSelectionScreen(
+                initialSelectedCode = themePrefs.getPreferredAppLanguage(),
+                onContinue = { selectedLang ->
+                    themePrefs.setPreferredAppLanguage(selectedLang.code)
+                    themePrefs.markLanguageSelectionCompleted(activeProfileId)
+                    onSelectLanguage(selectedLang.code)
+                    viewModel.savePreferredAppLanguage(selectedLang.code)
+                    onLanguageSelectionCompleted()
+                    navController.navigate("home") {
+                        popUpTo("language_selection") { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+
         composable("home") {
             HomeScreen(
                 viewModel = viewModel,
