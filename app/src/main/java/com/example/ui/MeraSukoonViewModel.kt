@@ -63,6 +63,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -242,11 +244,95 @@ class MeraSukoonViewModel(
     val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
         repository.observeChatRequests().toUiStateFlow()
 
+    private val _storiesPageLimit = MutableStateFlow(20)
+    private val _isStoriesFeedActive = MutableStateFlow(true)
+    private var cachedStories: List<StoryItem> = emptyList()
+
+    private val _confessionsPageLimit = MutableStateFlow(20)
+    private val _isConfessionsFeedActive = MutableStateFlow(false)
+    private var cachedConfessions: List<DilKiBaatPost> = emptyList()
+
     val activeStories: StateFlow<UiState<List<StoryItem>>> =
-        repository.observeActiveStories().toUiStateFlow(UiState.Success(emptyList()))
+        combine(_isStoriesFeedActive, _storiesPageLimit) { active, limit -> active to limit }
+            .distinctUntilChanged()
+            .flatMapLatest { (active, limit) ->
+                if (!active) {
+                    flowOf(UiState.Success(cachedStories))
+                } else {
+                    repository.observeActiveStories(limitCount = limit)
+                        .map { list ->
+                            cachedStories = list
+                            UiState.Success(list) as UiState<List<StoryItem>>
+                        }
+                        .onStart {
+                            emit(
+                                if (cachedStories.isNotEmpty()) UiState.Success(cachedStories)
+                                else UiState.Success(emptyList())
+                            )
+                        }
+                        .catch { error ->
+                            if (error is CancellationException) throw error
+                            emit(UiState.Error(error.localizedMessage ?: "Stories load nahi ho sake."))
+                        }
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Success(emptyList())
+            )
 
     val confessions: StateFlow<UiState<List<DilKiBaatPost>>> =
-        repository.observeConfessions().toUiStateFlow()
+        combine(_isConfessionsFeedActive, _confessionsPageLimit) { active, limit -> active to limit }
+            .distinctUntilChanged()
+            .flatMapLatest { (active, limit) ->
+                if (!active) {
+                    flowOf(UiState.Success(cachedConfessions))
+                } else {
+                    repository.observeConfessions(limitCount = limit)
+                        .map { list ->
+                            cachedConfessions = list
+                            UiState.Success(list) as UiState<List<DilKiBaatPost>>
+                        }
+                        .onStart {
+                            emit(
+                                if (cachedConfessions.isNotEmpty()) UiState.Success(cachedConfessions)
+                                else UiState.Loading
+                            )
+                        }
+                        .catch { error ->
+                            if (error is CancellationException) throw error
+                            emit(UiState.Error(error.localizedMessage ?: "Posts load nahi ho sake."))
+                        }
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
+
+    fun setStoriesFeedActive(active: Boolean) {
+        _isStoriesFeedActive.value = active
+    }
+
+    fun loadMoreStories() {
+        val current = _storiesPageLimit.value
+        if (current < 100 && cachedStories.size >= (current - 2).coerceAtLeast(1)) {
+            _storiesPageLimit.value = (current + 20).coerceAtMost(100)
+        }
+    }
+
+    fun setConfessionsFeedActive(active: Boolean) {
+        _isConfessionsFeedActive.value = active
+    }
+
+    fun loadMoreConfessions() {
+        val current = _confessionsPageLimit.value
+        if (current < 120 && cachedConfessions.size >= (current - 3).coerceAtLeast(1)) {
+            _confessionsPageLimit.value = (current + 20).coerceAtMost(120)
+        }
+    }
 
     val notificationsList: StateFlow<UiState<List<UserNotificationItem>>> =
         repository.observeAllNotifications().toUiStateFlow(UiState.Success(emptyList()))
@@ -1798,6 +1884,12 @@ class MeraSukoonViewModel(
         }
     }
 
+    private fun resolvePreferredLanguage(): String {
+        val profileLang = effectiveProfile().preferredAppLanguage.trim()
+        if (profileLang.isNotBlank()) return profileLang
+        return themePrefs?.appLanguage?.value?.trim().orEmpty()
+    }
+
     private suspend fun generateAndSaveAiReply(
         style: String,
         userMessage: String,
@@ -1808,12 +1900,14 @@ class MeraSukoonViewModel(
         _isAiGenerating.value = true
         _aiErrorMessage.value = null
         _streamingAiText.value = ""
+        val preferredLang = resolvePreferredLanguage()
         try {
             val reply = aiHelper.streamReply(
                 styleLabel = style,
                 userMessage = userMessage,
                 historyPairs = historySnapshot,
                 audioBase64 = audioBase64,
+                preferredLanguage = preferredLang,
                 onChunk = { accumulated ->
                     _streamingAiText.value = accumulated
                 }
@@ -1841,10 +1935,59 @@ class MeraSukoonViewModel(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Auto-reply failed", e)
-            _aiErrorMessage.value = "Abhi connect hone mein thodi samasya aayi. Kripya dubara bhejein."
+            val fallbackReply = aiHelper.offlineFallbackReplyFor(preferredLang)
+            val fallbackMsgId = UUID.randomUUID().toString()
+            _optimisticHostMessages.value = _optimisticHostMessages.value + HostChatMessage(
+                id = fallbackMsgId,
+                userId = currentUserId,
+                senderId = "saathi",
+                senderName = "Dil Se Sukoon",
+                senderRole = "AI",
+                style = style,
+                text = fallbackReply,
+                createdAt = Timestamp.now()
+            )
+            repository.saveAiHostReply(currentUserId, style, fallbackReply, fallbackMsgId)
         } finally {
             _isAiGenerating.value = false
             _streamingAiText.value = null
+        }
+    }
+
+    fun generateListenerAutoReplyAfterTimeout(
+        userMessage: String,
+        onReplyReady: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val mode = repository.getHostChatModeOrDefault(currentUserId)
+            if (mode == "HUMAN") {
+                return@launch
+            }
+            val preferredLang = resolvePreferredLanguage()
+            val historySnapshot = ((myHostMessages.value as? UiState.Success)?.data ?: emptyList())
+                .takeLast(8)
+                .map { it.senderRole to it.text }
+            val replyText = aiHelper.generateShortAutoReply(
+                preferredLanguage = preferredLang,
+                userMessage = userMessage,
+                styleLabel = "Dil Se Sukoon",
+                historyPairs = historySnapshot
+            )
+            if (replyText.isNotBlank()) {
+                val replyId = UUID.randomUUID().toString()
+                _optimisticHostMessages.value = _optimisticHostMessages.value + HostChatMessage(
+                    id = replyId,
+                    userId = currentUserId,
+                    senderId = "saathi",
+                    senderName = "Dil Se Sukoon",
+                    senderRole = "AI",
+                    style = "Dil Se Sukoon",
+                    text = replyText,
+                    createdAt = Timestamp.now()
+                )
+                repository.saveAiHostReply(currentUserId, "Dil Se Sukoon", replyText, replyId)
+                onReplyReady(replyText)
+            }
         }
     }
 
@@ -2177,6 +2320,9 @@ class MeraSukoonViewModel(
         bgStyleIndex: Long = 0L,
         visibility: String = "EVERYONE",
         mentionedUserIds: List<String> = emptyList(),
+        mentionedUsernames: List<String> = emptyList(),
+        originalAuthorUsername: String = "",
+        originalAuthorName: String = "",
         bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
@@ -2220,7 +2366,10 @@ class MeraSukoonViewModel(
                 visibility = visibility,
                 allowedViewerIds = allowedIds,
                 allowedOwnerUids = allowedOwnerUids,
-                mentionedUserIds = mentionedUserIds
+                mentionedUserIds = mentionedUserIds,
+                mentionedUsernames = mentionedUsernames,
+                originalAuthorUsername = originalAuthorUsername,
+                originalAuthorName = originalAuthorName
             ).onSuccess {
                 repository.incrementDailyStoryOrPostCount(priv)
                 _statusBannerMessage.value = when (storyType) {
@@ -2234,6 +2383,28 @@ class MeraSukoonViewModel(
                 onPosted()
             }
         }
+    }
+
+    suspend fun searchMentionableUsers(query: String): List<Pair<String, String>> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val blocked = (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty().toSet()
+        return repository.searchUsers(trimmed)
+            .getOrDefault(emptyList())
+            .filter { user ->
+                user.userId.isNotBlank() &&
+                    user.userId != currentUserId &&
+                    user.userId !in blocked
+            }
+            .map { user ->
+                val handle = user.uniqueId.trim().removePrefix("@").removePrefix("#")
+                val label = buildString {
+                    append(user.publicDisplayName())
+                    if (handle.isNotBlank()) append(" (@$handle)")
+                }
+                user.userId to label
+            }
+            .distinctBy { it.first }
     }
 
     fun postPhotoStory(

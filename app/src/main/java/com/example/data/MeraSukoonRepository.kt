@@ -2617,6 +2617,14 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun getHostChatModeOrDefault(targetUserId: String): String {
+        if (isGuestMode || db == null || targetUserId.isBlank()) return "AI"
+        return runCatching {
+            val snap = requireDb().collection("host_chats").document(targetUserId).get().await()
+            snap.getString("mode")?.takeIf { it == "AI" || it == "HUMAN" } ?: "AI"
+        }.getOrDefault("AI")
+    }
+
     suspend fun setHostMode(targetUserId: String, mode: String): Result<Unit> {
         if (isGuestMode || db == null) return Result.success(Unit)
         val path = "host_chats/$targetUserId"
@@ -2980,11 +2988,14 @@ class MeraSukoonRepository(
 
     // --- 24-Hour Personal Stories (Base64 photo or Text/Shayari — NO Firebase Storage) ---
 
-    fun observeActiveStories(): Flow<List<StoryItem>> {
+    fun observeActiveStories(limitCount: Int = 20): Flow<List<StoryItem>> {
+        val safeLimit = limitCount.coerceIn(10, 100).toLong()
         if (isGuestMode || db == null) {
             return guestStories.map { list ->
                 val now = System.currentTimeMillis()
-                list.filter { it.expiresAtMs > now }.sortedBy { it.createdAtMs }
+                list.filter { it.expiresAtMs > now }
+                    .sortedBy { it.createdAtMs }
+                    .takeLast(safeLimit.toInt())
             }
         }
         return flow {
@@ -2994,15 +3005,15 @@ class MeraSukoonRepository(
             val storiesCol = firestore.collection("stories")
             val publicFlow = storiesCol
                 .whereEqualTo("visibility", "EVERYONE")
-                .limit(100)
+                .limit(safeLimit)
                 .snapshots()
                 .map { it.toObjects(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .handleStreamErrors(OperationType.LIST, "stories", uid)
 
             val ownQuery = if (uid == authUid) {
-                storiesCol.whereEqualTo("authorId", uid).limit(30)
+                storiesCol.whereEqualTo("authorId", uid).limit(safeLimit)
             } else {
-                storiesCol.whereEqualTo("ownerUid", authUid).limit(30)
+                storiesCol.whereEqualTo("ownerUid", authUid).limit(safeLimit)
             }
             val ownFlow = ownQuery
                 .snapshots()
@@ -3013,9 +3024,9 @@ class MeraSukoonRepository(
                 .handleStreamErrors(OperationType.LIST, "stories", uid)
 
             val followersQuery = if (uid == authUid) {
-                storiesCol.whereArrayContains("allowedViewerIds", uid).limit(100)
+                storiesCol.whereArrayContains("allowedViewerIds", uid).limit(safeLimit)
             } else {
-                storiesCol.whereArrayContains("allowedOwnerUids", authUid).limit(100)
+                storiesCol.whereArrayContains("allowedOwnerUids", authUid).limit(safeLimit)
             }
             val followersFlow = followersQuery
                 .snapshots()
@@ -3069,7 +3080,10 @@ class MeraSukoonRepository(
         visibility: String,
         allowedViewerIds: List<String>,
         allowedOwnerUids: List<String> = emptyList(),
-        mentionedUserIds: List<String> = emptyList()
+        mentionedUserIds: List<String> = emptyList(),
+        mentionedUsernames: List<String> = emptyList(),
+        originalAuthorUsername: String = "",
+        originalAuthorName: String = ""
     ): Result<Unit> {
         val cleanType = when (storyType) {
             "PHOTO" -> "PHOTO"
@@ -3161,6 +3175,9 @@ class MeraSukoonRepository(
                 viewerIds = emptyList(),
                 likes = emptyList(),
                 mentionedUserIds = mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20),
+                mentionedUsernames = mentionedUsernames.map { it.trim().removePrefix("@").take(40) }.filter { it.isNotBlank() }.distinct().take(20),
+                originalAuthorUsername = originalAuthorUsername.trim().removePrefix("@").take(60),
+                originalAuthorName = originalAuthorName.trim().take(60),
                 createdAtMs = nowMs,
                 expiresAtMs = expiresAtMs,
                 createdAt = Timestamp.now()
@@ -3194,10 +3211,15 @@ class MeraSukoonRepository(
                 "viewerIds" to emptyList<String>(),
                 "likes" to emptyList<String>(),
                 "mentionedUserIds" to mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20),
+                "mentionedUsernames" to mentionedUsernames.map { it.trim().removePrefix("@").take(40) }.filter { it.isNotBlank() }.distinct().take(20),
                 "createdAtMs" to nowMs,
                 "expiresAtMs" to expiresAtMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
+            val cleanOrigHandle = originalAuthorUsername.trim().removePrefix("@").take(60)
+            val cleanOrigName = originalAuthorName.trim().take(60)
+            if (cleanOrigHandle.isNotBlank()) payload["originalAuthorUsername"] = cleanOrigHandle
+            if (cleanOrigName.isNotBlank()) payload["originalAuthorName"] = cleanOrigName
             // Keep total Firestore doc comfortably under 1 MiB
             val mediaSize = (imageBase64?.length ?: 0) + (videoBase64?.length ?: 0) + (safeMusicAudio?.length ?: 0)
             val maxSafeAvatarChars = (850_000 - mediaSize).coerceAtLeast(0).coerceAtMost(360_000)
@@ -3254,6 +3276,13 @@ class MeraSukoonRepository(
                 }
             }
             val cleanMentions = mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20)
+            val creatorUsername = myProfile.uniqueId
+                .trim()
+                .removePrefix("@")
+                .removePrefix("#")
+                .ifBlank { myProfile.publicDisplayName() }
+                .take(40)
+            val notifTitle = "🔔 @$creatorUsername ne aapko apni story mein mention kiya hai".take(100)
             cleanMentions.forEach { targetUid ->
                 runCatching {
                     val notifRef = firestore.collection("notifications")
@@ -3264,9 +3293,9 @@ class MeraSukoonRepository(
                         mapOf(
                             "type" to "STORY_MENTION",
                             "senderUid" to uid,
-                            "senderName" to myProfile.publicDisplayName(),
-                            "title" to "${myProfile.publicDisplayName()} ne aapko Story mein @mention kiya!",
-                            "body" to "Story dekhein aur 🔁 Add to My Story se re-share karein.",
+                            "senderName" to myProfile.publicDisplayName().take(60),
+                            "title" to notifTitle,
+                            "body" to "Tap to view & 🔁 Add to My Story",
                             "isRead" to false,
                             "timestamp" to FieldValue.serverTimestamp()
                         )
@@ -3378,13 +3407,14 @@ class MeraSukoonRepository(
 
     // --- Dil Ki Baat (Anonymous Confession Wall) ---
 
-    fun observeConfessions(): Flow<List<DilKiBaatPost>> {
+    fun observeConfessions(limitCount: Int = 20): Flow<List<DilKiBaatPost>> {
+        val safeLimit = limitCount.coerceIn(10, 120).toLong()
         if (isGuestMode || db == null) {
             return guestConfessions.map { list ->
                 list.sortedWith(
                     compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
                         .thenByDescending { it.createdAtMs }
-                )
+                ).take(safeLimit.toInt())
             }
         }
         return flow {
@@ -3393,7 +3423,7 @@ class MeraSukoonRepository(
             emitAll(
                 requireDb().collection("confessions")
                     .orderBy("createdAtMs", Query.Direction.DESCENDING)
-                    .limit(100)
+                    .limit(safeLimit)
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(DilKiBaatPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -4738,9 +4768,10 @@ class MeraSukoonRepository(
         val firestore = requireDb()
         var path = "owner_notifications"
         return try {
-            // 1. Route conversation directly to Owner's Host Inbox (HUMAN mode)
+            // 1. Route conversation directly to Owner's Host Inbox while preserving Owner's manual Auto-Reply toggle
             val threadRef = firestore.collection("host_chats").document(uid)
             val threadSnap = runCatching { threadRef.get().await() }.getOrNull()
+            val existingMode = threadSnap?.getString("mode")?.takeIf { it == "AI" || it == "HUMAN" } ?: "AI"
             val escalatedText = "🔔 [Listener Escalation${if (mood.isNotBlank()) " • $mood" else ""}]: $preview"
             if (threadSnap == null || !threadSnap.exists()) {
                 path = threadRef.path
@@ -4750,7 +4781,7 @@ class MeraSukoonRepository(
                         "userName" to myProfile.nickname.ifBlank { "Dost" }.take(30),
                         "userUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
                         "userAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
-                        "mode" to "HUMAN",
+                        "mode" to "AI",
                         "aiStyle" to "Dil Se Sukoon",
                         "lastMessage" to escalatedText,
                         "lastMessageBy" to "USER",
@@ -4768,7 +4799,7 @@ class MeraSukoonRepository(
                         "userName" to myProfile.nickname.ifBlank { "Dost" }.take(30),
                         "userUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
                         "userAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
-                        "mode" to "HUMAN",
+                        "mode" to existingMode,
                         "lastMessage" to escalatedText,
                         "lastMessageBy" to "USER",
                         "lastUserMessageAt" to FieldValue.serverTimestamp(),

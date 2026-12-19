@@ -509,13 +509,8 @@ fun SukoonCardBackgroundLayer(
     }
 }
 
-fun decodeConfessionPhotoBitmap(base64: String?): Bitmap? {
-    if (base64.isNullOrBlank()) return null
-    return runCatching {
-        val bytes = Base64.decode(base64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    }.getOrNull()
-}
+fun decodeConfessionPhotoBitmap(base64: String?): Bitmap? =
+    com.example.ui.components.decodeBase64Bitmap(base64)
 
 suspend fun compressConfessionGalleryPhotoToBase64(context: Context, uri: Uri): String? =
     withContext(Dispatchers.IO) {

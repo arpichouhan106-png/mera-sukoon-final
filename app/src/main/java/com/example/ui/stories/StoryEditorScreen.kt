@@ -107,7 +107,10 @@ data class StoryPublishRequest(
     val caption: String = "",
     val bgStyleIndex: Long = 0L,
     val visibility: String = "EVERYONE",
-    val mentionedUserIds: List<String> = emptyList()
+    val mentionedUserIds: List<String> = emptyList(),
+    val mentionedUsernames: List<String> = emptyList(),
+    val originalAuthorUsername: String = "",
+    val originalAuthorName: String = ""
 )
 
 @OptIn(UnstableApi::class)
@@ -117,6 +120,7 @@ fun StoryEditorDialog(
     mediaUri: Uri,
     initialVisibility: String = "EVERYONE",
     availableFriends: List<Pair<String, String>> = emptyList(),
+    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)? = null,
     isPublishing: Boolean = false,
     onCancel: () -> Unit,
     onShare: (StoryPublishRequest) -> Unit,
@@ -130,6 +134,14 @@ fun StoryEditorDialog(
     var caption by remember { mutableStateOf("") }
     var visibility by remember { mutableStateOf(initialVisibility) }
     var selectedMentionUids by remember { mutableStateOf<List<String>>(emptyList()) }
+    val mentionLabelsByUid = remember { mutableStateMapOf<String, String>() }
+    LaunchedEffect(availableFriends) {
+        availableFriends.forEach { (uid, label) ->
+            if (uid.isNotBlank() && label.isNotBlank()) {
+                mentionLabelsByUid[uid] = label
+            }
+        }
+    }
     var showMentionPickerDialog by remember { mutableStateOf(false) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
@@ -550,11 +562,8 @@ fun StoryEditorDialog(
                                 )
                             }
 
-                            val friendLabelByUid = remember(availableFriends) {
-                                availableFriends.toMap()
-                            }
                             selectedMentionUids.forEach { mentionUid ->
-                                val rawLabel = friendLabelByUid[mentionUid] ?: mentionUid
+                                val rawLabel = mentionLabelsByUid[mentionUid] ?: mentionUid
                                 val shortName = rawLabel.substringBefore(" (").ifBlank { rawLabel }
                                 InputChip(
                                     selected = true,
@@ -646,7 +655,12 @@ fun StoryEditorDialog(
                                                         overlayTextY = overlayYNorm.toDouble(),
                                                         caption = caption,
                                                         visibility = visibility,
-                                                        mentionedUserIds = selectedMentionUids
+                                                        mentionedUserIds = selectedMentionUids,
+                                                        mentionedUsernames = selectedMentionUids.mapNotNull { uid ->
+                                                            val lbl = mentionLabelsByUid[uid].orEmpty()
+                                                            val inParens = lbl.substringAfter("(@", "").substringBefore(")", "")
+                                                            inParens.ifBlank { lbl.substringBefore(" (").removePrefix("@").trim() }.takeIf { it.isNotBlank() }
+                                                        }.distinct()
                                                     )
                                                 )
                                             }
@@ -687,7 +701,12 @@ fun StoryEditorDialog(
                                                         overlayTextY = overlayYNorm.toDouble(),
                                                         caption = caption,
                                                         visibility = visibility,
-                                                        mentionedUserIds = selectedMentionUids
+                                                        mentionedUserIds = selectedMentionUids,
+                                                        mentionedUsernames = selectedMentionUids.mapNotNull { uid ->
+                                                            val lbl = mentionLabelsByUid[uid].orEmpty()
+                                                            val inParens = lbl.substringAfter("(@", "").substringBefore(")", "")
+                                                            inParens.ifBlank { lbl.substringBefore(" (").removePrefix("@").trim() }.takeIf { it.isNotBlank() }
+                                                        }.distinct()
                                                     )
                                                 )
                                             }
@@ -1053,18 +1072,39 @@ fun StoryEditorDialog(
 
     if (showMentionPickerDialog) {
         var mentionSearchQuery by remember { mutableStateOf("") }
-        val filteredFriends = remember(availableFriends, mentionSearchQuery) {
+        var remoteResults by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+        var isSearchingRemote by remember { mutableStateOf(false) }
+
+        LaunchedEffect(mentionSearchQuery, onSearchUsers) {
+            val q = mentionSearchQuery.trim()
+            if (q.isEmpty() || onSearchUsers == null) {
+                remoteResults = emptyList()
+                isSearchingRemote = false
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(250L)
+            isSearchingRemote = true
+            val found = runCatching { onSearchUsers(q) }.getOrDefault(emptyList())
+            found.forEach { (uid, label) ->
+                if (uid.isNotBlank() && label.isNotBlank()) mentionLabelsByUid[uid] = label
+            }
+            remoteResults = found
+            isSearchingRemote = false
+        }
+
+        val filteredFriends = remember(availableFriends, remoteResults, mentionSearchQuery) {
             val q = mentionSearchQuery.trim().lowercase()
-            if (q.isEmpty()) availableFriends
+            val localMatches = if (q.isEmpty()) availableFriends
             else availableFriends.filter { (uid, label) ->
                 label.lowercase().contains(q) || uid.lowercase().contains(q)
             }
+            (localMatches + remoteResults).distinctBy { it.first }
         }
         AlertDialog(
             onDismissRequest = { showMentionPickerDialog = false },
             title = {
                 Text(
-                    text = "@ Mention Friends & Followers",
+                    text = "@ Mention Friends & Users",
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -1082,7 +1122,12 @@ fun StoryEditorDialog(
                         placeholder = { Text("Search name or @username...") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         trailingIcon = {
-                            if (mentionSearchQuery.isNotEmpty()) {
+                            if (isSearchingRemote) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else if (mentionSearchQuery.isNotEmpty()) {
                                 IconButton(onClick = { mentionSearchQuery = "" }) {
                                     Icon(Icons.Default.Close, contentDescription = "Clear search")
                                 }
@@ -1095,21 +1140,18 @@ fun StoryEditorDialog(
                             .testTag("story_mention_search_input")
                     )
 
-                    if (availableFriends.isEmpty()) {
+                    if (filteredFriends.isEmpty() && !isSearchingRemote) {
                         Text(
-                            text = "Abhi koi connected friend ya follower nahi hai. Pehle kisi dost ko follow karein.",
+                            text = if (mentionSearchQuery.isBlank()) {
+                                "Upar name ya @username type karke kisi bhi user ko mention karein."
+                            } else {
+                                "Koi matching user nahi mila."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 12.dp)
                         )
-                    } else if (filteredFriends.isEmpty()) {
-                        Text(
-                            text = "Koi matching friend ya follower nahi mila.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    } else {
+                    } else if (filteredFriends.isNotEmpty()) {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1120,6 +1162,7 @@ fun StoryEditorDialog(
                                 val isMentioned = friendUid in selectedMentionUids
                                 Surface(
                                     onClick = {
+                                        mentionLabelsByUid[friendUid] = friendLabel
                                         selectedMentionUids = if (isMentioned) {
                                             selectedMentionUids - friendUid
                                         } else {

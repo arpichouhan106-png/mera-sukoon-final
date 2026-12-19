@@ -974,6 +974,9 @@ private fun AuthenticatedApp(
                         bgStyleIndex = request.bgStyleIndex,
                         visibility = request.visibility,
                         mentionedUserIds = request.mentionedUserIds,
+                        mentionedUsernames = request.mentionedUsernames,
+                        originalAuthorUsername = request.originalAuthorUsername,
+                        originalAuthorName = request.originalAuthorName,
                         bypassDailyQuota = bypassQuota,
                         onNeedRewardAd = onNeedAd,
                         onPosted = onDone
@@ -1010,6 +1013,10 @@ private fun AuthenticatedApp(
         }
 
         composable("earnings_wallet") {
+            DisposableEffect(Unit) {
+                viewModel.setConfessionsFeedActive(true)
+                onDispose { viewModel.setConfessionsFeedActive(false) }
+            }
             val myDilKiBaatPosts by viewModel.myDilKiBaatPosts.collectAsStateWithLifecycle()
             val likeGameCoins by viewModel.likeGameCoins.collectAsStateWithLifecycle()
             val paidTalkMinutes by viewModel.paidTalkMinutes.collectAsStateWithLifecycle()

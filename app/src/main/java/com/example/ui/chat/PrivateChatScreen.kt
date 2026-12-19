@@ -252,6 +252,7 @@ fun PrivateChatScreen(
         }
     }
     var showNoReplyFallbackBanner by remember { mutableStateOf(false) }
+    var autoFallbackReplyText by remember(chatId) { mutableStateOf<String?>(null) }
     var escalatedForKeyMs by remember(chatId) { mutableLongStateOf(-1L) }
     LaunchedEffect(
         isListenerSession,
@@ -262,7 +263,10 @@ fun PrivateChatScreen(
         hasFriendRepliedAfter
     ) {
         showNoReplyFallbackBanner = false
-        if (!isListenerSession || hasFriendRepliedAfter) return@LaunchedEffect
+        if (!isListenerSession || hasFriendRepliedAfter) {
+            autoFallbackReplyText = null
+            return@LaunchedEffect
+        }
 
         val referenceMs = if (lastUserMsgMs > 0L) lastUserMsgMs else sessionStartMs
         val isListenerOffline = friendProfile != null && (
@@ -279,6 +283,8 @@ fun PrivateChatScreen(
         showNoReplyFallbackBanner = true
         if (escalatedForKeyMs < referenceMs) {
             escalatedForKeyMs = referenceMs
+            val previewText = lastUserMsg?.text.orEmpty()
+                .ifBlank { "Hi, I want someone to talk to right now." }
             viewModel.escalateListenerChatToOwner(
                 listenerProfile = friendProfile ?: UserPublicProfile(
                     userId = friendId,
@@ -286,10 +292,15 @@ fun PrivateChatScreen(
                     uniqueId = friendUniqueId,
                     online = false
                 ),
-                userMessagePreview = lastUserMsg?.text.orEmpty()
-                    .ifBlank { "User ne Listener chat shuru ki hai — 20s mein reply nahi mila." },
+                userMessagePreview = previewText,
                 mood = currentChat?.listenerMood.orEmpty(),
                 chatId = chatId
+            )
+            viewModel.generateListenerAutoReplyAfterTimeout(
+                userMessage = previewText,
+                onReplyReady = { replyText ->
+                    autoFallbackReplyText = replyText
+                }
             )
         }
     }
@@ -1008,25 +1019,42 @@ fun PrivateChatScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "20s mein reply nahi mila — chat Official Host ko route kar di gayi hai!",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = { onSwitchToHostAi(currentChat?.listenerMood.orEmpty()) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("fallback_switch_host_ai_btn")
+                        if (!autoFallbackReplyText.isNullOrBlank()) {
+                            Text(
+                                text = "🌿 Dil Se Sukoon: ${autoFallbackReplyText.orEmpty()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Host / AI ✨", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (autoFallbackReplyText.isNullOrBlank()) {
+                                    "Abhi listener busy hain — aapki baat sunne ke liye saathi jud raha hai! ✨"
+                                } else {
+                                    "Aaram se apni baat yahan continue karein 💛"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { onSwitchToHostAi(currentChat?.listenerMood.orEmpty()) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("fallback_switch_host_ai_btn")
+                            ) {
+                                Text("Dil Se Sukoon ✨", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -1353,12 +1381,7 @@ private fun PrivateMessageBubbleItem(
                                     .padding(6.dp)
                             ) {
                                 val thumbBitmap = remember(msg.storyThumbnailBase64) {
-                                    msg.storyThumbnailBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
-                                        runCatching {
-                                            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                        }.getOrNull()
-                                    }
+                                    com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
                                 }
                                 if (thumbBitmap != null) {
                                     androidx.compose.foundation.Image(

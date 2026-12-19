@@ -61,12 +61,17 @@ fun DilKiBaatTab(
     var isWallMuted by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
+        viewModel.setConfessionsFeedActive(true)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> isLifecycleActive = true
+                Lifecycle.Event.ON_RESUME -> {
+                    isLifecycleActive = true
+                    viewModel.setConfessionsFeedActive(true)
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     isLifecycleActive = false
                     wallAudioPlayer.stop()
+                    viewModel.setConfessionsFeedActive(false)
                 }
                 else -> Unit
             }
@@ -75,6 +80,7 @@ fun DilKiBaatTab(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             wallAudioPlayer.stop()
+            viewModel.setConfessionsFeedActive(false)
         }
     }
 
@@ -88,6 +94,12 @@ fun DilKiBaatTab(
 
     val postsList = (confessionsState as? UiState.Success)?.data.orEmpty()
     val pagerState = rememberPagerState(pageCount = { postsList.size })
+
+    LaunchedEffect(pagerState.currentPage, postsList.size) {
+        if (postsList.size >= 15 && pagerState.currentPage >= postsList.size - 3) {
+            viewModel.loadMoreConfessions()
+        }
+    }
 
     val activePost = postsList.getOrNull(pagerState.settledPage)
 

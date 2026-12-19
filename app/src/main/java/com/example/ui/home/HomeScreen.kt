@@ -137,11 +137,13 @@ fun HomeScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.setMeriChatsOpen(false)
+            viewModel.setStoriesFeedActive(false)
         }
     }
 
     LaunchedEffect(isScreenResumed, selectedTab) {
         viewModel.setMeriChatsOpen(isScreenResumed && selectedTab == 0)
+        viewModel.setStoriesFeedActive(isScreenResumed && selectedTab == 0)
     }
 
     BackHandler {
@@ -165,6 +167,8 @@ fun HomeScreen(
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
     val globalNotice by viewModel.globalNotice.collectAsState()
+    val liveSettings by viewModel.liveSettings.collectAsState()
+    var dismissedLiveBannerText by remember { mutableStateOf<String?>(null) }
     val unreadChatIds by viewModel.unreadChatIds.collectAsState()
 
     val onlineListeners by viewModel.onlineListeners.collectAsState()
@@ -328,6 +332,7 @@ fun HomeScreen(
             remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
             initialEditorMedia = pendingIncomingMedia,
             availableFriends = availableMentionFriends,
+            onSearchUsers = { q -> viewModel.searchMentionableUsers(q) },
             onPostPhotoStory = { b64, caption, visibility, bypassQuota, onNeedAd, onDone ->
                 viewModel.postPhotoStory(b64, caption, visibility, bypassQuota, onNeedAd, onDone)
             },
@@ -360,6 +365,9 @@ fun HomeScreen(
                     bgStyleIndex = request.bgStyleIndex,
                     visibility = request.visibility,
                     mentionedUserIds = request.mentionedUserIds,
+                    mentionedUsernames = request.mentionedUsernames,
+                    originalAuthorUsername = request.originalAuthorUsername,
+                    originalAuthorName = request.originalAuthorName,
                     bypassDailyQuota = bypassQuota,
                     onNeedRewardAd = onNeedAd,
                     onPosted = {
@@ -449,13 +457,12 @@ fun HomeScreen(
                     !story.imageBase64.isNullOrBlank() -> "PHOTO"
                     else -> "TEXT"
                 }
-                val reshareCaption = buildString {
-                    if (story.caption.isNotBlank()) append(story.caption)
-                    if (story.authorName.isNotBlank()) {
-                        if (isNotEmpty()) append(" • ")
-                        append("via @${story.authorUniqueId.removePrefix("#").ifBlank { story.authorName }}")
-                    }
-                }
+                val origUsername = story.originalAuthorUsername
+                    .ifBlank { story.authorUniqueId.trim().removePrefix("@").removePrefix("#") }
+                    .ifBlank { story.authorName }
+                    .take(60)
+                val origName = story.originalAuthorName.ifBlank { story.authorName }.take(60)
+                val reshareCaption = story.caption.trim()
                 viewModel.postRichStory(
                     storyType = resolvedType,
                     imageBase64 = if (resolvedType == "PHOTO") story.imageBase64 else null,
@@ -478,6 +485,8 @@ fun HomeScreen(
                     caption = reshareCaption,
                     bgStyleIndex = story.bgStyleIndex,
                     visibility = "EVERYONE",
+                    originalAuthorUsername = origUsername,
+                    originalAuthorName = origName,
                     bypassDailyQuota = true,
                     onNeedRewardAd = {},
                     onPosted = {
@@ -886,6 +895,63 @@ fun HomeScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            val showLiveBanner = liveSettings.bannerEnabled &&
+                liveSettings.bannerText.isNotBlank() &&
+                dismissedLiveBannerText != liveSettings.bannerText
+            LaunchedEffect(liveSettings.bannerEnabled) {
+                if (!liveSettings.bannerEnabled) {
+                    dismissedLiveBannerText = null
+                }
+            }
+            if (showLiveBanner) {
+                Surface(
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("live_announcement_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xFFE6F4EE),
+                                        Color(0xFFFDF6DC)
+                                    )
+                                )
+                            )
+                            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("📢", fontSize = 19.sp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = liveSettings.bannerText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0E4D3B),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { dismissedLiveBannerText = liveSettings.bannerText },
+                            modifier = Modifier.testTag("dismiss_live_announcement_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss announcement",
+                                tint = Color(0xFF0E4D3B).copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             val activeNotice = globalNotice?.takeIf { it.isActive && it.message.isNotBlank() }
             if (activeNotice != null) {
                 Surface(
@@ -1526,7 +1592,8 @@ fun HomeScreen(
                                 storyGroups = storyGroups,
                                 onAddStoryClick = { showStoryCreator = true },
                                 onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },
-                                currentUserId = viewModel.currentUserId
+                                currentUserId = viewModel.currentUserId,
+                                onLoadMoreStories = { viewModel.loadMoreStories() }
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))

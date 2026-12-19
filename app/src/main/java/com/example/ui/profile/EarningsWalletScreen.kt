@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -253,6 +254,9 @@ fun EarningsWalletScreen(
 
                 // 3 Clean Stat Cards (Listener Rating, Talking Minutes, Like Game Coins)
                 item(key = "stats_row") {
+                    val highestSinglePostLikes = remember(myDilKiBaatPosts) {
+                        myDilKiBaatPosts.maxOfOrNull { it.heartUserIds.size } ?: 0
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -272,7 +276,7 @@ fun EarningsWalletScreen(
                             iconTint = MaterialTheme.colorScheme.primary,
                             label = "Talking Minutes",
                             value = "$paidTalkMinutes Min",
-                            sub = "₹${String.format(Locale.US, "%.2f", liveSettings.listenerRatePer10Min)} / 10 Min",
+                            sub = "",
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stat_talking_minutes")
@@ -281,8 +285,8 @@ fun EarningsWalletScreen(
                             icon = Icons.Default.EmojiEvents,
                             iconTint = Color(0xFFE65100),
                             label = "Like Game Coins",
-                            value = "$likeGameCoins 🪙",
-                            sub = "${liveSettings.postLikeTarget} = ₹${liveSettings.postRewardAmount}",
+                            value = "Top Post: $highestSinglePostLikes / ${liveSettings.postLikeTarget}",
+                            sub = "",
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stat_like_game_coins")
@@ -844,9 +848,11 @@ private fun WalletStatCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleSmall,
+                fontSize = if (value.length > 10) 11.sp else 14.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -854,17 +860,21 @@ private fun WalletStatCard(
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.sp,
-                color = MaterialTheme.colorScheme.outline,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

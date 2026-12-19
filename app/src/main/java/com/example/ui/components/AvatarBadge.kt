@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,11 +44,44 @@ val BUILT_IN_AVATARS = listOf(
     BuiltInAvatar(6L, "✨", "Shayar", Color(0xFFEF6C00), Color(0xFFFFB74D))
 )
 
+object Base64BitmapCache {
+    private val maxCacheKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
+        .toInt()
+        .coerceIn(4 * 1024, 24 * 1024)
+
+    private val cache = object : LruCache<String, Bitmap>(maxCacheKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    fun get(key: String): Bitmap? = cache.get(key)
+
+    fun put(key: String, bitmap: Bitmap) {
+        if (!bitmap.isRecycled) {
+            cache.put(key, bitmap)
+        }
+    }
+
+    fun keyFor(base64: String): String {
+        val len = base64.length
+        val prefix = base64.take(24)
+        val suffix = if (len > 24) base64.takeLast(24) else ""
+        return "${len}_${base64.hashCode()}_${prefix}_$suffix"
+    }
+}
+
 fun decodeBase64Bitmap(base64: String?): Bitmap? {
     if (base64.isNullOrBlank()) return null
+    val cacheKey = Base64BitmapCache.keyFor(base64)
+    Base64BitmapCache.get(cacheKey)?.let { cached ->
+        if (!cached.isRecycled) return cached
+    }
     return try {
         val bytes = Base64.decode(base64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { decoded ->
+            Base64BitmapCache.put(cacheKey, decoded)
+        }
     } catch (_: Exception) {
         null
     }

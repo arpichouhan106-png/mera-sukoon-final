@@ -434,6 +434,9 @@ data class StoryItem(
     val viewerIds: List<String> = emptyList(),
     val likes: List<String> = emptyList(),
     val mentionedUserIds: List<String> = emptyList(),
+    val mentionedUsernames: List<String> = emptyList(),
+    val originalAuthorUsername: String = "",
+    val originalAuthorName: String = "",
     val createdAtMs: Long = 0L,
     val expiresAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null

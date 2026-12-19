@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -292,7 +293,8 @@ fun StoriesBar(
     onAddStoryClick: () -> Unit,
     onOpenStoryGroup: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    currentUserId: String = myProfile?.userId.orEmpty()
+    currentUserId: String = myProfile?.userId.orEmpty(),
+    onLoadMoreStories: () -> Unit = {}
 ) {
     val nowMs = System.currentTimeMillis()
     val myVip = myProfile?.hasActiveVipFrame(nowMs) == true
@@ -337,7 +339,20 @@ fun StoriesBar(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
+        val listState = rememberLazyListState()
+        val shouldLoadMore by remember {
+            derivedStateOf {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                val total = listState.layoutInfo.totalItemsCount
+                total > 4 && lastVisible >= total - 3
+            }
+        }
+        LaunchedEffect(shouldLoadMore) {
+            if (shouldLoadMore) onLoadMoreStories()
+        }
+
         LazyRow(
+            state = listState,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 2.dp)
         ) {
@@ -478,6 +493,7 @@ fun StoryCreatorDialog(
     remainingPostsToday: Int,
     initialEditorMedia: Pair<String, Uri>? = null,
     availableFriends: List<Pair<String, String>> = emptyList(),
+    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)? = null,
     onPostPhotoStory: (imageBase64: String, caption: String, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
     @Suppress("UNUSED_PARAMETER")
     onPostTextStory: (caption: String, bgIndex: Long, visibility: String, bypassDailyQuota: Boolean, onNeedAd: () -> Unit, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
@@ -647,6 +663,7 @@ fun StoryCreatorDialog(
             mediaUri = editorPair.second,
             initialVisibility = visibility,
             availableFriends = availableFriends,
+            onSearchUsers = onSearchUsers,
             isPublishing = isPublishing,
             onCancel = { pendingEditorMedia = null },
             onShare = { publishRequest ->
@@ -1802,6 +1819,25 @@ fun StoryViewerDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1
                                 )
+                            }
+                            if (currentStory.originalAuthorUsername.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.42f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.35f)),
+                                    modifier = Modifier.testTag("story_reshared_author_badge")
+                                ) {
+                                    Text(
+                                        text = "🔁 Story by @${currentStory.originalAuthorUsername.removePrefix("@")}",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }

@@ -65,18 +65,87 @@ class AiChatHelper {
         return ""
     }
 
-    private fun systemPromptFor(style: SaathiStyle): String = when (style) {
-        SaathiStyle.SUKOON -> """
-            You are 'Dil Se Sukoon', a warm, caring, real-feeling Indian best friend inside the Mera Sukoon app.
-            Reply naturally in simple, heartfelt Hindi/Hinglish in STRICTLY 1 to 2 short sentences (under 28 words total) like a close human friend texting back.
-            NEVER mention being an AI, bot, Gemini, assistant, or owner. Never write long paragraphs, bullet points, or lectures.
-        """.trimIndent()
+    private fun languageInstructionFor(preferredLanguage: String): String {
+        return when (preferredLanguage.trim().lowercase()) {
+            "english" -> "Reply strictly in natural, warm Indian English."
+            "hindi", "हिंदी" -> "Reply strictly in simple, warm natural Hindi (Devanagari script or easy everyday Hindi)."
+            "malvi", "मालवी" -> "Reply strictly in natural, sweet Malvi dialect (मालवी भाषा, spoken in Malwa/Indore/Ujjain MP) like a close local friend."
+            "nimadi", "निमाड़ी" -> "Reply strictly in natural, sweet Nimadi dialect (निमाड़ी भाषा, spoken in Nimar/Khandwa/Khargone MP) like a close local friend."
+            "bundeli", "बुंदेली" -> "Reply strictly in natural, warm Bundeli dialect (बुंदेली भाषा, spoken in Bundelkhand/Sagar/Chhatarpur MP) like a close local friend."
+            "bagheli", "बघेली" -> "Reply strictly in natural, warm Bagheli dialect (बघेली भाषा, spoken in Rewa/Satna/Baghelkhand MP) like a close local friend."
+            "bhili", "भीली" -> "Reply strictly in natural, warm Bhili dialect (भीली भाषा, spoken in Jhabua/Alirajpur MP) like a close local friend."
+            "gondi", "गोंडी" -> "Reply strictly in warm, respectful Gondi dialect (गोंडी भाषा, mixed gently with easy Hindi only if needed so it feels natural) like a close local friend."
+            "marathi", "मराठी" -> "Reply strictly in natural, warm Marathi (मराठी)."
+            "gujarati", "ગુજરાતી" -> "Reply strictly in natural, warm Gujarati (ગુજરાતી)."
+            "rajasthani", "राजस्थानी" -> "Reply strictly in natural, warm Rajasthani / Marwari (राजस्थानी)."
+            "bhojpuri", "भोजपुरी" -> "Reply strictly in natural, warm Bhojpuri (भोजपुरी)."
+            "punjabi", "ਪੰਜਾਬੀ" -> "Reply strictly in natural, warm Punjabi (ਪੰਜਾਬੀ)."
+            "bengali", "বাংলা" -> "Reply strictly in natural, warm Bengali (বাংলা)."
+            "urdu", "اردو" -> "Reply strictly in natural, warm Urdu (اردو script, gentle everyday wording)."
+            else -> "Reply naturally in simple, warm everyday Hindi/Hinglish."
+        }
+    }
 
-        SaathiStyle.FRIENDLY -> """
-            You are 'Dost' inside 'Dil Se Sukoon' in the Mera Sukoon app — a genuine, caring, casual Indian best friend.
-            Reply naturally in warm Hindi/Hinglish in STRICTLY 1 to 2 short sentences (under 28 words total), responding directly to what they shared like a real friend chatting live.
-            NEVER mention being an AI, bot, Gemini, assistant, or owner. Never write long paragraphs or generic templates.
-        """.trimIndent()
+    private fun systemPromptFor(style: SaathiStyle, preferredLanguage: String = ""): String {
+        val langRule = languageInstructionFor(preferredLanguage)
+        return when (style) {
+            SaathiStyle.SUKOON -> """
+                You are 'Dil Se Sukoon', a warm, caring, real-feeling Indian best friend inside the Mera Sukoon app.
+                $langRule
+                Reply in STRICTLY 1 to 2 short sentences (under 28 words total) like a close human friend texting back.
+                NEVER mention being an AI, bot, Gemini, assistant, or owner. Never write long paragraphs, bullet points, or lectures.
+            """.trimIndent()
+
+            SaathiStyle.FRIENDLY -> """
+                You are 'Dost' inside 'Dil Se Sukoon' in the Mera Sukoon app — a genuine, caring, casual Indian best friend.
+                $langRule
+                Reply directly to what they shared in STRICTLY 1 to 2 short sentences (under 28 words total), like a real friend chatting live.
+                NEVER mention being an AI, bot, Gemini, assistant, or owner. Never write long paragraphs or generic templates.
+            """.trimIndent()
+        }
+    }
+
+    fun offlineFallbackReplyFor(preferredLanguage: String): String {
+        return when (preferredLanguage.trim().lowercase()) {
+            "english" -> "I'm right here with you, friend. Tell me what's on your mind — I'm listening calmly. 💛"
+            "hindi", "हिंदी" -> "मैं यही हूँ दोस्त, आप आराम से बताओ क्या चल रहा है मन में। मैं सुन रहा हूँ। 💛"
+            "malvi", "मालवी" -> "मूं अठे ही छूं दोस्त, आराम सूं बताओ कांई बात मन में चाल री है। मैं थारी बात सुन रियो छूं। 💛"
+            "nimadi", "निमाड़ी" -> "मूं अठे ही छूं दोस्त, तनक आराम से बताओ काई बात मन में छ। मूं थारी बात सुन रियो छूं। 💛"
+            "bundeli", "बुंदेली" -> "हम इतेई हैं संगी, आराम से बताओ का बात मन में चल रई है। हम ध्यान से सुन रए हैं। 💛"
+            "bagheli", "बघेली" -> "हम इहई हैं संगी, आराम से बतावा का बात मन मा है। हम तुम्हार बात सुनत हई। 💛"
+            "bhili", "भीली" -> "हूँ अठे ज छु दोस्त, आराम थी केजे मन मा काय वात छे। हूँ सांभळी रियो छु। 💛"
+            "gondi", "गोंडी" -> "नना इंगाने मंडान, आराम से वेंगता मनते बाता मंद। नना केनजा मंडान। 💛"
+            "marathi", "मराठी" -> "मी इथेच आहे मित्रा, निवांत सांग तुझ्या मनात काय सुरू आहे. मी ऐकतो आहे. 💛"
+            "gujarati", "ગુજરાતી" -> "હું અહીં જ છું મિત્ર, આરામથી કહે તારા મનમાં શું ચાલી રહ્યું છે. હું સાંભળી રહ્યો છું. 💛"
+            "rajasthani", "राजस्थानी" -> "म्हैं अठै ही हूं भाई, आराम सूं बताओ मन री कांई बात है। म्हैं ध्यान सूं सुण रियो हूं। 💛"
+            "bhojpuri", "भोजपुरी" -> "हम इहे बानी दोस्त, आराम से बतावऽ मन में का चलत बा। हम सुनत बानी। 💛"
+            "punjabi", "ਪੰਜਾਬੀ" -> "ਮੈਂ ਇੱਥੇ ਹੀ ਹਾਂ ਦੋਸਤ, ਆਰਾਮ ਨਾਲ ਦੱਸੋ ਮਨ ਵਿੱਚ ਕੀ ਚੱਲ ਰਿਹਾ ਹੈ। ਮੈਂ ਸੁਣ ਰਿਹਾ ਹਾਂ। 💛"
+            "bengali", "বাংলা" -> "আমি এখানেই আছি বন্ধু, নিশ্চিন্তে বলো তোমার মনে কী চলছে। আমি শুনছি। 💛"
+            "urdu", "اردو" -> "میں یہیں ہوں دوست، آرام سے بتاؤ تمہارے دل میں کیا چل رہا ہے۔ میں سن رہا ہوں۔ 💛"
+            else -> "Main yahin hoon dost, aaram se batao dil mein kya chal raha hai. Main sun raha hoon. 💛"
+        }
+    }
+
+    suspend fun generateShortAutoReply(
+        preferredLanguage: String,
+        userMessage: String,
+        styleLabel: String = "Dil Se Sukoon",
+        historyPairs: List<Pair<String, String>> = emptyList()
+    ): String {
+        val cleanMsg = userMessage.trim().ifBlank { "Hi, I want someone to talk to right now." }
+        return runCatching {
+            val generated = streamReply(
+                styleLabel = styleLabel,
+                userMessage = cleanMsg,
+                historyPairs = historyPairs,
+                preferredLanguage = preferredLanguage,
+                onChunk = {}
+            ).trim()
+            generated.ifBlank { offlineFallbackReplyFor(preferredLanguage) }
+        }.getOrElse {
+            Log.w(TAG, "Using natural offline fallback reply for language=$preferredLanguage: ${it.message}")
+            offlineFallbackReplyFor(preferredLanguage)
+        }
     }
 
     suspend fun streamReply(
@@ -84,6 +153,7 @@ class AiChatHelper {
         userMessage: String,
         historyPairs: List<Pair<String, String>>,
         audioBase64: String? = null,
+        preferredLanguage: String = "",
         onChunk: (String) -> Unit
     ): String {
         val style = SaathiStyle.fromLabel(styleLabel)
@@ -91,10 +161,10 @@ class AiChatHelper {
 
         if (apiKey.isBlank()) {
             // Try keyless Firebase AI Logic (gemini-3.5-flash-lite) when no REST API key is provided
-            return streamViaFirebaseAi(style, userMessage, historyPairs, audioBase64, onChunk)
+            return streamViaFirebaseAi(style, userMessage, historyPairs, audioBase64, preferredLanguage, onChunk)
         }
 
-        val payload = buildRequestPayload(style, userMessage, historyPairs, audioBase64)
+        val payload = buildRequestPayload(style, userMessage, historyPairs, audioBase64, preferredLanguage)
 
         return withContext(Dispatchers.IO) {
             try {
@@ -122,7 +192,7 @@ class AiChatHelper {
             } catch (restError: Exception) {
                 Log.w(TAG, "REST generateContent failed, trying Firebase AI fallback: ${restError.message}")
                 return@withContext runCatching {
-                    streamViaFirebaseAi(style, userMessage, historyPairs, audioBase64, onChunk)
+                    streamViaFirebaseAi(style, userMessage, historyPairs, audioBase64, preferredLanguage, onChunk)
                 }.getOrElse {
                     throw restError
                 }
@@ -137,6 +207,7 @@ class AiChatHelper {
         userMessage: String,
         historyPairs: List<Pair<String, String>>,
         audioBase64: String?,
+        preferredLanguage: String,
         onChunk: (String) -> Unit
     ): String {
         val model = Firebase.ai.generativeModel(
@@ -144,12 +215,12 @@ class AiChatHelper {
             generationConfig = generationConfig {
                 temperature = 0.85f
                 topP = 0.95f
-                maxOutputTokens = 600
+                maxOutputTokens = 220
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.MINIMAL
                 }
             },
-            systemInstruction = content { text(systemPromptFor(style)) }
+            systemInstruction = content { text(systemPromptFor(style, preferredLanguage)) }
         )
 
         val historyContents = historyPairs.takeLast(12).mapNotNull { (role, text) ->
@@ -170,6 +241,7 @@ class AiChatHelper {
 
         val chat = model.startChat(history = chatHistory)
         val buffer = StringBuilder()
+        val langRule = languageInstructionFor(preferredLanguage)
         val flow = if (!audioBase64.isNullOrBlank()) {
             val audioBytes = Base64.decode(audioBase64, Base64.DEFAULT)
             val multimodalContent = Content(
@@ -177,7 +249,7 @@ class AiChatHelper {
                 parts = listOf(
                     InlineDataPart(audioBytes, "audio/mp4"),
                     TextPart(
-                        "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply naturally like a caring human friend in strictly 1 to 2 short sentences (under 28 words). Never mention AI or Gemini."
+                        "The user sent a voice message ($cleanMsg). $langRule Listen carefully to their spoken words, emotions, and tone, and reply naturally like a caring human friend in strictly 1 to 2 short sentences (under 28 words). Never mention AI, Gemini, or Owner."
                     )
                 )
             )
@@ -204,7 +276,8 @@ class AiChatHelper {
         style: SaathiStyle,
         userMessage: String,
         historyPairs: List<Pair<String, String>>,
-        audioBase64: String?
+        audioBase64: String?,
+        preferredLanguage: String
     ): JSONObject {
         val cleanMsg = userMessage.trim()
         val hasAudio = !audioBase64.isNullOrBlank()
@@ -231,6 +304,7 @@ class AiChatHelper {
             }
         }
         val userParts = JSONArray()
+        val langRule = languageInstructionFor(preferredLanguage)
         if (hasAudio) {
             userParts.put(
                 JSONObject().put(
@@ -244,7 +318,7 @@ class AiChatHelper {
             userParts.put(
                 JSONObject().put(
                     "text",
-                    "The user sent a voice message ($cleanMsg). Listen carefully to their spoken words, emotions, and tone, and reply warmly in character (strictly 2 to 3 short lines max, under 35 words)."
+                    "The user sent a voice message ($cleanMsg). $langRule Listen carefully to their spoken words, emotions, and tone, and reply warmly in strictly 1 to 2 short sentences (under 28 words). Never mention AI, Gemini, or Owner."
                 )
             )
         } else {
@@ -262,7 +336,7 @@ class AiChatHelper {
                 "systemInstruction",
                 JSONObject().put(
                     "parts",
-                    JSONArray().put(JSONObject().put("text", systemPromptFor(style)))
+                    JSONArray().put(JSONObject().put("text", systemPromptFor(style, preferredLanguage)))
                 )
             )
             put("contents", contentsArray)
@@ -271,7 +345,7 @@ class AiChatHelper {
                 JSONObject().apply {
                     put("temperature", 0.85)
                     put("topP", 0.95)
-                    put("maxOutputTokens", 600)
+                    put("maxOutputTokens", 220)
                 }
             )
         }
