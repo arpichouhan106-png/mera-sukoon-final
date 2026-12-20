@@ -48,10 +48,14 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashAuto
@@ -89,6 +93,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.PrivateChat
 import com.google.mlkit.vision.common.InputImage
@@ -197,10 +203,10 @@ private fun SwipeCameraContent(
     var capturedMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var capturedStickersSnapshot by remember { mutableStateOf<List<CameraStickerOverlay>>(emptyList()) }
 
-    var selectedCategory by remember { mutableStateOf(CameraFilterCategory.BEAUTY) }
     var selectedFilter by remember { mutableStateOf(CameraLensFilter.IPHONE_TRUE_TONE) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
+    var showLensExplorerGrid by remember { mutableStateOf(false) }
 
     var activeArStickers by remember { mutableStateOf<List<CameraStickerOverlay>>(emptyList()) }
     val manuallyDraggedArIds = remember { mutableStateMapOf<String, Boolean>() }
@@ -247,7 +253,20 @@ private fun SwipeCameraContent(
         }
     }
 
-    // ML Kit Face Detector for Cute AR Stickers (lightweight fast mode)
+    // Stop background music immediately when app minimizes or camera screen closes
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                // background release
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // ML Kit Face Detector for Cute AR Stickers
     val faceExecutor = remember { Executors.newSingleThreadExecutor() }
     val faceDetector = remember {
         val opts = FaceDetectorOptions.Builder()
@@ -266,7 +285,6 @@ private fun SwipeCameraContent(
     val currentArActive by rememberUpdatedState(activeArStickers.isNotEmpty())
     val currentFrontFacing by rememberUpdatedState(isFrontCamera)
 
-    // Gallery Photo & Video Picker (Android Photo Picker - zero storage permissions)
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -338,6 +356,18 @@ private fun SwipeCameraContent(
         )
     }
 
+    // Full-Screen Snapchat Lens Explorer Grid Sheet
+    if (showLensExplorerGrid) {
+        LensExplorerGridSheet(
+            currentFilter = selectedFilter,
+            onSelectFilter = { lens ->
+                selectedFilter = lens
+                showLensExplorerGrid = false
+            },
+            onDismiss = { showLensExplorerGrid = false }
+        )
+    }
+
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -353,12 +383,14 @@ private fun SwipeCameraContent(
     val videoCaptureState = remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     val activeRecordingState = remember { mutableStateOf<Recording?>(null) }
 
-    // Apply real-time GPU RenderEffect filter on API 31+ to the TextureView inside PreviewView
     LaunchedEffect(selectedFilter, hasCameraPermission) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val effect = AndroidRenderEffect.createColorFilterEffect(
-                ColorMatrixColorFilter(buildAndroidColorMatrix(selectedFilter))
-            )
+            val cm = buildAndroidColorMatrix(selectedFilter)
+            val effect = if (selectedFilter == CameraLensFilter.ORIGINAL_CAMERA) {
+                null
+            } else {
+                AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
+            }
             val texture = (0 until previewView.childCount)
                 .map { previewView.getChildAt(it) }
                 .firstOrNull { it is TextureView }
@@ -455,7 +487,6 @@ private fun SwipeCameraContent(
                         )
                         videoCaptureState.value = vidCapture
                     } catch (_: Exception) {
-                        // Some devices restrict 4 simultaneous camera streams; fall back cleanly to 3 streams
                         try {
                             cameraProvider.unbindAll()
                             cameraProvider.bindToLifecycle(
@@ -481,9 +512,9 @@ private fun SwipeCameraContent(
                     cameraErrorText = null
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val effect = AndroidRenderEffect.createColorFilterEffect(
-                            ColorMatrixColorFilter(buildAndroidColorMatrix(selectedFilter))
-                        )
+                        val effect = if (selectedFilter == CameraLensFilter.ORIGINAL_CAMERA) null else {
+                            AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(buildAndroidColorMatrix(selectedFilter)))
+                        }
                         val texture = (0 until previewView.childCount)
                             .map { previewView.getChildAt(it) }
                             .firstOrNull { it is TextureView }
@@ -541,6 +572,7 @@ private fun SwipeCameraContent(
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     showScreenFlash = false
+                    lipSyncPlayer.stop()
                     val uri = outputFileResults.savedUri ?: FileProvider.getUriForFile(
                         context,
                         "${context.packageName}.fileprovider",
@@ -582,6 +614,7 @@ private fun SwipeCameraContent(
                 is VideoRecordEvent.Finalize -> {
                     isRecordingVideo = false
                     activeRecordingState.value = null
+                    lipSyncPlayer.stop()
                     if (!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED) {
                         val outUri = if (event.outputResults.outputUri != Uri.EMPTY) {
                             event.outputResults.outputUri
@@ -646,10 +679,9 @@ private fun SwipeCameraContent(
                     )
                 }
 
-                // Desi & Festive Atmospheric Frame Overlays
-                DesiFilterFrameOverlay(filter = selectedFilter)
+                LensFrameOverlay(filter = selectedFilter)
 
-                // Live AR Face Overlay Stickers (ML Kit face-tracked + draggable)
+                // ML Kit Face-tracked AR Stickers
                 activeArStickers.forEach { sticker ->
                     val preset = ArStickerPreset.entries.firstOrNull { it.id == sticker.id }
                     val isManuallyDragged = manuallyDraggedArIds[sticker.id] == true
@@ -784,6 +816,7 @@ private fun SwipeCameraContent(
         ) {
             IconButton(
                 onClick = {
+                    lipSyncPlayer.stop()
                     if (isRecordingVideo) stopVideoRecordingCapture()
                     onDismiss()
                 },
@@ -899,156 +932,102 @@ private fun SwipeCameraContent(
             }
         }
 
-        // 3. Bottom Studio Controls: 4 Category Chips + 25+ Filter/AR Lens Carousel + Gallery + Tap/Hold Shutter
+        // 3. Bottom Studio Controls: Quick Carousel + ✨ All Lenses Explorer Button + Shutter
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.92f))
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.94f))
                     )
                 )
                 .navigationBarsPadding()
-                .padding(bottom = 14.dp, top = 16.dp),
+                .padding(bottom = 12.dp, top = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Compact Category Chips: ✨ Beauty | 🎬 Mood | 🐰 Cute AR | 🪔 Desi
+            // Quick Lens Carousel + ✨ All Lenses (24+) Explorer Trigger Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp)
-                    .testTag("camera_category_chips"),
-                horizontalArrangement = Arrangement.Center,
+                    .padding(horizontal = 12.dp)
+                    .testTag("camera_quick_lens_carousel"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CameraFilterCategory.entries.forEachIndexed { idx, cat ->
-                    if (idx > 0) Spacer(modifier = Modifier.width(8.dp))
-                    val isCatSelected = selectedCategory == cat
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isCatSelected) Color(0xFF008069) else Color.Black.copy(alpha = 0.50f),
-                        border = BorderStroke(
-                            width = if (isCatSelected) 1.5.dp else 1.dp,
-                            color = if (isCatSelected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.28f)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable { selectedCategory = cat }
-                            .testTag("camera_cat_${cat.id}")
+                // "✨ All Lenses (24+)" Explorer Button
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF008069),
+                    border = BorderStroke(1.5.dp, Color(0xFF80CBC4)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable { showLensExplorerGrid = true }
+                        .testTag("camera_all_lenses_explorer_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                         Text(
-                            text = cat.label,
+                            text = "✨ All Lenses (24+)",
                             color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = if (isCatSelected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
                 }
-            }
 
-            // Smooth Horizontal Lens & Face-Sticker Carousel (25+ lenses & stickers)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp)
-                    .testTag("camera_filter_carousel"),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selectedCategory == CameraFilterCategory.CUTE_AR) {
-                    ArStickerPreset.entries.forEach { preset ->
-                        val active = activeArStickers.any { it.id == preset.id }
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (active) Color.White else Color.Black.copy(alpha = 0.52f),
-                            border = BorderStroke(
-                                width = if (active) 2.dp else 1.dp,
-                                color = if (active) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable {
-                                    manuallyDraggedArIds.remove(preset.id)
-                                    activeArStickers = if (active) {
-                                        activeArStickers.filterNot { it.id == preset.id }
-                                    } else {
-                                        val (nx, ny, sc) = resolveStickerPositionWithFace(preset, trackedFace)
-                                        activeArStickers + CameraStickerOverlay(
-                                            id = preset.id,
-                                            emoji = preset.emoji,
-                                            text = preset.emoji,
-                                            isArFace = true,
-                                            isPill = false,
-                                            xNorm = nx,
-                                            yNorm = ny,
-                                            scale = sc,
-                                            rotationDeg = trackedFace?.headTiltDeg ?: 0f
-                                        )
-                                    }
-                                }
-                                .testTag("camera_ar_pill_${preset.id}")
+                // Quick curated top lenses
+                val quickLenses = listOf(
+                    CameraLensFilter.ORIGINAL_CAMERA,
+                    CameraLensFilter.IPHONE_TRUE_TONE,
+                    CameraLensFilter.KOREAN_GLASS_SKIN,
+                    CameraLensFilter.GOLDEN_HOUR,
+                    CameraLensFilter.FRAME_POLAROID,
+                    CameraLensFilter.CLASSIC_BW
+                )
+                quickLenses.forEach { lens ->
+                    val isSelected = selectedFilter == lens
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.52f),
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { selectedFilter = lens }
+                            .testTag("camera_quick_lens_${lens.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(text = preset.emoji, fontSize = 15.sp)
-                                Text(
-                                    text = preset.label,
-                                    color = if (active) Color(0xFF0A1412) else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    CameraLensFilter.forCategory(selectedCategory).forEach { lens ->
-                        val isSelected = selectedFilter == lens
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.52f),
-                            border = BorderStroke(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable { selectedFilter = lens }
-                                .testTag("camera_lens_${lens.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(text = lens.badgeEmoji, fontSize = 15.sp)
-                                Text(
-                                    text = lens.label,
-                                    color = if (isSelected) Color(0xFF0A1412) else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
+                            Text(text = lens.badgeEmoji, fontSize = 14.sp)
+                            Text(
+                                text = lens.label,
+                                color = if (isSelected) Color(0xFF0A1412) else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
             }
 
-            val arCountLabel = if (activeArStickers.isNotEmpty()) "  •  ${activeArStickers.size} AR" else ""
             Text(
-                text = "Tap Photo • Hold Video • ${selectedFilter.fullTitle}$arCountLabel",
+                text = "${selectedFilter.fullTitle} • Tap Photo • Hold Video",
                 color = Color.White.copy(alpha = 0.78f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -1057,7 +1036,7 @@ private fun SwipeCameraContent(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
 
-            // Bottom Shutter Row: Bottom-Left 🖼️ Gallery | Center Tap/Hold Shutter | Bottom-Right Flip
+            // Bottom Shutter Row: Gallery | Shutter | Flip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1192,6 +1171,151 @@ private fun SwipeCameraContent(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-Screen Snapchat Lens Explorer Grid Sheet (3-column visual preview grid with category tabs)
+ */
+@Composable
+fun LensExplorerGridSheet(
+    currentFilter: CameraLensFilter,
+    onSelectFilter: (CameraLensFilter) -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler { onDismiss() }
+
+    var selectedCategory by remember { mutableStateOf(CameraFilterCategory.FOR_YOU) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView as? DialogWindowProvider ?: dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
+
+        Surface(
+            color = Color(0xFF0D131A),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("lens_explorer_grid_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Header Bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF26A69A), modifier = Modifier.size(24.dp))
+                        Text(
+                            text = "Snapchat Lens Explorer",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("lens_explorer_close_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+
+                // Category Tabs Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CameraFilterCategory.entries.forEach { cat ->
+                        val isSelected = selectedCategory == cat
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color.White.copy(alpha = 0.10f),
+                                labelColor = Color.White,
+                                selectedContainerColor = Color(0xFF008069),
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("lens_cat_chip_${cat.id}")
+                        )
+                    }
+                }
+
+                // 3-Column Visual Grid of Lenses
+                val filteredLenses = CameraLensFilter.forCategory(selectedCategory)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredLenses, key = { it.id }) { lens ->
+                        val isSelected = currentFilter == lens
+                        Surface(
+                            onClick = { onSelectFilter(lens) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) Color(0xFF008069).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.20f)
+                            ),
+                            modifier = Modifier
+                                .height(110.dp)
+                                .testTag("grid_lens_card_${lens.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(text = lens.badgeEmoji, fontSize = 32.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = lens.label,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

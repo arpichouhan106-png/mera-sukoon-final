@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -97,9 +100,9 @@ fun SwipeCameraPreviewEditor(
     BackHandler { onRetake() }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var selectedCategory by remember { mutableStateOf(initialFilter.category) }
     var selectedFilter by remember { mutableStateOf(initialFilter) }
     var selectedMusic by remember { mutableStateOf(initialMusic) }
     var stickers by remember { mutableStateOf(initialStickers) }
@@ -145,6 +148,21 @@ fun SwipeCameraPreviewEditor(
     DisposableEffect(Unit) {
         onDispose { musicPlayer.stop() }
     }
+
+    // Stop background music immediately when app minimizes or screen pauses
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                musicPlayer.stop()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            musicPlayer.stop()
+        }
+    }
+
     LaunchedEffect(selectedMusic, showMusicSheet) {
         val m = selectedMusic
         if (m != null && !showMusicSheet) {
@@ -171,7 +189,10 @@ fun SwipeCameraPreviewEditor(
         } else null
     }
     DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer?.release() }
+        onDispose {
+            exoPlayer?.stop()
+            exoPlayer?.release()
+        }
     }
     LaunchedEffect(exoPlayer, selectedMusic) {
         exoPlayer?.volume = if (selectedMusic != null) 0f else 1f
@@ -412,7 +433,8 @@ fun SwipeCameraPreviewEditor(
                 val bmp = loadedPhoto
                 if (bmp != null) {
                     val colorFilter = remember(selectedFilter) {
-                        ColorFilter.colorMatrix(buildComposeColorMatrix(selectedFilter))
+                        if (selectedFilter == CameraLensFilter.ORIGINAL_CAMERA) null
+                        else ColorFilter.colorMatrix(buildComposeColorMatrix(selectedFilter))
                     }
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -456,10 +478,10 @@ fun SwipeCameraPreviewEditor(
                 }
             }
 
-            // Desi Atmospheric Frame Overlay
-            DesiFilterFrameOverlay(filter = selectedFilter)
+            // Frame & Collage Overlays
+            LensFrameOverlay(filter = selectedFilter)
 
-            // Draggable Stickers Layer (Time, Sukoon Mood, AR stickers)
+            // Draggable Stickers Layer
             stickers.forEach { sticker ->
                 val centerX = sticker.xNorm * canvasW
                 val centerY = sticker.yNorm * canvasH
@@ -522,7 +544,7 @@ fun SwipeCameraPreviewEditor(
             }
         }
 
-        // Top Bar (Retake, Music Pill, @Mention, Aa Caption)
+        // Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -538,7 +560,10 @@ fun SwipeCameraPreviewEditor(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(
-                onClick = { if (!isBusy) onRetake() },
+                onClick = {
+                    musicPlayer.stop()
+                    if (!isBusy) onRetake()
+                },
                 modifier = Modifier
                     .background(Color.Black.copy(alpha = 0.45f), CircleShape)
                     .testTag("camera_preview_retake_button")
@@ -630,19 +655,19 @@ fun SwipeCameraPreviewEditor(
             }
         }
 
-        // Bottom Controls Dock (Time/Mood stickers, 4 Category Tabs, 25+ Filter/AR Carousel, Visibility + 3 Actions)
+        // Bottom Controls Dock with strict .navigationBarsPadding() and padding
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.94f))
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.96f))
                     )
                 )
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (showCaptionBar) {
@@ -664,156 +689,6 @@ fun SwipeCameraPreviewEditor(
                         .fillMaxWidth()
                         .testTag("camera_preview_caption_input")
                 )
-            }
-
-            // Category Chips (✨ Beauty, 🎬 Mood, 🐰 Cute AR, 🪔 Desi) + Time/Mood Stickers
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CameraFilterCategory.entries.forEach { cat ->
-                    val isCat = selectedCategory == cat
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isCat) Color(0xFF008069) else Color.White.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, if (isCat) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable { selectedCategory = cat }
-                            .testTag("preview_cat_${cat.id}")
-                    ) {
-                        Text(
-                            text = cat.label,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = if (isCat) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                val hasTime = stickers.any { it.id == "time_sticker" }
-                val hasMood = stickers.any { it.id == "mood_sticker" }
-                Surface(
-                    shape = CircleShape,
-                    color = if (hasTime) Color(0xFF2563EB) else Color.White.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable {
-                            toggleSticker(
-                                id = "time_sticker",
-                                emoji = "🕒",
-                                text = "🕒 ${currentFormattedClockSticker()}",
-                                isArFace = false,
-                                isPill = true,
-                                x = 0.5f,
-                                y = 0.24f
-                            )
-                        }
-                        .testTag("sticker_chip_time")
-                ) {
-                    Text("🕒 Time", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = if (hasMood) Color(0xFF2563EB) else Color.White.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable {
-                            toggleSticker(
-                                id = "mood_sticker",
-                                emoji = "✨",
-                                text = SUKOON_MOOD_STICKERS[sukoonMoodIdx],
-                                isArFace = false,
-                                isPill = true,
-                                x = 0.5f,
-                                y = 0.70f
-                            )
-                        }
-                        .testTag("sticker_chip_mood")
-                ) {
-                    Text("✨ Mood", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                }
-            }
-
-            // Category-filtered Horizontal Lens / AR Sticker Carousel
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selectedCategory == CameraFilterCategory.CUTE_AR) {
-                    ArStickerPreset.entries.forEach { preset ->
-                        val active = stickers.any { it.id == preset.id }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (active) Color(0xFF008069) else Color.White.copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                width = if (active) 1.5.dp else 1.dp,
-                                color = if (active) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.25f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable {
-                                    toggleSticker(
-                                        id = preset.id,
-                                        emoji = preset.emoji,
-                                        text = preset.emoji,
-                                        isArFace = true,
-                                        isPill = false,
-                                        x = preset.defaultX,
-                                        y = preset.defaultY,
-                                        scale = preset.defaultScale
-                                    )
-                                }
-                                .testTag("sticker_chip_${preset.id}")
-                        ) {
-                            Text(
-                                text = "${preset.emoji} ${preset.label}",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                } else {
-                    CameraLensFilter.forCategory(selectedCategory).forEach { lens ->
-                        val isSelected = selectedFilter == lens
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.25f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable { selectedFilter = lens }
-                                .testTag("preview_filter_${lens.id}")
-                        ) {
-                            Text(
-                                text = "${lens.badgeEmoji} ${lens.label}",
-                                color = if (isSelected) Color(0xFF0A1412) else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
             }
 
             // Visibility + Mentions badge row
@@ -842,7 +717,7 @@ fun SwipeCameraPreviewEditor(
                 }
             }
 
-            // 3 Instant Post-Capture Actions: Save to Gallery | Send to Friend | Post to Story
+            // 3 Instant Post-Capture Actions: Save | Friend | Story (safely above nav bar)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -859,7 +734,7 @@ fun SwipeCameraPreviewEditor(
                         .height(48.dp)
                         .testTag("camera_action_save_button")
                 ) {
-                    Icon(Icons.Default.Download, contentDescription = "Save to Gallery", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Download, contentDescription = "Save", modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Save", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
