@@ -19,6 +19,7 @@ import com.example.data.GuestSessionStore
 import com.example.data.HostChatMessage
 import com.example.data.HostChatThread
 import com.example.data.LISTENER_MOOD_TOPICS
+import com.example.data.listenerTopicMatches
 import com.example.data.LiveListenerRequest
 import com.example.data.DEFAULT_FREE_INTRO_MINUTES
 import com.example.data.LiveSettings
@@ -193,8 +194,12 @@ class MeraSukoonViewModel(
     private val _activePrivateChatId = MutableStateFlow<String?>(null)
     private val _selectedHostUserId = MutableStateFlow<String?>(null)
 
-    private val _selectedListenerMood = MutableStateFlow(LISTENER_MOOD_TOPICS.last())
+    private val _selectedListenerMood = MutableStateFlow(LISTENER_MOOD_TOPICS.first())
     val selectedListenerMood: StateFlow<String> = _selectedListenerMood.asStateFlow()
+
+    private val _isRefreshingHome = MutableStateFlow(false)
+    val isRefreshingHome: StateFlow<Boolean> = _isRefreshingHome.asStateFlow()
+    private val _homeRefreshNonce = MutableStateFlow(0)
 
     private val _activeLiveRequestId = MutableStateFlow<String?>(null)
     val activeLiveRequestId: StateFlow<String?> = _activeLiveRequestId.asStateFlow()
@@ -255,7 +260,7 @@ class MeraSukoonViewModel(
     private var cachedConfessions: List<DilKiBaatPost> = emptyList()
 
     val activeStories: StateFlow<UiState<List<StoryItem>>> =
-        combine(_isStoriesFeedActive, _storiesPageLimit) { active, limit -> active to limit }
+        combine(_isStoriesFeedActive, _storiesPageLimit, _homeRefreshNonce) { active, limit, _ -> active to limit }
             .distinctUntilChanged()
             .flatMapLatest { (active, limit) ->
                 if (!active) {
@@ -285,7 +290,7 @@ class MeraSukoonViewModel(
             )
 
     val confessions: StateFlow<UiState<List<DilKiBaatPost>>> =
-        combine(_isConfessionsFeedActive, _confessionsPageLimit) { active, limit -> active to limit }
+        combine(_isConfessionsFeedActive, _confessionsPageLimit, _homeRefreshNonce) { active, limit, _ -> active to limit }
             .distinctUntilChanged()
             .flatMapLatest { (active, limit) ->
                 if (!active) {
@@ -333,6 +338,17 @@ class MeraSukoonViewModel(
         val current = _confessionsPageLimit.value
         if (current < 120 && cachedConfessions.size >= (current - 3).coerceAtLeast(1)) {
             _confessionsPageLimit.value = (current + 20).coerceAtMost(120)
+        }
+    }
+
+    fun refreshHomeFeed() {
+        if (_isRefreshingHome.value) return
+        viewModelScope.launch {
+            _isRefreshingHome.value = true
+            _homeRefreshNonce.value = _homeRefreshNonce.value + 1
+            runCatching { repository.fetchUserPublicProfile(currentUserId) }
+            delay(650L)
+            _isRefreshingHome.value = false
         }
     }
 
@@ -980,7 +996,7 @@ class MeraSukoonViewModel(
             }
         }
 
-        // 3. Instant direct snapshot listener for central bell alerts (Follow/Unfollow, Story Like, Post Like ONLY)
+        // 3. Instant direct snapshot listener for Bell alerts (Follow Requests & Post Likes ONLY)
         val handledNotifIds = prefs.getAlertedNotificationIds(currentUserId).toMutableSet()
         notificationListenerRegistrations += firestore.collection("notifications")
             .document(currentUserId)
@@ -997,11 +1013,10 @@ class MeraSukoonViewModel(
                     val type = doc.getString("type").orEmpty()
                     val title = doc.getString("title").orEmpty()
                     val body = doc.getString("body").orEmpty()
-                    val isExcluded = type == "CHAT_MESSAGE" ||
-                        type == "STORY_REPLY" ||
-                        title.contains("New Message", ignoreCase = true) ||
-                        title.contains("New Story Reply", ignoreCase = true)
-                    if (!isExcluded && doc.id.isNotBlank() && handledNotifIds.add(doc.id)) {
+                    val isAllowedSystemBellAlert = type == "POST_LIKE" ||
+                        type == "FOLLOW_REQUEST" ||
+                        type == "CHAT_REQUEST"
+                    if (isAllowedSystemBellAlert && doc.id.isNotBlank() && handledNotifIds.add(doc.id)) {
                         prefs.markNotificationAlerted(currentUserId, doc.id)
                         if (title.isNotBlank() && body.isNotBlank()) {
                             SukoonNotificationHelper.showGeneralAlertNotification(
@@ -1039,9 +1054,106 @@ class MeraSukoonViewModel(
                             escalationId = esc.id,
                             title = esc.title.ifBlank { "🔔 Urgent Listener Escalation" },
                             body = esc.message.ifBlank {
-                                "${esc.userName.ifBlank { "A user" }} ko Official Host se baat karni hai"
+                                "${esc.userName.ifBlank { "A user" }} ko Sukoon Host se baat karni hai"
                             }
                         )
+                    }
+                }
+        }
+
+        // 5. System Alerts via Android Notification Bar (Owner Offers, 500 Likes Goal, Talking Minutes, UPI Approvals)
+        val sysAlertBucket = "${currentUserId}_sys_alerts"
+        val bannerBucket = "${currentUserId}_banner_alerts"
+        val handledSysAlerts = prefs.getAlertedNotificationIds(sysAlertBucket).toMutableSet()
+        val handledBannerAlerts = prefs.getAlertedNotificationIds(bannerBucket).toMutableSet()
+
+        // 5a. Owner Live Offers / Announcements (delivered in system notification bar instead of Home banner)
+        notificationListenerRegistrations += firestore.collection("app_config")
+            .document("live_settings")
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
+                val bannerEnabled = snap.getBoolean("bannerEnabled") ?: false
+                val bannerText = snap.getString("bannerText").orEmpty().trim()
+                if (bannerEnabled && bannerText.isNotBlank()) {
+                    val bannerKey = "offer_${bannerText.hashCode()}"
+                    if (handledBannerAlerts.add(bannerKey)) {
+                        prefs.markNotificationAlerted(bannerBucket, bannerKey)
+                        SukoonNotificationHelper.showGeneralAlertNotification(
+                            context = context,
+                            notifId = bannerKey,
+                            title = "🎁 Mera Sukoon Offer & Update",
+                            body = bannerText
+                        )
+                    }
+                }
+            }
+
+        // 5b. Post Reaches 500 Likes (liveSettings.postLikeTarget) Milestone
+        notificationListenerRegistrations += firestore.collection("confessions")
+            .whereEqualTo("authorId", currentUserId)
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                val target = liveSettings.value.postLikeTarget.coerceAtLeast(1)
+                val rewardAmount = liveSettings.value.postRewardAmount.coerceAtLeast(1)
+                snap.documents.forEach { doc ->
+                    val heartsCount = (doc.get("heartUserIds") as? List<*>)?.size ?: 0
+                    if (heartsCount >= target) {
+                        val goalKey = "post_goal_${doc.id}_$target"
+                        if (handledSysAlerts.add(goalKey)) {
+                            prefs.markNotificationAlerted(sysAlertBucket, goalKey)
+                            SukoonNotificationHelper.showGeneralAlertNotification(
+                                context = context,
+                                notifId = goalKey,
+                                title = "🎉 $target Likes Poore Ho Gaye!",
+                                body = "Badhai ho! Aapki Dil Ki Baat post par $target Likes poore ho gaye hain — ₹$rewardAmount reward jud gaya hai!"
+                            )
+                        }
+                    }
+                }
+            }
+
+        // 5c. Listener Talking-Minutes Milestone (every 10 paidTalkMinutes)
+        notificationListenerRegistrations += firestore.collection("users")
+            .document(currentUserId)
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
+                val talkMins = snap.getLong("paidTalkMinutes") ?: 0L
+                val milestone = (talkMins / 10L) * 10L
+                if (milestone >= 10L) {
+                    val talkKey = "talk_milestone_${currentUserId}_$milestone"
+                    if (handledSysAlerts.add(talkKey)) {
+                        prefs.markNotificationAlerted(sysAlertBucket, talkKey)
+                        SukoonNotificationHelper.showGeneralAlertNotification(
+                            context = context,
+                            notifId = talkKey,
+                            title = "🎉 $milestone Talking Minutes Completed!",
+                            body = "Shukriya! Aapne $milestone talking minutes poore kar liye hain — Listener reward update ho gaya hai!"
+                        )
+                    }
+                }
+            }
+
+        // 5d. Owner Approves UPI Payment Request
+        if (currentUserId == authUid || isOwner) {
+            notificationListenerRegistrations += firestore.collection("reward_claims")
+                .whereEqualTo("uid", authUid)
+                .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                    if (error != null || snap == null) return@addSnapshotListener
+                    snap.documents.forEach { doc ->
+                        val status = doc.getString("status").orEmpty()
+                        if (status.equals("paid", ignoreCase = true) || status.equals("approved", ignoreCase = true)) {
+                            val amount = doc.getLong("amount") ?: 51L
+                            val paidKey = "upi_paid_${doc.id}"
+                            if (handledSysAlerts.add(paidKey)) {
+                                prefs.markNotificationAlerted(sysAlertBucket, paidKey)
+                                SukoonNotificationHelper.showGeneralAlertNotification(
+                                    context = context,
+                                    notifId = paidKey,
+                                    title = "✅ UPI Payment Approved!",
+                                    body = "Aapki ₹$amount UPI payment request swikar kar li gayi hai! 💰"
+                                )
+                            }
+                        }
                     }
                 }
         }
@@ -2424,6 +2536,49 @@ class MeraSukoonViewModel(
                 originalAuthorName = originalAuthorName
             ).onSuccess {
                 repository.incrementDailyStoryOrPostCount(priv)
+                val cleanMentions = mentionedUserIds
+                    .filter { it.isNotBlank() && it != currentUserId }
+                    .distinct()
+                    .take(20)
+                if (cleanMentions.isNotEmpty()) {
+                    val myHandle = myProfile.uniqueId
+                        .trim()
+                        .removePrefix("@")
+                        .removePrefix("#")
+                        .ifBlank { myProfile.publicDisplayName() }
+                    val safeThumb = imageBase64?.takeIf { it.isNotBlank() && it.length <= 155_000 }
+                    val previewCaption = caption.trim().ifBlank {
+                        overlayText?.trim()?.takeIf { it.isNotBlank() } ?: "Story Mention ✨"
+                    }.take(240)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        cleanMentions.forEachIndexed { idx, targetUid ->
+                            val fallbackName = mentionedUsernames.getOrNull(idx)
+                                ?.removePrefix("@")
+                                ?.ifBlank { "Friend" }
+                                ?: "Friend"
+                            val targetProfile = repository.fetchUserPublicProfile(targetUid).getOrNull()
+                                ?: UserPublicProfile(
+                                    userId = targetUid,
+                                    nickname = fallbackName,
+                                    uniqueId = "@$fallbackName"
+                                )
+                            repository.createOrGetPrivateChat(myProfile, targetProfile)
+                                .onSuccess { chatId ->
+                                    val participants = listOf(currentUserId, targetUid).sorted()
+                                    repository.sendPrivateMessage(
+                                        chatId = chatId,
+                                        participantIds = participants,
+                                        myProfile = myProfile,
+                                        rawText = "🏷️ @$myHandle mentioned you in their story ✨",
+                                        messageType = "story_reaction",
+                                        storyId = "",
+                                        storyPreviewCaption = previewCaption,
+                                        storyThumbnailBase64 = safeThumb
+                                    )
+                                }
+                        }
+                    }
+                }
                 _statusBannerMessage.value = when (storyType) {
                     "VIDEO" -> "Aapki Video Story post ho gayi! 🎥✨"
                     "PHOTO" -> "Aapki Full HD Photo Story post ho gayi! ✨"
@@ -2986,7 +3141,7 @@ class MeraSukoonViewModel(
         }
         cancelLiveListenerSearch()
         val myProfile = effectiveProfile()
-        val chosenMood = mood.ifBlank { LISTENER_MOOD_TOPICS.last() }
+        val chosenMood = mood.ifBlank { LISTENER_MOOD_TOPICS.first() }
         _selectedListenerMood.value = chosenMood
 
         val matchingOnlineListeners = onlineListeners.value.filter { listener ->
@@ -2995,21 +3150,21 @@ class MeraSukoonViewModel(
                 !listener.isOwnerAccount() &&
                 listener.effectiveIsOnline() &&
                 !listener.listenerStatus.equals("OFFLINE", ignoreCase = true) &&
-                (listener.listenerTopics.isEmpty() || chosenMood in listener.listenerTopics)
+                listenerTopicMatches(chosenMood, listener.listenerTopics)
         }
 
-        // If no online Listener is available right now, immediately route to Official Host & escalate
+        // If no online Listener is available right now, immediately route to Dil Se Sukoon live saathi
         if (matchingOnlineListeners.isEmpty()) {
             viewModelScope.launch {
                 repository.escalateListenerChatToOwner(
                     myProfile = myProfile,
                     listenerProfile = null,
-                    userMessagePreview = "Abhi koi online Listener uplabdh nahi hai — immediate Official Host routing ($chosenMood).",
+                    userMessagePreview = "Abhi koi online Listener uplabdh nahi hai — immediate Sukoon routing ($chosenMood).",
                     mood = chosenMood,
                     chatId = ""
                 )
             }
-            _statusBannerMessage.value = "Abhi koi online Listener free nahi hai — Official Host ko alert bhej kar connect kar rahe hain ✨"
+            _statusBannerMessage.value = "Abhi koi online Listener free nahi hai — aapke liye live Sukoon saathi connect kar rahe hain ✨"
             _fallbackToHostAiSignal.value = moodStyleForTopic(chosenMood)
             return
         }
@@ -3057,7 +3212,7 @@ class MeraSukoonViewModel(
                                 mood = chosenMood,
                                 chatId = ""
                             )
-                            _statusBannerMessage.value = "20s mein koi listener join nahi hua — Official Host ko escalate kar diya gaya hai ✨"
+                            _statusBannerMessage.value = "20s mein koi listener join nahi hua — aapke liye Dil Se Sukoon live saathi connect kar diya gaya hai ✨"
                             _fallbackToHostAiSignal.value = moodStyleForTopic(chosenMood)
                         }
                     }

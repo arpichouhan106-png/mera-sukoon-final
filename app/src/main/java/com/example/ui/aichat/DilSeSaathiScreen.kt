@@ -1,6 +1,7 @@
 package com.example.ui.aichat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -19,11 +20,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ai.SaathiStyle
 import com.example.data.HostChatMessage
 import com.example.data.UiState
@@ -198,6 +202,17 @@ fun DilSeSaathiScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("dil_se_sukoon_full_screen")
     ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+            contentDescription = "Sukoon wallpaper background",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.78f))
+        )
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -240,11 +255,11 @@ fun DilSeSaathiScreen(
                         )
                         Text(
                             text = when {
-                                remainingMessages == Int.MAX_VALUE -> "🌿 Hamesha Aapke Saath • Unlimited"
-                                else -> "🌿 Hamesha Aapke Saath • $remainingMessages free msgs"
+                                remainingMessages == Int.MAX_VALUE -> "🟢 24x7 Dil Se Sukoon • Live"
+                                else -> "🟢 24x7 Dil Se Sukoon • Live • $remainingMessages free"
                             },
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
                             maxLines = 1
                         )
                     }

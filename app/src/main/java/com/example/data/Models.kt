@@ -60,13 +60,31 @@ data class LiveSettings(
 )
 
 val LISTENER_MOOD_TOPICS = listOf(
-    "❤️ Love & Romance",
-    "😂 Comedy & Fun",
-    "🥺 Emotional & Deep Talk",
-    "💔 Breakup & Heartbreak",
-    "🤝 Relationship & Advice",
-    "🌿 Zindagi & Sukoon"
+    "Love & Romance",
+    "Emotional & Deep Talk",
+    "Breakup & Heartbreak",
+    "Relationship Advice",
+    "Zindagi & Sukoon",
+    "Comedy & Fun"
 )
+
+fun listenerTopicMatches(selectedTopic: String, listenerTopics: List<String>): Boolean {
+    if (listenerTopics.isEmpty()) return true
+    val normalize: (String) -> String = { raw ->
+        raw.replace(Regex("[^a-zA-Z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase()
+    }
+    val normSelected = normalize(selectedTopic)
+    return listenerTopics.any { candidate ->
+        val normCand = normalize(candidate)
+        normCand == normSelected ||
+            normCand.contains(normSelected) ||
+            normSelected.contains(normCand) ||
+            (normSelected.contains("relationship") && normCand.contains("relationship"))
+    }
+}
 
 val CHAT_MOOD_OPTIONS = listOf(
     "😊 Khush",

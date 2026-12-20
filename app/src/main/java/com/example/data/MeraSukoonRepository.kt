@@ -3402,33 +3402,6 @@ class MeraSukoonRepository(
                     ).await()
                 }
             }
-            val cleanMentions = mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20)
-            val creatorUsername = myProfile.uniqueId
-                .trim()
-                .removePrefix("@")
-                .removePrefix("#")
-                .ifBlank { myProfile.publicDisplayName() }
-                .take(40)
-            val notifTitle = "🔔 @$creatorUsername ne aapko apni story mein mention kiya hai".take(100)
-            cleanMentions.forEach { targetUid ->
-                runCatching {
-                    val notifRef = firestore.collection("notifications")
-                        .document(targetUid)
-                        .collection("items")
-                        .document()
-                    notifRef.set(
-                        mapOf(
-                            "type" to "STORY_MENTION",
-                            "senderUid" to uid,
-                            "senderName" to myProfile.publicDisplayName().take(60),
-                            "title" to notifTitle,
-                            "body" to "Tap to view & 🔁 Add to My Story",
-                            "isRead" to false,
-                            "timestamp" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3913,7 +3886,7 @@ class MeraSukoonRepository(
         body: String
     ) {
         if (isGuestMode || db == null) return
-        if (type == "CHAT_MESSAGE" || type == "STORY_REPLY") return
+        if (type == "CHAT_MESSAGE" || type == "STORY_REPLY" || type == "STORY_MENTION") return
         val senderUid = effectiveUidOrNull() ?: return
         if (targetUserId.isBlank() || targetUserId == senderUid) return
         runCatching {
@@ -3999,8 +3972,10 @@ class MeraSukoonRepository(
                         if (isRead ||
                             type == "CHAT_MESSAGE" ||
                             type == "STORY_REPLY" ||
+                            type == "STORY_MENTION" ||
                             title.contains("New Message", ignoreCase = true) ||
-                            title.contains("New Story Reply", ignoreCase = true)
+                            title.contains("New Story Reply", ignoreCase = true) ||
+                            title.contains("mention", ignoreCase = true)
                         ) return@mapNotNull null
                         UserNotificationItem(
                             id = doc.id,
@@ -4044,8 +4019,10 @@ class MeraSukoonRepository(
                         val title = doc.getString("title").orEmpty()
                         if (type == "CHAT_MESSAGE" ||
                             type == "STORY_REPLY" ||
+                            type == "STORY_MENTION" ||
                             title.contains("New Message", ignoreCase = true) ||
-                            title.contains("New Story Reply", ignoreCase = true)
+                            title.contains("New Story Reply", ignoreCase = true) ||
+                            title.contains("mention", ignoreCase = true)
                         ) return@mapNotNull null
                         UserNotificationItem(
                             id = doc.id,

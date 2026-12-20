@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -47,7 +46,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -80,11 +78,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private enum class NotificationFilter(val label: String) {
-    ALL("All"),
     REQUESTS("Requests"),
-    STORY_LIKES("Story Likes"),
-    POST_LIKES("Post Likes"),
-    ESCALATIONS("Escalations")
+    POST_LIKES("Post Likes")
 }
 
 private data class NotificationVisualMeta(
@@ -153,22 +148,20 @@ fun NotificationsScreen(
     onMarkEscalationRead: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
-    var selectedFilter by remember { mutableStateOf(NotificationFilter.ALL) }
+    var selectedFilter by remember { mutableStateOf(NotificationFilter.REQUESTS) }
     val resolvedProfiles = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
     val rawNotifications = (notificationsState as? UiState.Success)?.data.orEmpty()
         .filter {
-            it.type != "CHAT_MESSAGE" &&
-                it.type != "STORY_REPLY" &&
-                !it.title.contains("New Message", ignoreCase = true) &&
-                !it.title.contains("New Story Reply", ignoreCase = true)
+            it.type == "POST_LIKE" ||
+                it.type == "FOLLOW_REQUEST" ||
+                it.type == "CHAT_REQUEST"
         }
 
-    LaunchedEffect(incomingRequests, rawNotifications, ownerEscalations) {
+    LaunchedEffect(incomingRequests, rawNotifications) {
         val uids = (
             incomingRequests.map { it.requesterId } +
-                rawNotifications.map { it.senderUid } +
-                ownerEscalations.map { it.userId }
+                rawNotifications.map { it.senderUid }
             )
             .filter { it.isNotBlank() }
             .distinct()
@@ -204,35 +197,13 @@ fun NotificationsScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        val unreadEscCount = ownerEscalations.count { !it.isRead }
-                        val totalAttention = unreadCount + incomingRequests.size + unreadEscCount
+                        val postLikesUnread = rawNotifications.count { !it.isRead && it.type == "POST_LIKE" }
+                        val totalAttention = postLikesUnread + incomingRequests.size
                         if (totalAttention > 0) {
                             Text(
                                 text = "$totalAttention active notification${if (totalAttention == 1) "" else "s"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (unreadCount > 0) {
-                        TextButton(
-                            onClick = onMarkAllRead,
-                            modifier = Modifier.testTag("mark_all_notifications_read")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DoneAll,
-                                contentDescription = "Mark all read",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Read All",
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
                             )
                         }
                     }
@@ -258,23 +229,22 @@ fun NotificationsScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val visibleFilters = remember(ownerEscalations) {
-                    if (ownerEscalations.isNotEmpty()) NotificationFilter.entries
-                    else NotificationFilter.entries.filter { it != NotificationFilter.ESCALATIONS }
-                }
-                visibleFilters.forEach { filter ->
+                NotificationFilter.entries.forEach { filter ->
+                    val unreadPostLikesCount = rawNotifications.count { !it.isRead && it.type == "POST_LIKE" }
                     val label = when {
                         filter == NotificationFilter.REQUESTS && incomingRequests.isNotEmpty() ->
                             "${filter.label} (${incomingRequests.size})"
-                        filter == NotificationFilter.ESCALATIONS && ownerEscalations.count { !it.isRead } > 0 ->
-                            "${filter.label} (${ownerEscalations.count { !it.isRead }})"
+                        filter == NotificationFilter.POST_LIKES && unreadPostLikesCount > 0 ->
+                            "${filter.label} ($unreadPostLikesCount)"
                         else -> filter.label
                     }
                     FilterChip(
                         selected = selectedFilter == filter,
                         onClick = { selectedFilter = filter },
                         label = { Text(label, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("notif_filter_${filter.name}")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("notif_filter_${filter.name}")
                     )
                 }
             }
@@ -303,34 +273,24 @@ fun NotificationsScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val showPendingRequests = selectedFilter == NotificationFilter.ALL ||
-                        selectedFilter == NotificationFilter.REQUESTS
-                    val visibleRequests = if (showPendingRequests) incomingRequests else emptyList()
-
-                    val visibleEscalations = if (
-                        selectedFilter == NotificationFilter.ALL ||
-                        selectedFilter == NotificationFilter.ESCALATIONS
-                    ) ownerEscalations else emptyList()
+                    val visibleRequests = if (selectedFilter == NotificationFilter.REQUESTS) {
+                        incomingRequests
+                    } else {
+                        emptyList()
+                    }
 
                     val filteredNotifs = remember(rawNotifications, selectedFilter) {
                         when (selectedFilter) {
-                            NotificationFilter.ALL -> rawNotifications
                             NotificationFilter.REQUESTS -> rawNotifications.filter {
-                                it.type == "FOLLOW_REQUEST" ||
-                                    it.type == "NEW_FOLLOWER" ||
-                                    it.type == "UNFOLLOWED"
-                            }
-                            NotificationFilter.STORY_LIKES -> rawNotifications.filter {
-                                it.type == "STORY_LIKE"
+                                it.type == "FOLLOW_REQUEST" || it.type == "CHAT_REQUEST"
                             }
                             NotificationFilter.POST_LIKES -> rawNotifications.filter {
                                 it.type == "POST_LIKE"
                             }
-                            NotificationFilter.ESCALATIONS -> emptyList()
                         }
                     }
 
-                    if (visibleRequests.isEmpty() && visibleEscalations.isEmpty() && filteredNotifs.isEmpty()) {
+                    if (visibleRequests.isEmpty() && filteredNotifs.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -361,7 +321,7 @@ fun NotificationsScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Follow / Chat Requests, Story Likes aur Dil Ki Baat Post Likes yahan live dikhenge.",
+                                    text = "Follow / Chat Requests aur Dil Ki Baat Post Likes yahan live dikhenge.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -467,90 +427,6 @@ fun NotificationsScreen(
                                                     Spacer(modifier = Modifier.width(4.dp))
                                                     Text("✕ Reject", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                                 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (visibleEscalations.isNotEmpty()) {
-                                item(key = "header_owner_escalations") {
-                                    Text(
-                                        text = "Owner Escalations (${visibleEscalations.size})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                                    )
-                                }
-                                items(visibleEscalations, key = { "esc_${it.id}" }) { esc ->
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (!esc.isRead) {
-                                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                        },
-                                        border = if (!esc.isRead) {
-                                            BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
-                                        } else null,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable {
-                                                if (!esc.isRead && esc.id.isNotBlank()) {
-                                                    onMarkEscalationRead(esc.id)
-                                                }
-                                            }
-                                            .testTag("owner_escalation_item_${esc.id}")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            val escProfile = resolvedProfiles[esc.userId]
-                                            Box(modifier = Modifier.size(46.dp)) {
-                                                AvatarBadge(
-                                                    avatarIndex = escProfile?.avatarIndex ?: 0L,
-                                                    avatarBase64 = escProfile?.avatarBase64,
-                                                    size = 42.dp,
-                                                    modifier = Modifier.align(Alignment.Center)
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .size(18.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.tertiary)
-                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Notifications,
-                                                        contentDescription = "Host Escalation",
-                                                        tint = MaterialTheme.colorScheme.onTertiary,
-                                                        modifier = Modifier.size(10.dp)
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = esc.title.ifBlank { "🔔 Priority Escalation" },
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = if (!esc.isRead) FontWeight.Bold else FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = esc.message,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
                                             }
                                         }
                                     }

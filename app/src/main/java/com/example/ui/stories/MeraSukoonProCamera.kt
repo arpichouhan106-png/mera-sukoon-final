@@ -97,6 +97,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -437,7 +438,9 @@ private fun LensCategoryTabsBar(
             .testTag("camera_category_tabs_bar")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -550,7 +553,7 @@ private fun MeraSukoonProCameraContent(
     // Immediately stop/release playback on minimize, pause, stop, back, or dialog close
     DisposableEffect(lifecycleOwner, lipSyncPlayer) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
                 lipSyncPlayer.stop()
             }
         }
@@ -1070,7 +1073,7 @@ private fun MeraSukoonProCameraContent(
             }
         }
 
-        // 3. Bottom Snapchat-Style Circular Lens Carousel + Shutter Ring + Category Filter Tabs
+        // 3. Bottom Snapchat-Style Circular Lens Carousel + Refined Shutter Ring + Category Filter Tabs
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1081,7 +1084,7 @@ private fun MeraSukoonProCameraContent(
                     )
                 )
                 .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 16.dp),
+                .padding(top = 12.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1106,10 +1109,11 @@ private fun MeraSukoonProCameraContent(
             CircularLensOrbRow(
                 selectedCategory = selectedCategory,
                 selectedFilter = selectedFilter,
-                onSelectFilter = { lens -> selectedFilter = lens }
+                onSelectFilter = { lens -> selectedFilter = lens },
+                orbSize = 50.dp
             )
 
-            // Shutter Row: Gallery | Central Shutter Ring | Flip
+            // Shutter Row: Gallery | Refined Central Shutter Ring | Direct Video Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1134,14 +1138,14 @@ private fun MeraSukoonProCameraContent(
                         shape = RoundedCornerShape(14.dp),
                         color = Color.White.copy(alpha = 0.16f),
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.55f)),
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.PhotoLibrary,
                                 contentDescription = "Open Gallery",
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -1155,7 +1159,7 @@ private fun MeraSukoonProCameraContent(
                 }
 
                 val shutterScale by animateFloatAsState(
-                    targetValue = if (isRecordingVideo) 1.20f else 1f,
+                    targetValue = if (isRecordingVideo) 1.16f else 1f,
                     animationSpec = tween(180),
                     label = "pro_shutter_scale"
                 )
@@ -1163,12 +1167,17 @@ private fun MeraSukoonProCameraContent(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(86.dp)
+                        .size(72.dp)
                         .scale(shutterScale)
-                        .pointerInput(hasCameraPermission, isFrontCamera, flashMode, cameraErrorText) {
+                        .pointerInput(hasCameraPermission, isFrontCamera, flashMode, cameraErrorText, isRecordingVideo) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 down.consume()
+                                if (isRecordingVideo) {
+                                    waitForUpOrCancellation()
+                                    stopVideoRecordingCapture()
+                                    return@awaitEachGesture
+                                }
                                 val liftedEarly = withTimeoutOrNull(260L) {
                                     waitForUpOrCancellation()
                                 }
@@ -1187,8 +1196,8 @@ private fun MeraSukoonProCameraContent(
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.38f),
-                            style = Stroke(width = 5.dp.toPx())
+                            color = Color.White.copy(alpha = 0.40f),
+                            style = Stroke(width = 4.dp.toPx())
                         )
                         if (isRecordingVideo) {
                             drawArc(
@@ -1196,19 +1205,19 @@ private fun MeraSukoonProCameraContent(
                                 startAngle = -90f,
                                 sweepAngle = 360f * recordingFraction,
                                 useCenter = false,
-                                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
                             )
                         }
                     }
                     Box(
                         modifier = Modifier
-                            .size(if (isRecordingVideo) 44.dp else 64.dp)
-                            .clip(if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape)
+                            .size(if (isRecordingVideo) 34.dp else 52.dp)
+                            .clip(if (isRecordingVideo) RoundedCornerShape(10.dp) else CircleShape)
                             .background(if (isRecordingVideo) Color(0xFFFF3B30) else Color.White)
                             .border(
-                                2.dp,
+                                1.5.dp,
                                 Color.Black.copy(alpha = 0.15f),
-                                if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape
+                                if (isRecordingVideo) RoundedCornerShape(10.dp) else CircleShape
                             )
                     )
                 }
@@ -1218,29 +1227,38 @@ private fun MeraSukoonProCameraContent(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { if (!isRecordingVideo) isFrontCamera = !isFrontCamera }
+                        .clickable {
+                            if (isRecordingVideo) {
+                                stopVideoRecordingCapture()
+                            } else {
+                                startVideoRecordingCapture()
+                            }
+                        }
                         .padding(6.dp)
-                        .testTag("camera_bottom_flip_button")
+                        .testTag("camera_bottom_video_button")
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.16f),
-                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
-                        modifier = Modifier.size(48.dp)
+                        color = if (isRecordingVideo) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (isRecordingVideo) Color.White else Color.White.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.Cameraswitch,
-                                contentDescription = "Switch front or back camera",
+                                imageVector = if (isRecordingVideo) Icons.Default.Stop else Icons.Default.Videocam,
+                                contentDescription = if (isRecordingVideo) "Stop video recording" else "Record video",
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "Flip",
-                        color = Color.White,
+                        text = if (isRecordingVideo) "Stop" else "Video",
+                        color = if (isRecordingVideo) Color(0xFFFF8A80) else Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1346,11 +1364,19 @@ fun ProCameraPreviewEditor(
         } else null
     }
 
-    // Stop/release audio and video immediately on minimize, stop, back, or screen dispose
+    var inlinePreviewToast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(inlinePreviewToast) {
+        if (inlinePreviewToast != null) {
+            delay(2_600L)
+            inlinePreviewToast = null
+        }
+    }
+
+    // Stop/release audio and video immediately on minimize, pause, stop, back, or screen dispose
     DisposableEffect(lifecycleOwner, musicPlayer, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
                     musicPlayer.stop()
                     exoPlayer?.playWhenReady = false
                     exoPlayer?.pause()
@@ -1563,8 +1589,14 @@ fun ProCameraPreviewEditor(
                 saveVideoToDeviceGallery(context, mediaUri)
             }
             isBusy = false
-            res.onSuccess { msg -> onShowMessage(msg) }
-                .onFailure { err -> onShowMessage(err.localizedMessage ?: "Gallery mein save nahi ho saka.") }
+            res.onSuccess { msg ->
+                inlinePreviewToast = msg
+                onShowMessage(msg)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gallery mein save nahi ho saka."
+                inlinePreviewToast = msg
+                onShowMessage(msg)
+            }
         }
     }
 
@@ -1582,7 +1614,9 @@ fun ProCameraPreviewEditor(
             }
             if (thumbB64 == null) {
                 isBusy = false
-                onShowMessage("Snap prepare nahi ho saka. Dobara try karein.")
+                val msg = "Snap prepare nahi ho saka. Dobara try karein."
+                inlinePreviewToast = msg
+                onShowMessage(msg)
                 return@launch
             }
             musicPlayer.stop()
@@ -1593,10 +1627,12 @@ fun ProCameraPreviewEditor(
                 caption.trim(),
                 mediaType == "VIDEO",
                 selectedMusic?.title
-            ) { ok, _ ->
+            ) { ok, errMsg ->
                 isBusy = false
                 if (ok) {
                     onCloseAll()
+                } else {
+                    inlinePreviewToast = errMsg.ifBlank { "Snap send nahi ho saka." }
                 }
             }
         }
@@ -1862,10 +1898,10 @@ fun ProCameraPreviewEditor(
                     )
                 }
                 IconButton(
-                    onClick = { showMentionDialog = true },
+                    onClick = { showMentionDialog = !showMentionDialog },
                     modifier = Modifier
                         .background(
-                            if (selectedMentionUids.isNotEmpty()) Color(0xFF008069).copy(alpha = 0.85f)
+                            if (showMentionDialog || selectedMentionUids.isNotEmpty()) Color(0xFF008069).copy(alpha = 0.85f)
                             else Color.Black.copy(alpha = 0.45f),
                             CircleShape
                         )
@@ -1896,7 +1932,32 @@ fun ProCameraPreviewEditor(
             }
         }
 
-        // Bottom Controls Dock — wrapped in .navigationBarsPadding().imePadding() + 16.dp bottom spacing
+        // Inline Preview Feedback Pill (visible above black camera overlay)
+        AnimatedVisibility(
+            visible = inlinePreviewToast != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF0E7C61),
+                shadowElevation = 6.dp
+            ) {
+                Text(
+                    text = inlinePreviewToast.orEmpty(),
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // Bottom Controls Dock — wrapped in .navigationBarsPadding().imePadding() + 24.dp bottom spacing
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1908,9 +1969,118 @@ fun ProCameraPreviewEditor(
                 )
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Compact Floating @username Search Bar
+            AnimatedVisibility(visible = showMentionDialog) {
+                var mentionQuery by remember { mutableStateOf("") }
+                var remoteUsers by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+                var isSearching by remember { mutableStateOf(false) }
+
+                LaunchedEffect(mentionQuery, onSearchUsers) {
+                    val q = mentionQuery.trim()
+                    if (q.isEmpty() || onSearchUsers == null) {
+                        remoteUsers = emptyList()
+                        isSearching = false
+                        return@LaunchedEffect
+                    }
+                    delay(220L)
+                    isSearching = true
+                    val found = runCatching { onSearchUsers(q) }.getOrDefault(emptyList())
+                    found.forEach { (uid, lbl) ->
+                        if (uid.isNotBlank() && lbl.isNotBlank()) mentionLabelsByUid[uid] = lbl
+                    }
+                    remoteUsers = found
+                    isSearching = false
+                }
+
+                val combined = remember(availableFriends, remoteUsers, mentionQuery) {
+                    val q = mentionQuery.trim().lowercase()
+                    val local = if (q.isEmpty()) availableFriends else availableFriends.filter {
+                        it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
+                    }
+                    (local + remoteUsers).distinctBy { it.first }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xE6101820),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("compact_mention_search_bar")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = mentionQuery,
+                                onValueChange = { mentionQuery = it },
+                                placeholder = {
+                                    Text("@username search...", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = Color(0xFF80CBC4), modifier = Modifier.size(18.dp))
+                                },
+                                trailingIcon = {
+                                    if (isSearching) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                    }
+                                },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color(0xFF26A69A),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.30f),
+                                    focusedContainerColor = Color.Black.copy(alpha = 0.35f),
+                                    unfocusedContainerColor = Color.Black.copy(alpha = 0.35f)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("compact_mention_input")
+                            )
+                            IconButton(
+                                onClick = { showMentionDialog = false },
+                                modifier = Modifier.testTag("compact_mention_close")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close mention search", tint = Color.White)
+                            }
+                        }
+                        if (combined.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items(combined.take(15), key = { it.first }) { (uid, label) ->
+                                    val isChecked = uid in selectedMentionUids
+                                    FilterChip(
+                                        selected = isChecked,
+                                        onClick = {
+                                            mentionLabelsByUid[uid] = label
+                                            selectedMentionUids = if (isChecked) selectedMentionUids - uid else selectedMentionUids + uid
+                                        },
+                                        leadingIcon = if (isChecked) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                        } else null,
+                                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (showInlineFilterCarousel) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2038,10 +2208,10 @@ fun ProCameraPreviewEditor(
                 }
                 Button(
                     onClick = {
-                        when {
-                            targetFriendChat != null -> sendToFriend(targetFriendChat)
-                            acceptedChats.isEmpty() -> onShowMessage("Pehle kisi dost ko follow / accept karein Snap bhejne ke liye.")
-                            else -> showFriendPickerDialog = true
+                        if (targetFriendChat != null) {
+                            sendToFriend(targetFriendChat)
+                        } else {
+                            showFriendPickerDialog = true
                         }
                     },
                     enabled = !isBusy,
@@ -2123,45 +2293,53 @@ fun ProCameraPreviewEditor(
             onDismissRequest = { showFriendPickerDialog = false },
             title = { Text("Send to Friend", fontWeight = FontWeight.Bold) },
             text = {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(acceptedChats, key = { it.id }) { chat ->
-                        val isU1 = chat.user1Id == currentUserId
-                        val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
-                        val avatarIdx = if (isU1) chat.user2AvatarIndex else chat.user1AvatarIndex
-                        val handle = (if (isU1) chat.user2UniqueId else chat.user1UniqueId).trim()
-                        Surface(
-                            onClick = { sendToFriend(chat) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("send_snap_friend_${chat.id}")
-                        ) {
-                            Row(
+                if (acceptedChats.isEmpty()) {
+                    Text(
+                        text = "Abhi koi connected friend nahi mila. Pehle kisi dost ko Follow Request bhejein ya accept karein, phir Snap seedha unki chat mein jayega!",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(acceptedChats, key = { it.id }) { chat ->
+                            val isU1 = chat.user1Id == currentUserId
+                            val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
+                            val avatarIdx = if (isU1) chat.user2AvatarIndex else chat.user1AvatarIndex
+                            val handle = (if (isU1) chat.user2UniqueId else chat.user1UniqueId).trim()
+                            Surface(
+                                onClick = { sendToFriend(chat) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("send_snap_friend_${chat.id}")
                             ) {
-                                AvatarBadge(avatarIndex = avatarIdx, size = 38.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(friendName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (handle.isNotBlank()) {
-                                        Text(handle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AvatarBadge(avatarIndex = avatarIdx, size = 38.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(friendName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (handle.isNotBlank()) {
+                                            Text(handle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                        }
                                     }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Send to $friendName",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                 }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send to $friendName",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
                             }
                         }
                     }
@@ -2169,89 +2347,7 @@ fun ProCameraPreviewEditor(
             },
             confirmButton = {
                 TextButton(onClick = { showFriendPickerDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    if (showMentionDialog) {
-        var mentionQuery by remember { mutableStateOf("") }
-        var remoteUsers by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-        var isSearching by remember { mutableStateOf(false) }
-
-        LaunchedEffect(mentionQuery, onSearchUsers) {
-            val q = mentionQuery.trim()
-            if (q.isEmpty() || onSearchUsers == null) {
-                remoteUsers = emptyList()
-                isSearching = false
-                return@LaunchedEffect
-            }
-            delay(250L)
-            isSearching = true
-            val found = runCatching { onSearchUsers(q) }.getOrDefault(emptyList())
-            found.forEach { (uid, lbl) ->
-                if (uid.isNotBlank() && lbl.isNotBlank()) mentionLabelsByUid[uid] = lbl
-            }
-            remoteUsers = found
-            isSearching = false
-        }
-
-        val combined = remember(availableFriends, remoteUsers, mentionQuery) {
-            val q = mentionQuery.trim().lowercase()
-            val local = if (q.isEmpty()) availableFriends else availableFriends.filter {
-                it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
-            }
-            (local + remoteUsers).distinctBy { it.first }
-        }
-
-        AlertDialog(
-            onDismissRequest = { showMentionDialog = false },
-            title = { Text("@ Mention Friends", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = mentionQuery,
-                        onValueChange = { mentionQuery = it },
-                        placeholder = { Text("Search name or @username...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (isSearching) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(combined, key = { it.first }) { (uid, label) ->
-                            val isChecked = uid in selectedMentionUids
-                            Surface(
-                                onClick = {
-                                    mentionLabelsByUid[uid] = label
-                                    selectedMentionUids = if (isChecked) selectedMentionUids - uid else selectedMentionUids + uid
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(checked = isChecked, onCheckedChange = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = { showMentionDialog = false }) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Done")
+                    Text(if (acceptedChats.isEmpty()) "OK" else "Cancel")
                 }
             }
         )
