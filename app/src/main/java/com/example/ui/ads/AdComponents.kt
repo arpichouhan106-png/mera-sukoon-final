@@ -50,6 +50,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 @Composable
 fun BannerAdView(modifier: Modifier = Modifier) {
+    if (remember { AdMobConfig.isOwnerAccountActive() }) return
     var adLoaded by remember { mutableStateOf(false) }
     var adFailed by remember { mutableStateOf(false) }
 
@@ -159,6 +160,11 @@ fun BannerAdView(modifier: Modifier = Modifier) {
 
 @Composable
 fun InterstitialAdDialog(onDismiss: () -> Unit) {
+    val isOwner = remember { AdMobConfig.isOwnerAccountActive() }
+    if (isOwner) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
     val context = LocalContext.current
     var showFallbackUi by remember { mutableStateOf(false) }
     var settled by remember { mutableStateOf(false) }
@@ -366,6 +372,12 @@ fun RewardedVideoAdDialog(
             onRewardEarned()
             onDismiss()
         }
+    }
+
+    val isOwner = remember { AdMobConfig.isOwnerAccountActive() }
+    if (isOwner) {
+        LaunchedEffect(Unit) { dispatchRewardAndClose() }
+        return
     }
 
     LaunchedEffect(Unit) {

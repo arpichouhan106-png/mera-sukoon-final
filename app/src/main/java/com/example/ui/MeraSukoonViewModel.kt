@@ -780,6 +780,26 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun clearRoomMessagesForEveryone(roomId: String) {
+        if (!isOwner || roomId.isBlank()) return
+        viewModelScope.launch {
+            repository.clearRoomMessages(roomId)
+                .onSuccess { deletedCount ->
+                    val copy = _optimisticRoomMessages.value.toMutableMap()
+                    copy.remove(roomId)
+                    _optimisticRoomMessages.value = copy
+                    _statusBannerMessage.value = if (deletedCount > 0) {
+                        "🧹 GupShup Room ke $deletedCount messages saaf ho gaye!"
+                    } else {
+                        "🧹 GupShup Room pehle se hi bilkul saaf hai!"
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Room messages saaf nahi ho sake."
+                }
+        }
+    }
+
     fun markChatRead(chatId: String, timestampMs: Long = System.currentTimeMillis()) {
         if (chatId.isBlank()) return
         val prefs = themePrefs ?: return

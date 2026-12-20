@@ -85,6 +85,7 @@ fun ChatRoomScreen(
     var inputText by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
     var showRulesDialog by remember { mutableStateOf(false) }
+    var showOwnerClearRoomDialog by remember { mutableStateOf(false) }
     var selectedMessageForProfile by remember { mutableStateOf<RoomMessage?>(null) }
     var selectedMessageForOptions by remember { mutableStateOf<RoomMessage?>(null) }
     var replyingToRoomMessage by remember { mutableStateOf<RoomMessage?>(null) }
@@ -174,6 +175,43 @@ fun ChatRoomScreen(
 
     if (showRulesDialog) {
         CommunityRulesDialog(onDismiss = { showRulesDialog = false })
+    }
+
+    if (showOwnerClearRoomDialog) {
+        AlertDialog(
+            onDismissRequest = { showOwnerClearRoomDialog = false },
+            title = {
+                Text(
+                    text = "🧹 Clear Room Chat",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("Kya aap GupShup Room ke sabhi purane messages saaf karna chahti hain?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOwnerClearRoomDialog = false
+                        viewModel.clearRoomMessagesForEveryone(roomId)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("confirm_owner_clear_room_button")
+                ) {
+                    Text("Saaf Karein", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showOwnerClearRoomDialog = false },
+                    modifier = Modifier.testTag("cancel_owner_clear_room_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showExitInterstitial) {
@@ -487,6 +525,25 @@ fun ChatRoomScreen(
                     }
                 },
                 actions = {
+                    if (viewModel.isOwner) {
+                        TextButton(
+                            onClick = { showOwnerClearRoomDialog = true },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("owner_clear_room_button")
+                        ) {
+                            Text(
+                                text = "🧹 Clear",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { showRulesDialog = true },
                         modifier = Modifier.testTag("community_rules_button")

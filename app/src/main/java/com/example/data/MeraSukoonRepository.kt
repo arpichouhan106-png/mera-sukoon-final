@@ -1306,6 +1306,41 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun clearRoomMessages(roomId: String): Result<Int> {
+        if (isGuestMode) {
+            val currentMap = guestRoomMessages.value.toMutableMap()
+            val count = currentMap[roomId].orEmpty().size
+            currentMap[roomId] = emptyList()
+            guestRoomMessages.value = currentMap
+            if (db == null) return Result.success(count)
+        }
+        val firestore = db ?: return Result.success(0)
+        val currentEmail = auth.currentUser?.email?.trim().orEmpty()
+        if (!currentEmail.equals(OWNER_EMAIL, ignoreCase = true)) {
+            return Result.failure(SecurityException("Only Owner can clear public room messages."))
+        }
+        val path = "rooms/$roomId/messages"
+        return try {
+            var totalDeleted = 0
+            val messagesRef = firestore.collection("rooms").document(roomId).collection("messages")
+            while (true) {
+                val snap = messagesRef.limit(400).get().await()
+                if (snap.isEmpty) break
+                val batch = firestore.batch()
+                snap.documents.forEach { doc -> batch.delete(doc.reference) }
+                batch.commit().await()
+                totalDeleted += snap.size()
+                if (snap.size() < 400) break
+            }
+            Result.success(totalDeleted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deletePrivateMessage(chatId: String, messageId: String): Result<Unit> {
         if (isGuestMode || db == null) {
             val mapCopy = guestPrivateMessages.value.toMutableMap()

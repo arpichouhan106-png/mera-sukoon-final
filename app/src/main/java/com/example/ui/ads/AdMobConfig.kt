@@ -2,7 +2,9 @@ package com.example.ui.ads
 
 import android.content.Context
 import android.util.Log
+import com.example.data.OWNER_EMAIL
 import com.google.android.gms.ads.MobileAds
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,14 +12,15 @@ import kotlinx.coroutines.launch
 
 /**
  * Centralized Google AdMob configuration for Mera Sukoon.
- * Currently configured with Google's official Android Test Ad IDs for safe pre-release testing.
- * To switch to live production ads later, replace the 4 constant IDs below.
+ * Configured with LIVE production AdMob App ID & Ad Unit IDs.
+ * Owner account (arpichouhan106@gmail.com) is automatically excluded from loading/showing ads
+ * to prevent accidental self-clicks during admin management.
  */
 object AdMobConfig {
-    const val APP_ID = "ca-app-pub-3940256099942544~3347511713"
-    const val BANNER_AD_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
-    const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
-    const val REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
+    const val APP_ID = "ca-app-pub-3864474052773685~7236698355"
+    const val BANNER_AD_UNIT_ID = "ca-app-pub-3864474052773685/7615525193"
+    const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3864474052773685/9487457178"
+    const val REWARDED_AD_UNIT_ID = "ca-app-pub-3864474052773685/8234260263"
 
     const val INTERSTITIAL_COOLDOWN_MS = 300_000L // Strict 5-minute global cooldown
     const val STORIES_INTERSTITIAL_THRESHOLD = 8
@@ -41,6 +44,14 @@ object AdMobConfig {
 
     private var exitNavigationCounter = 0
 
+    fun isOwnerAccountActive(): Boolean {
+        val email = runCatching { FirebaseAuth.getInstance().currentUser?.email }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        return email.equals(OWNER_EMAIL, ignoreCase = true)
+    }
+
     fun initializeSafely(context: Context) {
         if (initialized) return
         val appContext = context.applicationContext
@@ -56,10 +67,12 @@ object AdMobConfig {
     }
 
     /**
-     * Returns true if no interstitial has been shown yet or >= 5 minutes (300,000 ms) have elapsed.
+     * Returns true if no interstitial has been shown yet or >= 5 minutes (300,000 ms) have elapsed,
+     * and the current user is not the Owner account.
      */
     @Synchronized
     fun canShowInterstitial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isOwnerAccountActive()) return false
         return lastInterstitialShownAt == 0L || (nowMs - lastInterstitialShownAt) >= INTERSTITIAL_COOLDOWN_MS
     }
 
@@ -75,6 +88,7 @@ object AdMobConfig {
      */
     @Synchronized
     fun recordStoryViewedAndShouldShowInterstitial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isOwnerAccountActive()) return false
         storiesViewedCount++
         val cooldownReady = canShowInterstitial(nowMs)
         val shouldShow = if (lastInterstitialShownAt == 0L) {
@@ -95,6 +109,7 @@ object AdMobConfig {
      */
     @Synchronized
     fun recordDilKiBaatSwipeAndShouldShowInterstitial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isOwnerAccountActive()) return false
         postsSwipedCount++
         val shouldShow = postsSwipedCount >= DIL_KI_BAAT_SWIPE_THRESHOLD && canShowInterstitial(nowMs)
         if (shouldShow) {
@@ -110,6 +125,7 @@ object AdMobConfig {
      */
     @Synchronized
     fun onDilKiBaatPublishedShouldShowInterstitial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isOwnerAccountActive()) return false
         if (!canShowInterstitial(nowMs)) return false
         postsSwipedCount = 0
         lastInterstitialShownAt = nowMs
@@ -121,6 +137,7 @@ object AdMobConfig {
      */
     @Synchronized
     fun shouldShowExitInterstitial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isOwnerAccountActive()) return false
         exitNavigationCounter++
         if (exitNavigationCounter % 4 != 0) return false
         if (!canShowInterstitial(nowMs)) return false
