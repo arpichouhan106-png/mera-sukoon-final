@@ -64,6 +64,9 @@ import com.example.data.ThemePreferences
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
 import com.example.data.formatAudioDuration
+import com.example.data.ANONYMOUS_LISTENER_SESSION_NAME
+import com.example.data.ANONYMOUS_SESSION_HANDLE
+import com.example.data.ANONYMOUS_USER_SESSION_NAME
 import com.example.data.formatChatClockTime
 import com.example.data.formatChatDateLabel
 import com.example.ui.MeraSukoonViewModel
@@ -215,7 +218,18 @@ fun PrivateChatScreen(
     }
 
     // Listen for real-time Friend Live Mood changes on private_chats/{chatId}
-    val resolvedFriendDisplayName = friendProfile?.publicDisplayName()?.takeIf { it.isNotBlank() } ?: friendName
+    val hideFriendIdentity = currentChat?.listenerChat == true && (
+        friendProfile?.hideIdInSukoon == true ||
+            friendUniqueId == ANONYMOUS_SESSION_HANDLE
+        )
+    val friendRoleIsListener = currentChat?.listenerChat == true && currentChat.listenerId == friendId
+    val maskedFriendDisplayName = if (hideFriendIdentity) {
+        if (friendRoleIsListener) ANONYMOUS_LISTENER_SESSION_NAME else ANONYMOUS_USER_SESSION_NAME
+    } else {
+        friendProfile?.publicDisplayName()?.takeIf { it.isNotBlank() } ?: friendName
+    }
+    val maskedFriendUniqueId = if (hideFriendIdentity) ANONYMOUS_SESSION_HANDLE else friendUniqueId
+    val resolvedFriendDisplayName = maskedFriendDisplayName
     val chatMoodAt = currentChat?.lastMoodAt ?: 0L
     val chatMoodFrom = currentChat?.moodFromUid.orEmpty()
     val chatMoodEmoji = currentChat?.lastMoodEmoji.orEmpty()
@@ -565,7 +579,7 @@ fun PrivateChatScreen(
     if (showReportDialog) {
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
-            title = { Text("Report $friendName") },
+            title = { Text("Report $maskedFriendDisplayName") },
             text = {
                 OutlinedTextField(
                     value = reportReason,
@@ -576,7 +590,7 @@ fun PrivateChatScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    viewModel.reportUser(friendId, friendName, "PRIVATE_CHAT", chatId, reportReason)
+                    viewModel.reportUser(friendId, maskedFriendDisplayName, "PRIVATE_CHAT", chatId, reportReason)
                     showReportDialog = false
                 }) {
                     Text("Submit")
@@ -592,7 +606,7 @@ fun PrivateChatScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConvConfirm = false },
             title = { Text("Delete Conversation?", fontWeight = FontWeight.Bold) },
-            text = { Text("Kya aap $friendName ke saath poori conversation permanently delete karna chahte hain?") },
+            text = { Text("Kya aap $maskedFriendDisplayName ke saath poori conversation permanently delete karna chahte hain?") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -613,17 +627,17 @@ fun PrivateChatScreen(
     if (showUnfollowConfirm) {
         AlertDialog(
             onDismissRequest = { showUnfollowConfirm = false },
-            title = { Text("Unfollow / Remove Friend?", fontWeight = FontWeight.Bold) },
-            text = { Text("Kya aap $friendName ko Unfollow / Remove karna chahte hain? Personal messages band ho jayenge.") },
+            title = { Text("Unfollow?", fontWeight = FontWeight.Bold) },
+            text = { Text("Kya aap $maskedFriendDisplayName ko Unfollow karna chahte hain?") },
             confirmButton = {
                 Button(
                     onClick = {
                         showUnfollowConfirm = false
-                        viewModel.unfollowFriend(chatId) { onBack() }
+                        viewModel.unfollowOnly(chatId, friendId) { onBack() }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Unfollow & Remove")
+                    Text("Unfollow")
                 }
             },
             dismissButton = {
@@ -733,16 +747,17 @@ fun PrivateChatScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AvatarBadge(
-                            avatarIndex = friendProfile?.avatarIndex ?: friendAvatarIndex,
-                            avatarBase64 = friendProfile?.avatarBase64,
+                            avatarIndex = if (hideFriendIdentity) 0L else (friendProfile?.avatarIndex ?: friendAvatarIndex),
+                            avatarBase64 = if (hideFriendIdentity) null else friendProfile?.avatarBase64,
                             size = 38.dp,
                             showOnlineDot = friendProfile?.showOnlineStatus == true,
-                            isOnline = friendProfile?.effectiveIsOnline() == true
+                            isOnline = friendProfile?.effectiveIsOnline() == true,
+                            isVip = !hideFriendIdentity && friendProfile?.hasGoldenVipLook() == true
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = friendProfile?.nickname ?: friendName,
+                                text = maskedFriendDisplayName,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
                                 maxLines = 1,
@@ -757,7 +772,7 @@ fun PrivateChatScreen(
                             val presenceStatus = friendProfile?.formatPresenceStatus()
                             val presenceSegment = presenceStatus?.let { " • $it" }.orEmpty()
                             Text(
-                                text = "$friendUniqueId$presenceSegment • $friendLiveMood$listenerLangSuffix",
+                                text = "$maskedFriendUniqueId$presenceSegment • $friendLiveMood$listenerLangSuffix",
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -825,7 +840,7 @@ fun PrivateChatScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Unfollow / Remove Friend") },
+                            text = { Text("Unfollow") },
                             onClick = {
                                 showMenu = false
                                 showUnfollowConfirm = true

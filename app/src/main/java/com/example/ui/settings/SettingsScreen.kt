@@ -11,11 +11,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -28,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
@@ -52,6 +55,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -64,7 +68,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,7 +85,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.auth.hasPasswordProviderLinked
 import com.example.auth.sendForgotPasswordResetEmail
 import com.example.auth.setOrChangeAccountPassword
@@ -89,6 +97,7 @@ import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
 import com.example.data.languageDisplayName
 import com.example.ui.ads.RewardedVideoAdDialog
+import com.example.ui.components.AvatarBadge
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -137,6 +146,9 @@ fun SettingsScreen(
     onUnlockVipFrame: () -> Unit = {},
     onlineVisibilityEnabled: Boolean = true,
     onToggleOnlineVisibility: (Boolean) -> Unit = {},
+    blockedUserIds: List<String> = emptyList(),
+    onLoadBlockedUserProfile: (String, (UserPublicProfile?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onUnblockUser: (targetUid: String, displayName: String) -> Unit = { _, _ -> },
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
     onBack: () -> Unit
@@ -150,6 +162,19 @@ fun SettingsScreen(
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showVipRewardAdDialog by remember { mutableStateOf(false) }
+    var showBlockedUsersDialog by remember { mutableStateOf(false) }
+    val blockedProfilesCache = remember { mutableStateMapOf<String, UserPublicProfile?>() }
+    LaunchedEffect(showBlockedUsersDialog, blockedUserIds) {
+        if (showBlockedUsersDialog) {
+            blockedUserIds.forEach { uid ->
+                if (!blockedProfilesCache.containsKey(uid)) {
+                    onLoadBlockedUserProfile(uid) { loaded ->
+                        blockedProfilesCache[uid] = loaded
+                    }
+                }
+            }
+        }
+    }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var currentPasswordInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
@@ -198,6 +223,120 @@ fun SettingsScreen(
             rewardTitle = "Watch 1 Ad to Unlock 24-Hour Golden VIP Profile Frame 👑",
             onRewardEarned = { onUnlockVipFrame() },
             onDismiss = { showVipRewardAdDialog = false }
+        )
+    }
+
+    if (showBlockedUsersDialog) {
+        AlertDialog(
+            onDismissRequest = { showBlockedUsersDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Block,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(
+                    text = "🚫 Blocked Users (${blockedUserIds.size})",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                if (blockedUserIds.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Koi user blocked nahi hai. Aapke sabhi chats aur rooms safe hain!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        blockedUserIds.forEach { blockedUid ->
+                            val cached = blockedProfilesCache[blockedUid]
+                            val displayName = cached?.nickname?.takeIf { it.isNotBlank() } ?: "Blocked User"
+                            val handleLabel = cached?.uniqueId?.takeIf { it.isNotBlank() } ?: "@${blockedUid.take(8)}"
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("blocked_user_row_$blockedUid")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AvatarBadge(
+                                        avatarIndex = cached?.avatarIndex ?: 0L,
+                                        avatarBase64 = cached?.avatarBase64,
+                                        size = 42.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = handleLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            onUnblockUser(blockedUid, displayName)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("$displayName ko unblock kar diya gaya!")
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_unblock_user_$blockedUid")
+                                    ) {
+                                        Text(
+                                            text = "Unblock",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showBlockedUsersDialog = false },
+                    modifier = Modifier.testTag("settings_blocked_users_close")
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
         )
     }
 
@@ -688,6 +827,21 @@ fun SettingsScreen(
                             subtitle = "FAQs, bug report & contact Official Host (24–48h)",
                             testTag = "settings_help_center_row",
                             onClick = onOpenHelpCenter
+                        )
+
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
+
+                        SettingsItemRow(
+                            icon = Icons.Default.Block,
+                            title = "🚫 Blocked Users",
+                            subtitle = if (blockedUserIds.isEmpty()) {
+                                "Koi user blocked nahi hai"
+                            } else {
+                                "${blockedUserIds.size} user(s) blocked — Unblock karne ke liye tap karein"
+                            },
+                            testTag = "settings_blocked_users_row",
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = { showBlockedUsersDialog = true }
                         )
                     }
                 }

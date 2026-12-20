@@ -57,6 +57,8 @@ import com.example.data.UserPublicProfile
 import com.example.data.formatChatClockTime
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.FoundingVipBadge
+import com.example.ui.components.SundayVipWinnerBadge
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -443,6 +445,77 @@ fun AdminControlScreen(
                         .clickable { selectedTab = AdminTab.CLOUD }
                         .testTag("admin_counter_cloud_control")
                 )
+
+                val foundingVips = remember(nonOwnerUsers) {
+                    nonOwnerUsers.filter { it.isFoundingVip }
+                }
+                val currentSundayWinner = remember(foundingVips) {
+                    foundingVips.firstOrNull { it.isSundayVipWinner }
+                }
+                var isPickingSundayWinner by remember { mutableStateOf(false) }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFFFF8E1),
+                    border = BorderStroke(1.5.dp, Color(0xFFD4AF37)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_sunday_vip_winner_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "👑 Founding 50 VIP (${foundingVips.size} / 50)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF5D4000)
+                            )
+                            Text(
+                                text = if (currentSundayWinner != null) {
+                                    "🏆 Winner: ${currentSundayWinner.publicDisplayName()} (VIP #${currentSundayWinner.vipNumber.coerceAtLeast(1L)})"
+                                } else {
+                                    "Har Sunday 1 active VIP ko badge + alert dein"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF7B5600),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                isPickingSundayWinner = true
+                                viewModel.pickSundayVipWinner(allUsers) {
+                                    isPickingSundayWinner = false
+                                }
+                            },
+                            enabled = !isPickingSundayWinner && foundingVips.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFD4AF37),
+                                contentColor = Color(0xFF2B1A00)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_pick_sunday_vip_winner_btn")
+                        ) {
+                            Text(
+                                text = if (isPickingSundayWinner) "Picking..." else "🏆 Pick Sunday VIP Winner",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
 
             // 5 Management Tabs (Scrollable for compact screens)
@@ -1520,7 +1593,7 @@ private fun AdminUserModerationCard(
                     size = 44.dp,
                     showOnlineDot = user.showOnlineStatus,
                     isOnline = user.effectiveIsOnline(),
-                    isVip = user.hasActiveVipFrame()
+                    isVip = user.hasGoldenVipLook()
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1531,6 +1604,20 @@ private fun AdminUserModerationCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (user.isFoundingVip || user.isSundayVipWinner) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (user.isFoundingVip) {
+                                FoundingVipBadge(vipNumber = user.vipNumber, compact = true)
+                            }
+                            if (user.isSundayVipWinner) {
+                                SundayVipWinnerBadge(compact = true)
+                            }
+                        }
+                    }
                     Text(
                         text = user.email.ifBlank { "No Gmail linked" },
                         style = MaterialTheme.typography.labelSmall,

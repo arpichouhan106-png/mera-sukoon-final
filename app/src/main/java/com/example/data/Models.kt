@@ -25,9 +25,20 @@ const val VOICE_MAX_SECONDS = 25
 const val VOICE_MAX_BASE64_LEN = 180_000
 const val MIN_REWARD_WITHDRAWAL_RS = 51L
 const val DEFAULT_LIKE_GOAL_PER_POST = 500L
+const val FOUNDING_VIP_LIMIT = 50
+const val FOUNDING_VIP_LIKE_GOAL_PER_POST = 250L
 const val DEFAULT_POST_REWARD_RS = 51.0
 const val DEFAULT_TALK_RATE_PER_MIN_RS = 0.05
 const val DEFAULT_FREE_INTRO_MINUTES = 3L
+
+const val ANONYMOUS_USER_SESSION_NAME = "Anjaan Saathi 🎭"
+const val ANONYMOUS_LISTENER_SESSION_NAME = "Sukoon Listener 🎧"
+const val ANONYMOUS_SESSION_HANDLE = "@private_sukoon"
+
+fun effectivePostLikeGoal(baseGoal: Long, isFoundingVip: Boolean): Long {
+    val safeBase = baseGoal.coerceAtLeast(1L)
+    return if (isFoundingVip) minOf(safeBase, FOUNDING_VIP_LIKE_GOAL_PER_POST) else safeBase
+}
 
 val LISTENER_LANGUAGE_OPTIONS = listOf(
     "🇮🇳 Hindi",
@@ -60,12 +71,12 @@ data class LiveSettings(
 )
 
 val LISTENER_MOOD_TOPICS = listOf(
-    "Love & Romance",
-    "Emotional & Deep Talk",
-    "Breakup & Heartbreak",
-    "Relationship Advice",
-    "Zindagi & Sukoon",
-    "Comedy & Fun"
+    "❤️ Love & Romance",
+    "🥺 Emotional & Deep Talk",
+    "💔 Breakup & Heartbreak",
+    "🤝 Relationship Advice",
+    "🕊️ Zindagi & Sukoon",
+    "😂 Comedy & Fun"
 )
 
 fun listenerTopicMatches(selectedTopic: String, listenerTopics: List<String>): Boolean {
@@ -194,11 +205,24 @@ data class UserPublicProfile(
     val liveMood: String = "🌿 Sukoon",
     val preferredAppLanguage: String = "",
     val blockedByOwner: Boolean = false,
+    val hideIdInSukoon: Boolean = false,
+    @get:PropertyName("isFoundingVip")
+    @PropertyName("isFoundingVip")
+    val isFoundingVip: Boolean = false,
+    val vipNumber: Long = 0L,
+    @get:PropertyName("isSundayVipWinner")
+    @PropertyName("isSundayVipWinner")
+    val isSundayVipWinner: Boolean = false,
+    val sundayVipWinnerAtMs: Long = 0L,
+    val sundayVipWeekKey: String = "",
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun hasActiveVipFrame(nowMs: Long = System.currentTimeMillis()): Boolean = vipFrameUntilMs > nowMs
+    fun hasActiveVipFrame(nowMs: Long = System.currentTimeMillis()): Boolean =
+        vipFrameUntilMs > nowMs || isFoundingVip || isSundayVipWinner
+    fun hasGoldenVipLook(nowMs: Long = System.currentTimeMillis()): Boolean =
+        isFoundingVip || isSundayVipWinner || vipFrameUntilMs > nowMs
     fun computedListenerRating(): Double =
         if (ratingCount > 0L) (ratingSum.toDouble() / ratingCount.toDouble()).coerceIn(0.0, 5.0)
         else listenerRating.coerceIn(0.0, 5.0)
@@ -268,6 +292,9 @@ data class UniqueIdEntry(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+const val ANONYMOUS_ROOM_DISPLAY_NAME = "Ek Anjaan Saathi 🎭"
+const val ANONYMOUS_ROOM_UNIQUE_ID = "@gupt_saathi"
+
 @Keep
 @IgnoreExtraProperties
 data class RoomMessage(
@@ -287,6 +314,9 @@ data class RoomMessage(
 ) {
     fun effectiveCreatedAtMs(fallbackMs: Long = System.currentTimeMillis()): Long =
         createdAt?.toDate()?.time ?: fallbackMs
+
+    fun isGuptAnonymous(): Boolean =
+        senderUniqueId == ANONYMOUS_ROOM_UNIQUE_ID || senderName == ANONYMOUS_ROOM_DISPLAY_NAME
 }
 
 @Keep
@@ -429,6 +459,8 @@ data class StoryItem(
     val authorAvatarIndex: Long = 0L,
     val authorAvatarBase64: String? = null,
     val authorVipUntilMs: Long = 0L,
+    val authorIsFoundingVip: Boolean = false,
+    val authorIsSundayVipWinner: Boolean = false,
     val storyType: String = "TEXT", // "PHOTO", "VIDEO", or "TEXT"
     val imageBase64: String? = null,
     val videoBase64: String? = null,

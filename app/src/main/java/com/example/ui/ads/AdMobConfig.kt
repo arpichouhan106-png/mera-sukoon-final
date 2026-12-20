@@ -52,9 +52,32 @@ object AdMobConfig {
         return email.equals(OWNER_EMAIL, ignoreCase = true)
     }
 
+    fun cleanCorruptedWebViewVariationsSeed(context: Context) {
+        try {
+            val appContext = context.applicationContext
+            val dataDir = appContext.dataDir ?: return
+            val webviewDir = java.io.File(dataDir, "app_webview")
+            if (webviewDir.exists() && webviewDir.isDirectory) {
+                val seedFiles = listOf(
+                    java.io.File(webviewDir, "variations_seed"),
+                    java.io.File(webviewDir, "variations_seed_new"),
+                    java.io.File(webviewDir, "variations_seed_stamp")
+                )
+                for (file in seedFiles) {
+                    if (file.exists() && file.length() <= 16L) {
+                        file.delete()
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Safe fallback
+        }
+    }
+
     fun initializeSafely(context: Context) {
         if (initialized) return
         val appContext = context.applicationContext
+        cleanCorruptedWebViewVariationsSeed(appContext)
         initScope.launch {
             try {
                 MobileAds.initialize(appContext) {

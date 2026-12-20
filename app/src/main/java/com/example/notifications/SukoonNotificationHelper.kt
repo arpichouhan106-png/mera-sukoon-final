@@ -30,6 +30,7 @@ sealed interface NotificationDeepLink {
 
     data object FollowRequests : NotificationDeepLink
     data object NotificationsCenter : NotificationDeepLink
+    data object GupShupRoom : NotificationDeepLink
 }
 
 object SukoonNotificationHelper {
@@ -46,6 +47,10 @@ object SukoonNotificationHelper {
     private const val TYPE_PRIVATE_CHAT = "PRIVATE_CHAT"
     private const val TYPE_FOLLOW_REQUEST = "FOLLOW_REQUEST"
     private const val TYPE_NOTIFICATIONS_CENTER = "NOTIFICATIONS_CENTER"
+    const val TYPE_GUPSHUP_ROOM = "GUPSHUP_ROOM"
+
+    const val CHANNEL_ID_ANTAKSHARI = "mera_sukoon_antakshari_v1"
+    const val CHANNEL_NAME_ANTAKSHARI = "Daily Antakshari Reminders"
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -277,6 +282,7 @@ object SukoonNotificationHelper {
             }
             TYPE_FOLLOW_REQUEST -> NotificationDeepLink.FollowRequests
             TYPE_NOTIFICATIONS_CENTER -> NotificationDeepLink.NotificationsCenter
+            TYPE_GUPSHUP_ROOM -> NotificationDeepLink.GupShupRoom
             else -> null
         }
     }
@@ -457,6 +463,80 @@ object SukoonNotificationHelper {
             NotificationManagerCompat.from(appContext).notify(requestCode, notification)
         } catch (_: SecurityException) {
             // Ignored gracefully
+        }
+    }
+
+    fun ensureAntakshariChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID_ANTAKSHARI) != null) return
+
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                CHANNEL_ID_ANTAKSHARI,
+                CHANNEL_NAME_ANTAKSHARI,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Daily reminders for live Antakshari rounds in GupShup Room."
+                enableVibration(true)
+                enableLights(true)
+                vibrationPattern = longArrayOf(0L, 120L, 80L, 160L)
+                setSound(soundUri, audioAttrs)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun showAntakshariReminderNotification(
+        context: Context,
+        slotId: String,
+        title: String,
+        body: String
+    ) {
+        val appContext = context.applicationContext
+        if (!ThemePreferences(appContext).isNotificationsEnabledNow()) return
+        if (!hasNotificationPermission(appContext)) return
+        ensureAntakshariChannel(appContext)
+
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_GUPSHUP_ROOM)
+        }
+        val requestCode = ("antakshari_$slotId").hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val iconRes = resolveNotificationIconRes(appContext)
+        val largeBitmap = runCatching { BitmapFactory.decodeResource(appContext.resources, iconRes) }.getOrNull()
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_ANTAKSHARI)
+            .setSmallIcon(iconRes)
+            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(requestCode, notification)
+        } catch (_: SecurityException) {
+            // Ignored gracefully if permission was revoked at runtime
         }
     }
 }

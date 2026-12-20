@@ -26,9 +26,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.data.ANONYMOUS_ROOM_DISPLAY_NAME
 import com.example.data.ConnectionStatus
 import com.example.data.GUPSHUP_MESSAGE_LIFETIME_MS
 import com.example.data.GUPSHUP_MESSAGE_MAX_COUNT
@@ -49,7 +52,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CommunityRulesDialog
+import com.example.ui.components.FoundingVipBadge
 import com.example.ui.components.GuestGoogleGateDialog
+import com.example.ui.components.SundayVipWinnerBadge
 import com.example.ui.profile.FullHdDpViewerDialog
 import com.example.ui.stories.MeraSukoonProCamera
 import kotlinx.coroutines.delay
@@ -105,6 +110,10 @@ fun ChatRoomScreen(
     var elapsedActiveRoomMs by remember { mutableLongStateOf(0L) }
     var isRoomResumed by remember { mutableStateOf(true) }
     var currentWallTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var isAnonymousMode by remember { mutableStateOf(false) }
+    var antakshariWinnerUserId by remember { mutableStateOf("") }
+    var antakshariWinnerName by remember { mutableStateOf("") }
+    val senderProfilesCache = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -273,6 +282,7 @@ fun ChatRoomScreen(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val modalSenderProfile = senderProfilesCache[msg.senderId]
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -283,7 +293,8 @@ fun ChatRoomScreen(
                             avatarBase64 = msg.senderAvatarBase64,
                             size = 76.dp,
                             showOnlineDot = true,
-                            isOnline = true
+                            isOnline = true,
+                            isVip = modalSenderProfile?.hasGoldenVipLook() == true
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -292,6 +303,20 @@ fun ChatRoomScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
+                    if (modalSenderProfile?.isFoundingVip == true || modalSenderProfile?.isSundayVipWinner == true) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (modalSenderProfile.isFoundingVip) {
+                                FoundingVipBadge(vipNumber = modalSenderProfile.vipNumber, compact = true)
+                            }
+                            if (modalSenderProfile.isSundayVipWinner) {
+                                SundayVipWinnerBadge(compact = true)
+                            }
+                        }
+                    }
                     Text(
                         text = msg.senderUniqueId,
                         style = MaterialTheme.typography.bodyMedium,
@@ -597,9 +622,13 @@ fun ChatRoomScreen(
                     Column {
                         Text(roomTitle, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Text(
-                            text = "Live Public Room • Tap user to Follow",
+                            text = if (isAnonymousMode) {
+                                "🎭 Gupt Mode Active • Identity Hidden"
+                            } else {
+                                "Live Public Room • Tap user to Follow"
+                            },
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
                         )
                     }
                 },
@@ -668,7 +697,12 @@ fun ChatRoomScreen(
                             onClick = {
                                 showMenu = false
                                 if (lastOtherSender != null) {
-                                    showReportDialogFor = lastOtherSender.senderId to lastOtherSender.senderName
+                                    val reportTargetName = if (lastOtherSender.isGuptAnonymous()) {
+                                        ANONYMOUS_ROOM_DISPLAY_NAME
+                                    } else {
+                                        lastOtherSender.senderName
+                                    }
+                                    showReportDialogFor = lastOtherSender.senderId to reportTargetName
                                 } else {
                                     showReportDialogFor = "room_general" to roomTitle
                                 }
@@ -711,8 +745,13 @@ fun ChatRoomScreen(
                 }
                 replyingToRoomMessage?.let { quoted ->
                     val isOwnQuoted = quoted.senderId == viewModel.currentUserId || quoted.senderId in migratedGuestIds
+                    val quotedName = when {
+                        isOwnQuoted -> "You"
+                        quoted.isGuptAnonymous() -> ANONYMOUS_ROOM_DISPLAY_NAME
+                        else -> quoted.senderName
+                    }
                     QuotedReplyPreviewBar(
-                        senderName = if (isOwnQuoted) "You" else quoted.senderName,
+                        senderName = quotedName,
                         replyText = MagicVoiceEffect.stripTag(quoted.text),
                         onCancel = { replyingToRoomMessage = null }
                     )
@@ -774,12 +813,19 @@ fun ChatRoomScreen(
                             val quoted = replyingToRoomMessage
                             val isOwnQuoted = quoted != null && (quoted.senderId == viewModel.currentUserId || quoted.senderId in migratedGuestIds)
                             val qText = quoted?.let { MagicVoiceEffect.stripTag(it.text) }.orEmpty()
-                            val qSender = quoted?.let { if (isOwnQuoted) "You" else it.senderName }.orEmpty()
+                            val qSender = quoted?.let {
+                                when {
+                                    isOwnQuoted -> "You"
+                                    it.isGuptAnonymous() -> ANONYMOUS_ROOM_DISPLAY_NAME
+                                    else -> it.senderName
+                                }
+                            }.orEmpty()
                             viewModel.sendRoomMessage(
                                 roomId = roomId,
                                 text = msg,
                                 replyToText = qText,
-                                replyToSenderName = qSender
+                                replyToSenderName = qSender,
+                                isAnonymous = isAnonymousMode
                             ) {
                                 inputText = ""
                                 replyingToRoomMessage = null
@@ -791,7 +837,8 @@ fun ChatRoomScreen(
                             roomId = roomId,
                             audioBase64 = audioBase64,
                             durationSec = durationSec,
-                            voiceEffectTag = selectedVoiceEffect.tagCode
+                            voiceEffectTag = selectedVoiceEffect.tagCode,
+                            isAnonymous = isAnonymousMode
                         )
                         showMagicVoicePicker = false
                     },
@@ -809,13 +856,117 @@ fun ChatRoomScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            // 1-Tap Show My @ID vs Gupt (Anonymous) Mode Toggle Pill
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val showIdSelected = !isAnonymousMode
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = if (showIdSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.Transparent
+                            },
+                            shadowElevation = if (showIdSelected) 2.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable(role = Role.RadioButton) {
+                                    isAnonymousMode = false
+                                }
+                                .testTag("room_identity_toggle_show_id")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "👤 Show @ID",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (showIdSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (showIdSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        val guptSelected = isAnonymousMode
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = if (guptSelected) {
+                                Color(0xFF5E35B1)
+                            } else {
+                                Color.Transparent
+                            },
+                            shadowElevation = if (guptSelected) 2.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable(role = Role.RadioButton) {
+                                    isAnonymousMode = true
+                                }
+                                .testTag("room_identity_toggle_gupt")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "🎭 Gupt Mode",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (guptSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (guptSelected) {
+                                        Color.White
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isAnonymousMode) {
+                    Text(
+                        text = "Gupt Mode ON • Messages posted as $ANONYMOUS_ROOM_DISPLAY_NAME",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF5E35B1),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 10.dp, top = 4.dp)
+                    )
+                }
+            }
+
             // Clean Community Rules banner at top of GupShup Room
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
                     .clickable { showRulesDialog = true }
                     .testTag("gupshup_rules_banner")
             ) {
@@ -861,15 +1012,26 @@ fun ChatRoomScreen(
                     currentUserId = viewModel.currentUserId,
                     currentUserName = currentPlayerName,
                     isGuestMode = viewModel.isGuestMode,
+                    isRoomResumed = isRoomResumed,
+                    isAnonymousMode = isAnonymousMode,
+                    onAntakshariWinnerUpdated = { wId, wName ->
+                        antakshariWinnerUserId = wId
+                        antakshariWinnerName = wName
+                    },
                     onShareToRoom = { shareText ->
-                        viewModel.sendRoomMessage(roomId, shareText)
+                        viewModel.sendRoomMessage(
+                            roomId = roomId,
+                            text = shareText,
+                            isAnonymous = isAnonymousMode
+                        )
                     },
                     onSendVoiceToRoom = { audioBase64, durationSec, effectTag ->
                         viewModel.sendRoomVoiceMessage(
                             roomId = roomId,
                             audioBase64 = audioBase64,
                             durationSec = durationSec,
-                            voiceEffectTag = effectTag
+                            voiceEffectTag = effectTag,
+                            isAnonymous = isAnonymousMode
                         )
                     },
                     onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
@@ -963,6 +1125,17 @@ fun ChatRoomScreen(
                         ) {
                             items(visibleMessages, key = { it.id }) { msg ->
                                 val isMe = msg.senderId == viewModel.currentUserId || msg.senderId in migratedGuestIds
+                                val isAnonMsg = msg.isGuptAnonymous()
+                                val cachedSenderProfile = if (!isAnonMsg) senderProfilesCache[msg.senderId] else null
+                                LaunchedEffect(msg.senderId, isAnonMsg) {
+                                    if (!isAnonMsg && msg.senderId.isNotBlank() && !senderProfilesCache.containsKey(msg.senderId)) {
+                                        viewModel.fetchUserProfile(msg.senderId) { loaded ->
+                                            senderProfilesCache[msg.senderId] = loaded
+                                        }
+                                    }
+                                }
+                                val isLiveWinner = (!isAnonMsg && antakshariWinnerUserId.isNotBlank() && msg.senderId == antakshariWinnerUserId) ||
+                                    (isAnonMsg && antakshariWinnerName == ANONYMOUS_ROOM_DISPLAY_NAME)
                                 val density = LocalDensity.current
                                 val swipeThresholdPx = with(density) { 52.dp.toPx() }
                                 val maxSwipePx = with(density) { 80.dp.toPx() }
@@ -1007,14 +1180,34 @@ fun ChatRoomScreen(
                                         verticalAlignment = Alignment.Bottom
                                     ) {
                                         if (!isMe) {
-                                            AvatarBadge(
-                                                avatarIndex = msg.senderAvatarIndex,
-                                                avatarBase64 = msg.senderAvatarBase64,
-                                                size = 32.dp,
-                                                modifier = Modifier
-                                                    .padding(end = 6.dp)
-                                                    .clickable { selectedMessageForProfile = msg }
-                                            )
+                                            if (isAnonMsg) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color(0xFFEDE7F6),
+                                                    border = BorderStroke(1.dp, Color(0xFF5E35B1).copy(alpha = 0.45f)),
+                                                    modifier = Modifier
+                                                        .padding(end = 6.dp)
+                                                        .size(32.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            viewModel.showStatusBanner("Yeh $ANONYMOUS_ROOM_DISPLAY_NAME hain — Gupt Mode active hai.")
+                                                        }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(text = "🎭", fontSize = 15.sp)
+                                                    }
+                                                }
+                                            } else {
+                                                AvatarBadge(
+                                                    avatarIndex = msg.senderAvatarIndex,
+                                                    avatarBase64 = msg.senderAvatarBase64,
+                                                    size = 32.dp,
+                                                    isVip = cachedSenderProfile?.hasGoldenVipLook() == true,
+                                                    modifier = Modifier
+                                                        .padding(end = 6.dp)
+                                                        .clickable { selectedMessageForProfile = msg }
+                                                )
+                                            }
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(
@@ -1035,15 +1228,96 @@ fun ChatRoomScreen(
                                         ) {
                                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                                 if (!isMe) {
-                                                    Text(
-                                                        text = "${msg.senderName} (${msg.senderUniqueId})",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.clickable {
-                                                            selectedMessageForProfile = msg
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        if (isAnonMsg) {
+                                                            Text(
+                                                                text = ANONYMOUS_ROOM_DISPLAY_NAME,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color(0xFF5E35B1),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f, fill = false)
+                                                            )
+                                                        } else {
+                                                            Text(
+                                                                text = "${msg.senderName} (${msg.senderUniqueId})",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier
+                                                                    .weight(1f, fill = false)
+                                                                    .clickable {
+                                                                        selectedMessageForProfile = msg
+                                                                    }
+                                                            )
+                                                            if (cachedSenderProfile?.isFoundingVip == true) {
+                                                                FoundingVipBadge(
+                                                                    vipNumber = cachedSenderProfile.vipNumber,
+                                                                    compact = true
+                                                                )
+                                                            }
+                                                            if (cachedSenderProfile?.isSundayVipWinner == true) {
+                                                                SundayVipWinnerBadge(compact = true)
+                                                            }
                                                         }
-                                                    )
+                                                        if (isLiveWinner) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(8.dp),
+                                                                color = Color(0xFFFFF8E1),
+                                                                border = BorderStroke(1.dp, Color(0xFFFFB300)),
+                                                                modifier = Modifier.testTag("room_live_winner_badge")
+                                                            ) {
+                                                                Text(
+                                                                    text = "🏆 Live Winner",
+                                                                    fontSize = 9.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = Color(0xFF6D4C00),
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                } else if (isAnonMsg || isLiveWinner) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        if (isAnonMsg) {
+                                                            Text(
+                                                                text = "$ANONYMOUS_ROOM_DISPLAY_NAME (You)",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color(0xFF5E35B1),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        if (isLiveWinner) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(8.dp),
+                                                                color = Color(0xFFFFF8E1),
+                                                                border = BorderStroke(1.dp, Color(0xFFFFB300)),
+                                                                modifier = Modifier.testTag("room_live_winner_badge")
+                                                            ) {
+                                                                Text(
+                                                                    text = "🏆 Live Winner",
+                                                                    fontSize = 9.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = Color(0xFF6D4C00),
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                 }
                                                 if (msg.replyToText.isNotBlank()) {

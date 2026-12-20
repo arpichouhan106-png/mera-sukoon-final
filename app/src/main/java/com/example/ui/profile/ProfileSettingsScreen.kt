@@ -79,7 +79,9 @@ import com.example.data.SavedAccount
 import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.FoundingVipBadge
 import com.example.ui.components.GuestGoogleGateDialog
+import com.example.ui.components.SundayVipWinnerBadge
 import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.stories.GlowingAddStoryBadge
 import com.example.ui.stories.MeraSukoonProCamera
@@ -428,7 +430,7 @@ fun ProfileSettingsScreen(
                                             avatarBase64 = profile?.avatarBase64,
                                             size = 90.dp,
                                             showOnlineDot = false,
-                                            isVip = hasVipFrame
+                                            isVip = hasVipFrame || profile?.hasGoldenVipLook() == true
                                         )
                                     }
                                     Box(
@@ -462,6 +464,20 @@ fun ProfileSettingsScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                if (profile?.isFoundingVip == true || profile?.isSundayVipWinner == true) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (profile.isFoundingVip) {
+                                            FoundingVipBadge(vipNumber = profile.vipNumber, compact = false)
+                                        }
+                                        if (profile.isSundayVipWinner) {
+                                            SundayVipWinnerBadge(compact = false)
+                                        }
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
@@ -788,18 +804,19 @@ private fun ListenerWalletCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     LISTENER_MOOD_TOPICS.forEach { topic ->
-                        val isSelected = topic in selectedTopics
+                        val isSelected = selectedTopics.any {
+                            com.example.data.listenerTopicMatches(topic, listOf(it))
+                        }
                         FilterChip(
                             selected = isSelected,
                             onClick = {
                                 if (isGuestMode) {
                                     onRequireSignIn()
                                 } else {
-                                    val updated = if (isSelected) {
-                                        selectedTopics - topic
-                                    } else {
-                                        selectedTopics + topic
+                                    val cleaned = selectedTopics.filterNot {
+                                        com.example.data.listenerTopicMatches(topic, listOf(it))
                                     }
+                                    val updated = if (isSelected) cleaned else cleaned + topic
                                     onSaveListenerSettings(isListenerMode, listenerStatus, updated, selectedLanguages)
                                 }
                             },

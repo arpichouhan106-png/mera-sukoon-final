@@ -411,6 +411,7 @@ class MeraSukoonRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 firestore.collection("unique_ids").document(chosenKey).set(uniquePayload).await()
+                runCatching { assignFoundingVipIfEligible(uid) }
             }
 
             val privateRef = userRef.collection("private").document("info")
@@ -1056,6 +1057,45 @@ class MeraSukoonRepository(
         )
     }
 
+    private fun safeUserProfileFromSnapshot(doc: DocumentSnapshot): UserPublicProfile? {
+        if (!doc.exists()) return null
+        val parsed = runCatching {
+            doc.toObject(
+                UserPublicProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+        }.getOrNull()
+        if (parsed != null) {
+            return if (parsed.userId.isBlank()) parsed.copy(id = doc.id, userId = doc.id) else parsed
+        }
+        val uid = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+        val nickname = doc.getString("nickname")?.takeIf { it.isNotBlank() }
+            ?: doc.getString("name")?.takeIf { it.isNotBlank() }
+            ?: return null
+        val rawUsername = doc.getString("usernameLower")?.takeIf { it.isNotBlank() }
+            ?: doc.getString("username")?.takeIf { it.isNotBlank() }
+            ?: ""
+        val uniqueId = doc.getString("uniqueId")?.takeIf { it.isNotBlank() }
+            ?: if (rawUsername.isNotBlank()) "@$rawUsername" else "#SUK0000"
+        return UserPublicProfile(
+            id = doc.id,
+            userId = uid,
+            ownerUid = doc.getString("ownerUid").orEmpty(),
+            email = doc.getString("email").orEmpty(),
+            nickname = nickname,
+            nicknameLower = doc.getString("nicknameLower").orEmpty().ifBlank { nickname.lowercase() },
+            uniqueId = uniqueId,
+            usernameLower = rawUsername.lowercase(),
+            avatarIndex = (doc.get("avatarIndex") as? Number)?.toLong() ?: 0L,
+            avatarBase64 = doc.getString("avatarBase64"),
+            online = doc.getBoolean("online") ?: false,
+            showOnlineStatus = doc.getBoolean("showOnlineStatus") ?: true,
+            isCurrentlyOnline = doc.getBoolean("isCurrentlyOnline") ?: false,
+            lastActiveAt = (doc.get("lastActiveAt") as? Number)?.toLong() ?: 0L,
+            vipFrameUntilMs = (doc.get("vipFrameUntilMs") as? Number)?.toLong() ?: 0L
+        )
+    }
+
     suspend fun searchUsers(rawInput: String): Result<List<UserPublicProfile>> {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) {
@@ -1072,6 +1112,7 @@ class MeraSukoonRepository(
             val matches = pool.filter { user ->
                 !user.isOwnerAccount() && (
                     user.nickname.contains(trimmed, ignoreCase = true) ||
+                        user.nickname.contains(cleanHandle, ignoreCase = true) ||
                         user.uniqueId.contains(cleanHandle, ignoreCase = true) ||
                         user.usernameLower.contains(cleanHandle, ignoreCase = true)
                     )
@@ -1086,7 +1127,7 @@ class MeraSukoonRepository(
             val merged = LinkedHashMap<String, UserPublicProfile>()
             var lastListError: Throwable? = null
 
-            // 1. Exact lookup on unique_ids (supports both @username and #SUKXXXX)
+            // 1. Exact lookup on unique_ids and usernames (supports both @username and #SUKXXXX)
             val candidateKeys = buildList {
                 add(cleanHandle)
                 if (cleanHandle.startsWith("suk")) add(cleanHandle.uppercase())
@@ -1094,38 +1135,38 @@ class MeraSukoonRepository(
             for (key in candidateKeys) {
                 runCatching {
                     val lookup = firestore.collection("unique_ids").document(key).get().await()
-                    if (lookup.exists()) {
-                        val targetUid = lookup.getString("userId")
-                        if (!targetUid.isNullOrBlank()) {
-                            val userSnap = firestore.collection("users").document(targetUid).get().await()
-                            userSnap.toObject(
-                                UserPublicProfile::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )?.let { profile ->
-                                merged[profile.userId] = profile
-                            }
+                    val targetUid = if (lookup.exists()) lookup.getString("userId") else null
+                    val resolvedUid = targetUid?.takeIf { it.isNotBlank() } ?: run {
+                        val unameDoc = firestore.collection("usernames").document(key.lowercase()).get().await()
+                        if (unameDoc.exists()) unameDoc.getString("uid") else null
+                    }
+                    if (!resolvedUid.isNullOrBlank()) {
+                        val userSnap = firestore.collection("users").document(resolvedUid).get().await()
+                        safeUserProfileFromSnapshot(userSnap)?.let { profile ->
+                            merged[profile.userId] = profile
                         }
                     }
                 }
             }
 
-            // 2. Prefix search on nicknameLower (case-insensitive)
-            runCatching {
-                val nickSnaps = firestore.collection("users")
-                    .whereGreaterThanOrEqualTo("nicknameLower", rawLower)
-                    .whereLessThanOrEqualTo("nicknameLower", rawLower + "\uf8ff")
-                    .limit(25)
-                    .get()
-                    .await()
-                nickSnaps.toObjects(
-                    UserPublicProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).forEach { profile ->
-                    merged[profile.userId] = profile
-                }
-            }.onFailure { lastListError = it }
+            // 2. Prefix search on nicknameLower (case-insensitive, with and without @/#)
+            for (nickPrefix in listOf(rawLower, cleanHandle).distinct()) {
+                runCatching {
+                    val nickSnaps = firestore.collection("users")
+                        .whereGreaterThanOrEqualTo("nicknameLower", nickPrefix)
+                        .whereLessThanOrEqualTo("nicknameLower", nickPrefix + "\uf8ff")
+                        .limit(25)
+                        .get()
+                        .await()
+                    nickSnaps.documents.forEach { doc ->
+                        safeUserProfileFromSnapshot(doc)?.let { profile ->
+                            merged[profile.userId] = profile
+                        }
+                    }
+                }.onFailure { lastListError = it }
+            }
 
-            // 3. Prefix search on usernameLower (case-insensitive)
+            // 3. Prefix search on usernameLower, username, and uniqueId
             runCatching {
                 val handleSnaps = firestore.collection("users")
                     .whereGreaterThanOrEqualTo("usernameLower", cleanHandle)
@@ -1133,50 +1174,72 @@ class MeraSukoonRepository(
                     .limit(25)
                     .get()
                     .await()
-                handleSnaps.toObjects(
-                    UserPublicProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).forEach { profile ->
-                    merged[profile.userId] = profile
+                handleSnaps.documents.forEach { doc ->
+                    safeUserProfileFromSnapshot(doc)?.let { profile ->
+                        merged[profile.userId] = profile
+                    }
                 }
             }.onFailure { lastListError = it }
 
+            runCatching {
+                val usernameSnaps = firestore.collection("users")
+                    .whereGreaterThanOrEqualTo("username", cleanHandle)
+                    .whereLessThanOrEqualTo("username", cleanHandle + "\uf8ff")
+                    .limit(25)
+                    .get()
+                    .await()
+                usernameSnaps.documents.forEach { doc ->
+                    safeUserProfileFromSnapshot(doc)?.let { profile ->
+                        merged[profile.userId] = profile
+                    }
+                }
+            }
+
+            val atPrefix = "@$cleanHandle"
+            runCatching {
+                val uniqueIdSnaps = firestore.collection("users")
+                    .whereGreaterThanOrEqualTo("uniqueId", atPrefix)
+                    .whereLessThanOrEqualTo("uniqueId", atPrefix + "\uf8ff")
+                    .limit(25)
+                    .get()
+                    .await()
+                uniqueIdSnaps.documents.forEach { doc ->
+                    safeUserProfileFromSnapshot(doc)?.let { profile ->
+                        merged[profile.userId] = profile
+                    }
+                }
+            }
+
             // 4. Bounded recent users scan for partial substring matches & legacy profiles
+            fun collectMatchesFromDocs(docs: List<DocumentSnapshot>) {
+                docs.forEach { doc ->
+                    val profile = safeUserProfileFromSnapshot(doc) ?: return@forEach
+                    val rawUsernameField = doc.getString("username").orEmpty()
+                    val rawNameField = doc.getString("name").orEmpty()
+                    val matchesName = profile.nickname.contains(cleanHandle, ignoreCase = true) ||
+                        profile.nicknameLower.contains(cleanHandle, ignoreCase = true) ||
+                        rawNameField.contains(cleanHandle, ignoreCase = true)
+                    val matchesHandle = profile.uniqueId.contains(cleanHandle, ignoreCase = true) ||
+                        profile.usernameLower.contains(cleanHandle, ignoreCase = true) ||
+                        rawUsernameField.contains(cleanHandle, ignoreCase = true)
+                    if (matchesName || matchesHandle) {
+                        merged[profile.userId] = profile
+                    }
+                }
+            }
+
             runCatching {
                 val recentSnaps = firestore.collection("users")
                     .orderBy("updatedAt", Query.Direction.DESCENDING)
                     .limit(100)
                     .get()
                     .await()
-                recentSnaps.toObjects(
-                    UserPublicProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).forEach { profile ->
-                    val matchesName = profile.nickname.contains(rawLower, ignoreCase = true) ||
-                        profile.nicknameLower.contains(rawLower, ignoreCase = true)
-                    val matchesHandle = profile.uniqueId.contains(cleanHandle, ignoreCase = true) ||
-                        profile.usernameLower.contains(cleanHandle, ignoreCase = true)
-                    if (matchesName || matchesHandle) {
-                        merged[profile.userId] = profile
-                    }
-                }
+                collectMatchesFromDocs(recentSnaps.documents)
             }.onFailure { err ->
                 lastListError = err
-                // Fallback without orderBy in case a doc lacked updatedAt
                 runCatching {
                     val snaps = firestore.collection("users").limit(100).get().await()
-                    snaps.toObjects(
-                        UserPublicProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).forEach { profile ->
-                        val matchesName = profile.nickname.contains(rawLower, ignoreCase = true) ||
-                            profile.nicknameLower.contains(rawLower, ignoreCase = true)
-                        val matchesHandle = profile.uniqueId.contains(cleanHandle, ignoreCase = true) ||
-                            profile.usernameLower.contains(cleanHandle, ignoreCase = true)
-                        if (matchesName || matchesHandle) {
-                            merged[profile.userId] = profile
-                        }
-                    }
+                    collectMatchesFromDocs(snaps.documents)
                     lastListError = null
                 }
             }
@@ -1192,9 +1255,12 @@ class MeraSukoonRepository(
                         { profile ->
                             val handleOnly = profile.uniqueId.removePrefix("@").removePrefix("#").lowercase()
                             when {
-                                handleOnly == cleanHandle -> 0
-                                profile.nickname.equals(trimmed, ignoreCase = true) -> 1
-                                handleOnly.startsWith(cleanHandle) || profile.nickname.startsWith(trimmed, ignoreCase = true) -> 2
+                                handleOnly == cleanHandle || profile.usernameLower.lowercase() == cleanHandle -> 0
+                                profile.nickname.equals(trimmed, ignoreCase = true) ||
+                                    profile.nickname.equals(cleanHandle, ignoreCase = true) -> 1
+                                handleOnly.startsWith(cleanHandle) ||
+                                    profile.usernameLower.lowercase().startsWith(cleanHandle) ||
+                                    profile.nickname.startsWith(cleanHandle, ignoreCase = true) -> 2
                                 else -> 3
                             }
                         },
@@ -1455,7 +1521,8 @@ class MeraSukoonRepository(
         audioBase64: String? = null,
         durationSec: Long = 0L,
         replyToText: String = "",
-        replyToSenderName: String = ""
+        replyToSenderName: String = "",
+        isAnonymous: Boolean = false
     ): Result<Unit> {
         val cleanReplyText = replyToText.trim().take(300)
         val cleanReplySender = replyToSenderName.trim().take(60)
@@ -1482,14 +1549,18 @@ class MeraSukoonRepository(
             }
         }
         val uid = requireUserId()
+        val effectiveSenderName = if (isAnonymous) ANONYMOUS_ROOM_DISPLAY_NAME else profile.publicDisplayName()
+        val effectiveUniqueId = if (isAnonymous) ANONYMOUS_ROOM_UNIQUE_ID else profile.uniqueId
+        val effectiveAvatarIndex = if (isAnonymous) 0L else profile.avatarIndex
+        val effectiveAvatarBase64 = if (isAnonymous) null else profile.avatarBase64
         if (isGuestMode) {
             val newMsg = RoomMessage(
                 id = messageId,
                 senderId = uid,
-                senderName = profile.publicDisplayName(),
-                senderUniqueId = profile.uniqueId,
-                senderAvatarIndex = profile.avatarIndex,
-                senderAvatarBase64 = profile.avatarBase64,
+                senderName = effectiveSenderName,
+                senderUniqueId = effectiveUniqueId,
+                senderAvatarIndex = effectiveAvatarIndex,
+                senderAvatarBase64 = effectiveAvatarBase64,
                 text = trimmed,
                 audioBase64 = audioBase64,
                 durationSec = if (isVoice) safeDuration else 0L,
@@ -1511,15 +1582,15 @@ class MeraSukoonRepository(
             path = msgRef.path
             val payload = mutableMapOf<String, Any>(
                 "senderId" to uid,
-                "senderName" to profile.publicDisplayName(),
-                "senderUniqueId" to profile.uniqueId,
-                "senderAvatarIndex" to profile.avatarIndex,
+                "senderName" to effectiveSenderName,
+                "senderUniqueId" to effectiveUniqueId,
+                "senderAvatarIndex" to effectiveAvatarIndex,
                 "text" to trimmed,
                 "roomId" to roomId,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (!profile.avatarBase64.isNullOrBlank() && profile.avatarBase64.length <= 360_000) {
-                payload["senderAvatarBase64"] = profile.avatarBase64
+            if (!effectiveAvatarBase64.isNullOrBlank() && effectiveAvatarBase64.length <= 360_000) {
+                payload["senderAvatarBase64"] = effectiveAvatarBase64
             }
             if (isVoice) {
                 payload["audioBase64"] = audioBase64!!
@@ -1799,6 +1870,54 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun unfollowOnly(
+        pairId: String,
+        targetUserId: String? = null,
+        myProfile: UserPublicProfile? = null
+    ): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestChatRequests.value = guestChatRequests.value.filter { it.id != pairId }
+            return Result.success(Unit)
+        }
+        val path = "chat_requests/$pairId"
+        return try {
+            val uid = requireUserId()
+            val firestore = requireDb()
+            val reqRef = firestore.collection("chat_requests").document(pairId)
+            val reqSnap = reqRef.get().await()
+            val resolvedTargetUid = targetUserId?.takeIf { it.isNotBlank() }
+                ?: run {
+                    val p1 = reqSnap.getString("requesterId").orEmpty()
+                    val p2 = reqSnap.getString("receiverId").orEmpty()
+                    when (uid) {
+                        p1 -> p2
+                        p2 -> p1
+                        else -> pairId.split("_").firstOrNull { it.isNotBlank() && it != uid }.orEmpty()
+                    }
+                }
+            if (reqSnap.exists()) {
+                reqRef.delete().await()
+            }
+            if (resolvedTargetUid.isNotBlank() && resolvedTargetUid != uid) {
+                val resolved = resolveSenderProfileForNotification(myProfile)
+                val handle = formatSenderHandle(resolved)
+                sendUserNotification(
+                    targetUserId = resolvedTargetUid,
+                    type = "UNFOLLOWED",
+                    senderProfile = resolved,
+                    title = "Follower Update",
+                    body = "@$handle unfollowed you"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun unfollowOrRemoveFriend(
         pairId: String,
         targetUserId: String? = null,
@@ -1812,7 +1931,7 @@ class MeraSukoonRepository(
             guestPrivateMessages.value = msgCopy
             return Result.success(Unit)
         }
-        var path = "chat_requests/$pairId"
+        val path = "chat_requests/$pairId"
         return try {
             val uid = requireUserId()
             val firestore = requireDb()
@@ -1862,16 +1981,31 @@ class MeraSukoonRepository(
         }
         var path = "private_chats/$chatId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            val authUid = auth.currentUser?.uid ?: uid
             val firestore = requireDb()
             val msgsRef = firestore.collection("private_chats").document(chatId).collection("messages")
-            val msgSnaps = msgsRef.get().await()
-            for (doc in msgSnaps.documents) {
-                path = doc.reference.path
-                doc.reference.delete().await()
+            val msgQuery = if (uid == authUid) {
+                msgsRef.whereArrayContains("participantIds", uid)
+            } else {
+                msgsRef.whereArrayContains("ownerUids", authUid)
+            }
+            val msgDocs = runCatching { msgQuery.get().await().documents }.getOrDefault(emptyList())
+            for (chunk in msgDocs.chunked(400)) {
+                val batchRes = runCatching {
+                    val batch = firestore.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+                if (batchRes.isFailure) {
+                    for (doc in chunk) {
+                        runCatching { doc.reference.delete().await() }
+                    }
+                }
             }
             val chatRef = firestore.collection("private_chats").document(chatId)
-            if (chatRef.get().await().exists()) {
+            val chatSnap = runCatching { chatRef.get().await() }.getOrNull()
+            if (chatSnap == null || chatSnap.exists()) {
                 path = chatRef.path
                 chatRef.delete().await()
             }
@@ -2990,6 +3124,35 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun unblockUser(targetUserId: String): Result<Unit> {
+        if (isGuestMode || db == null) {
+            val current = guestPrivateInfo.value ?: return Result.success(Unit)
+            guestPrivateInfo.value = current.copy(
+                blockedUserIds = current.blockedUserIds.filterNot { it == targetUserId },
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/private/info"
+            requireDb().collection("users").document(uid).collection("private").document("info")
+                .update(
+                    mapOf(
+                        "blockedUserIds" to FieldValue.arrayRemove(targetUserId),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun reportUser(
         reportedUserId: String,
         reportedUserName: String,
@@ -3275,6 +3438,8 @@ class MeraSukoonRepository(
                 authorAvatarIndex = myProfile.avatarIndex,
                 authorAvatarBase64 = myProfile.avatarBase64,
                 authorVipUntilMs = myProfile.vipFrameUntilMs,
+                authorIsFoundingVip = myProfile.isFoundingVip,
+                authorIsSundayVipWinner = myProfile.isSundayVipWinner,
                 storyType = cleanType,
                 imageBase64 = if (cleanType == "PHOTO") imageBase64 else null,
                 videoBase64 = if (cleanType == "VIDEO") stitchedGuestVideo else null,
@@ -3329,6 +3494,8 @@ class MeraSukoonRepository(
                 "authorUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
                 "authorAvatarIndex" to myProfile.avatarIndex,
                 "authorVipUntilMs" to myProfile.vipFrameUntilMs.coerceAtLeast(0L),
+                "authorIsFoundingVip" to myProfile.isFoundingVip,
+                "authorIsSundayVipWinner" to myProfile.isSundayVipWinner,
                 "storyType" to cleanType,
                 "caption" to cleanCaption,
                 "bgStyleIndex" to safeBg,
@@ -4211,6 +4378,8 @@ class MeraSukoonRepository(
                 }
             }
 
+            runCatching { assignFoundingVipIfEligible(newProfileId) }
+
             Result.success(
                 UserPublicProfile(
                     id = newProfileId,
@@ -4631,13 +4800,17 @@ class MeraSukoonRepository(
         mood: String
     ): Result<String> {
         val cleanMood = mood.trim().ifBlank { "🌿 Zindagi & Sukoon" }.take(80)
+        val hideId = myProfile.hideIdInSukoon
+        val displayReqName = if (hideId) ANONYMOUS_USER_SESSION_NAME else myProfile.nickname.ifBlank { "Dost" }.take(40)
+        val displayReqUnique = if (hideId) ANONYMOUS_SESSION_HANDLE else myProfile.uniqueId.ifBlank { "#SUK0000" }
+        val displayReqAvatarIdx = if (hideId) 0L else myProfile.avatarIndex.coerceIn(0L, 6L)
         if (isGuestMode || db == null) {
             val req = LiveListenerRequest(
                 id = UUID.randomUUID().toString(),
                 requesterId = GUEST_UID,
-                requesterName = myProfile.nickname.ifBlank { "Dost" },
-                requesterUniqueId = myProfile.uniqueId.ifBlank { "#SUK0000" },
-                requesterAvatarIndex = myProfile.avatarIndex,
+                requesterName = displayReqName,
+                requesterUniqueId = displayReqUnique,
+                requesterAvatarIndex = displayReqAvatarIdx,
                 mood = cleanMood,
                 status = "waiting",
                 createdAtMs = System.currentTimeMillis(),
@@ -4653,16 +4826,16 @@ class MeraSukoonRepository(
         return try {
             val payload = mutableMapOf<String, Any>(
                 "requesterId" to uid,
-                "requesterName" to myProfile.nickname.ifBlank { "Dost" }.take(40),
-                "requesterUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
-                "requesterAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
+                "requesterName" to displayReqName,
+                "requesterUniqueId" to displayReqUnique,
+                "requesterAvatarIndex" to displayReqAvatarIdx,
                 "mood" to cleanMood,
                 "status" to "waiting",
                 "createdAtMs" to System.currentTimeMillis(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= 360_000) {
+            if (!hideId && !myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= 360_000) {
                 payload["requesterAvatarBase64"] = myProfile.avatarBase64
             }
             docRef.set(payload).await()
@@ -4745,12 +4918,17 @@ class MeraSukoonRepository(
                 if (currentStatus != "waiting") {
                     throw IllegalStateException("Kisi aur saathi ne ye request pehle hi accept kar li hai.")
                 }
+                val acceptedName = if (myProfile.hideIdInSukoon) {
+                    ANONYMOUS_LISTENER_SESSION_NAME
+                } else {
+                    myProfile.nickname.ifBlank { "Saathi" }.take(40)
+                }
                 tx.update(
                     reqRef,
                     mapOf(
                         "status" to "matched",
                         "acceptedByUid" to uid,
-                        "acceptedByName" to myProfile.nickname.ifBlank { "Saathi" }.take(40),
+                        "acceptedByName" to acceptedName,
                         "chatId" to chatId,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -4776,15 +4954,24 @@ class MeraSukoonRepository(
                 }
             }
 
+            val reqIsAnon = request.requesterUniqueId == ANONYMOUS_SESSION_HANDLE
             val requesterProfile = UserPublicProfile(
                 userId = request.requesterId,
-                nickname = request.requesterName.ifBlank { "Dost" },
-                uniqueId = request.requesterUniqueId.ifBlank { "#SUK0000" },
-                avatarIndex = request.requesterAvatarIndex,
-                avatarBase64 = request.requesterAvatarBase64
+                nickname = if (reqIsAnon) ANONYMOUS_USER_SESSION_NAME else request.requesterName.ifBlank { "Dost" },
+                uniqueId = if (reqIsAnon) ANONYMOUS_SESSION_HANDLE else request.requesterUniqueId.ifBlank { "#SUK0000" },
+                avatarIndex = if (reqIsAnon) 0L else request.requesterAvatarIndex,
+                avatarBase64 = if (reqIsAnon) null else request.requesterAvatarBase64
             )
+            val listenerEffectiveProfile = if (myProfile.hideIdInSukoon) {
+                myProfile.copy(
+                    nickname = ANONYMOUS_LISTENER_SESSION_NAME,
+                    uniqueId = ANONYMOUS_SESSION_HANDLE,
+                    avatarIndex = 0L,
+                    avatarBase64 = null
+                )
+            } else myProfile
             createOrGetPrivateChat(
-                myProfile = myProfile,
+                myProfile = listenerEffectiveProfile,
                 friendProfile = requesterProfile,
                 listenerChat = true,
                 listenerId = uid,
@@ -5520,6 +5707,167 @@ class MeraSukoonRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "app_config/host_profile")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateHideIdInSukoon(hidden: Boolean): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                hideIdInSukoon = hidden,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = effectiveUidOrNull() ?: return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "hideIdInSukoon" to hidden,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensureFoundingVipBackfillIfEligible(): Result<Boolean> {
+        if (isGuestMode || db == null) return Result.success(false)
+        val uid = effectiveUidOrNull() ?: return Result.success(false)
+        return assignFoundingVipIfEligible(uid)
+    }
+
+    suspend fun assignFoundingVipIfEligible(uid: String): Result<Boolean> {
+        if (isGuestMode || db == null || uid.isBlank()) return Result.success(false)
+        return try {
+            val firestore = requireDb()
+            val userRef = firestore.collection("users").document(uid)
+            val userSnap = runCatching { userRef.get().await() }.getOrNull() ?: return Result.success(false)
+            if (!userSnap.exists()) return Result.success(false)
+            val alreadyVip = userSnap.getBoolean("isFoundingVip") == true
+            val existingVipNum = userSnap.getLong("vipNumber") ?: 0L
+            if (alreadyVip && existingVipNum in 1L..FOUNDING_VIP_LIMIT.toLong()) {
+                return Result.success(true)
+            }
+
+            val earlyUsersSnap = firestore.collection("users")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limit(FOUNDING_VIP_LIMIT.toLong())
+                .get()
+                .await()
+
+            val orderedIds = earlyUsersSnap.documents.map { it.id }
+            val rankIndex = orderedIds.indexOf(uid)
+            if (rankIndex in 0 until FOUNDING_VIP_LIMIT) {
+                val vipNumber = (rankIndex + 1).toLong()
+                userRef.update(
+                    mapOf(
+                        "isFoundingVip" to true,
+                        "vipNumber" to vipNumber,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                return Result.success(true)
+            }
+            Result.success(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "assignFoundingVipIfEligible skipped: ${e.message}")
+            Result.success(false)
+        }
+    }
+
+    suspend fun pickSundayFoundingVipWinner(allUsers: List<UserPublicProfile>): Result<UserPublicProfile> {
+        if (isGuestMode || db == null) {
+            return Result.failure(IllegalStateException("Admin cloud access required."))
+        }
+        val firestore = requireDb()
+        val adminUid = effectiveUidOrNull() ?: auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Owner authentication required."))
+
+        val nowMs = System.currentTimeMillis()
+        val cal = java.util.Calendar.getInstance()
+        val currentWeekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR)}"
+        val sevenDaysAgoMs = nowMs - 7L * 24L * 60L * 60L * 1000L
+
+        val eligibleVips = allUsers.filter { user ->
+            user.userId.isNotBlank() &&
+                user.isFoundingVip &&
+                !user.blockedByOwner &&
+                !user.isOwnerAccount()
+        }
+        if (eligibleVips.isEmpty()) {
+            return Result.failure(IllegalStateException("Abhi koi eligible Founding 50 VIP user nahi hai."))
+        }
+
+        val activeNotLastWinner = eligibleVips.filter {
+            !it.isSundayVipWinner && (it.online || it.isCurrentlyOnline || it.lastActiveAt >= sevenDaysAgoMs)
+        }
+        val pool = when {
+            activeNotLastWinner.isNotEmpty() -> activeNotLastWinner
+            eligibleVips.any { !it.isSundayVipWinner } -> eligibleVips.filter { !it.isSundayVipWinner }
+            else -> eligibleVips
+        }
+        val winner = pool[Random.nextInt(pool.size)]
+
+        return try {
+            val batch = firestore.batch()
+            // Clear any previous Sunday VIP winner badges
+            allUsers.filter { it.isSundayVipWinner && it.userId != winner.userId }.forEach { oldWinner ->
+                batch.update(
+                    firestore.collection("users").document(oldWinner.userId),
+                    mapOf(
+                        "isSundayVipWinner" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            // Mark the new Sunday VIP Winner
+            batch.update(
+                firestore.collection("users").document(winner.userId),
+                mapOf(
+                    "isSundayVipWinner" to true,
+                    "sundayVipWinnerAtMs" to nowMs,
+                    "sundayVipWeekKey" to currentWeekKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            // Send system notification bar alert to the lucky winner
+            val notifRef = firestore.collection("notifications")
+                .document(winner.userId)
+                .collection("items")
+                .document("sunday_vip_${currentWeekKey}_${nowMs}")
+            batch.set(
+                notifRef,
+                mapOf(
+                    "senderUid" to adminUid,
+                    "senderName" to "Mera Sukoon Official",
+                    "type" to "SUNDAY_VIP_WINNER",
+                    "title" to "🏆 Badhai ho! Aap hain Sunday VIP Winner!",
+                    "body" to "Founding 50 Lucky Draw me aapka naam nikla hai! Aapko 🏆 Sunday VIP Winner golden badge mil gaya hai!",
+                    "isRead" to false,
+                    "timestamp" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(
+                winner.copy(
+                    isSundayVipWinner = true,
+                    sundayVipWinnerAtMs = nowMs,
+                    sundayVipWeekKey = currentWeekKey
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${winner.userId}")
             Result.failure(e)
         }
     }

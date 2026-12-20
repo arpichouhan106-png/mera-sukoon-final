@@ -134,6 +134,8 @@ import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.FoundingVipBadge
+import com.example.ui.components.SundayVipWinnerBadge
 import com.example.ui.components.decodeBase64Bitmap
 import com.example.ui.profile.FullHdDpViewerDialog
 import com.google.firebase.firestore.FirebaseFirestore
@@ -150,6 +152,8 @@ data class AuthorStoryGroup(
     val authorAvatarIndex: Long,
     val authorAvatarBase64: String?,
     val authorVipUntilMs: Long,
+    val authorIsFoundingVip: Boolean = false,
+    val authorIsSundayVipWinner: Boolean = false,
     val stories: List<StoryItem>,
     val hasUnseen: Boolean
 )
@@ -181,6 +185,8 @@ fun groupStoriesByAuthor(
             authorAvatarIndex = latest.authorAvatarIndex,
             authorAvatarBase64 = latest.authorAvatarBase64,
             authorVipUntilMs = latest.authorVipUntilMs,
+            authorIsFoundingVip = sortedItems.any { it.authorIsFoundingVip },
+            authorIsSundayVipWinner = sortedItems.any { it.authorIsSundayVipWinner },
             stories = sortedItems,
             hasUnseen = hasUnseen
         )
@@ -383,7 +389,8 @@ fun StoriesBar(
                                 avatarIndex = myProfile?.avatarIndex ?: myGroup?.authorAvatarIndex ?: 0L,
                                 avatarBase64 = myProfile?.avatarBase64 ?: myGroup?.authorAvatarBase64,
                                 size = if (myGroup != null) 52.dp else 56.dp,
-                                isVip = myVip || (myGroup != null && myGroup.authorVipUntilMs > nowMs)
+                                isVip = myVip || (myProfile?.hasGoldenVipLook() == true) ||
+                                    (myGroup != null && (myGroup.authorVipUntilMs > nowMs || myGroup.authorIsFoundingVip || myGroup.authorIsSundayVipWinner))
                             )
                         }
                         Box(
@@ -431,7 +438,7 @@ fun StoriesBar(
                 items = otherIndexedGroups,
                 key = { _, (_, g) -> "story_group_${g.authorId}" }
             ) { _, (originalIndex, group) ->
-                val isGroupVip = group.authorVipUntilMs > nowMs
+                val isGroupVip = group.authorVipUntilMs > nowMs || group.authorIsFoundingVip || group.authorIsSundayVipWinner
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -1395,11 +1402,16 @@ fun StoryViewerDialog(
                             avatarIndex = currentGroup.authorAvatarIndex,
                             avatarBase64 = currentGroup.authorAvatarBase64,
                             size = 38.dp,
-                            isVip = currentGroup.authorVipUntilMs > System.currentTimeMillis()
+                            isVip = currentGroup.authorVipUntilMs > System.currentTimeMillis() ||
+                                currentGroup.authorIsFoundingVip ||
+                                currentGroup.authorIsSundayVipWinner
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Text(
                                     text = currentGroup.authorName,
                                     color = Color.White,
@@ -1409,7 +1421,11 @@ fun StoryViewerDialog(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                if (currentGroup.authorIsFoundingVip) {
+                                    FoundingVipBadge(compact = true)
+                                } else if (currentGroup.authorIsSundayVipWinner) {
+                                    SundayVipWinnerBadge(compact = true)
+                                }
                                 Text(
                                     text = formatRelativeTime(currentStory.createdAtMs),
                                     color = Color.White.copy(alpha = 0.78f),
@@ -1840,7 +1856,9 @@ fun StoryViewerDialog(
             username = currentGroup.authorUniqueId.removePrefix("@"),
             avatarIndex = currentGroup.authorAvatarIndex,
             avatarBase64 = currentGroup.authorAvatarBase64,
-            vipFrameUntilMs = currentGroup.authorVipUntilMs
+            vipFrameUntilMs = currentGroup.authorVipUntilMs,
+            isFoundingVip = currentGroup.authorIsFoundingVip,
+            isSundayVipWinner = currentGroup.authorIsSundayVipWinner
         )
     }
     val displayAuthorProfile = authorProfilePreview ?: authorFallbackProfile
@@ -1851,7 +1869,7 @@ fun StoryViewerDialog(
             uniqueId = displayAuthorProfile.uniqueId,
             avatarIndex = displayAuthorProfile.avatarIndex,
             avatarBase64 = displayAuthorProfile.avatarBase64,
-            isVip = displayAuthorProfile.hasActiveVipFrame(),
+            isVip = displayAuthorProfile.hasGoldenVipLook(),
             onDismiss = { showAuthorFullHdDp = false }
         )
     }

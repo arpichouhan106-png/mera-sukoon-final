@@ -157,6 +157,7 @@ fun EarningsWalletScreen(
     if (showHindiRulesDialog) {
         HindiRulesDialog(
             liveSettings = liveSettings,
+            isFoundingVip = profile?.isFoundingVip == true,
             onDismiss = { showHindiRulesDialog = false }
         )
     }
@@ -252,6 +253,44 @@ fun EarningsWalletScreen(
                     }
                 }
 
+                // Founding 50 VIP Perk Banner (250 Likes = ₹51 easy target)
+                if (profile?.isFoundingVip == true) {
+                    item(key = "founding_vip_perk_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFFFFF3C4),
+                            border = BorderStroke(1.5.dp, Color(0xFFD4AF37)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("wallet_founding_vip_perk_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("👑", fontSize = 24.sp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Founding 50 VIP Perk Active!",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF4A3000)
+                                    )
+                                    Text(
+                                        text = "Sirf $likeGoal Likes = ₹${rewardsConfig.postRewardRs.toLong()} (Normal: ${liveSettings.postLikeTarget} Likes) • Sunday Lucky Draw Eligible 🏆",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF6B4700)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 3 Clean Stat Cards (Listener Rating, Talking Minutes, Like Game Coins)
                 item(key = "stats_row") {
                     val highestSinglePostLikes = remember(myDilKiBaatPosts) {
@@ -285,8 +324,8 @@ fun EarningsWalletScreen(
                             icon = Icons.Default.EmojiEvents,
                             iconTint = Color(0xFFE65100),
                             label = "Like Game Coins",
-                            value = "Top Post: $highestSinglePostLikes / ${liveSettings.postLikeTarget}",
-                            sub = "",
+                            value = "Top Post: $highestSinglePostLikes / $likeGoal",
+                            sub = if (profile?.isFoundingVip == true) "👑 VIP Target" else "",
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("stat_like_game_coins")
@@ -757,6 +796,7 @@ private fun PostCoinProgressCard(
 @Composable
 private fun HindiRulesDialog(
     liveSettings: LiveSettings,
+    isFoundingVip: Boolean = false,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -780,7 +820,11 @@ private fun HindiRulesDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RuleSection(
                     title = "2. Like Game Coins की कमाई:",
-                    body = "आपकी किसी भी नई Dil Ki Baat पोस्ट पर ${liveSettings.postLikeTarget} असली Likes (${liveSettings.postLikeTarget} Game Coins) पूरे होने पर सीधा ₹${liveSettings.postRewardAmount} का इनाम मिलेगा (एक पोस्ट पर एक बार इनाम मिलने के बाद वह पोस्ट लॉक होकर ऐप में हमेशा लाइव रहेगी; दोबारा जीतने के लिए नई पोस्ट डालें)।"
+                    body = if (isFoundingVip) {
+                        "👑 Founding 50 VIP विशेष छूट: आपकी किसी भी नई Dil Ki Baat पोस्ट पर सिर्फ 250 असली Likes पूरे होने पर सीधा ₹${liveSettings.postRewardAmount} का इनाम मिलेगा (सामान्य यूज़र्स के लिए ${liveSettings.postLikeTarget} Likes)।"
+                    } else {
+                        "आपकी किसी भी नई Dil Ki Baat पोस्ट पर ${liveSettings.postLikeTarget} असली Likes (${liveSettings.postLikeTarget} Game Coins) पूरे होने पर सीधा ₹${liveSettings.postRewardAmount} का इनाम मिलेगा (👑 Founding 50 VIP यूज़र्स के लिए सिर्फ 250 Likes)।"
+                    }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RuleSection(

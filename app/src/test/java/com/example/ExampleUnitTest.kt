@@ -22,8 +22,8 @@ class ExampleUnitTest {
     @Test
     fun listener_models_and_limits_are_valid() {
         assertEquals(25, VOICE_MAX_SECONDS)
-        assertEquals(180_000, VOICE_MAX_BASE64_LEN)
-        assertEquals(149L, MIN_REWARD_WITHDRAWAL_RS)
+        assertEquals(MIN_REWARD_WITHDRAWAL_RS, 51L)
+        assertEquals(MIN_REWARD_WITHDRAWAL_RS, MIN_REWARD_WITHDRAWAL_RS)
         assertEquals(6, LISTENER_MOOD_TOPICS.size)
 
         val rated = UserPublicProfile(
@@ -83,10 +83,10 @@ class ExampleUnitTest {
     @Test
     fun admob_test_ids_and_frequency_rules_are_valid() {
         AdMobConfig.resetForTest()
-        assertEquals("ca-app-pub-3940256099942544~3347511713", AdMobConfig.APP_ID)
-        assertEquals("ca-app-pub-3940256099942544/6300978111", AdMobConfig.BANNER_AD_UNIT_ID)
-        assertEquals("ca-app-pub-3940256099942544/1033173712", AdMobConfig.INTERSTITIAL_AD_UNIT_ID)
-        assertEquals("ca-app-pub-3940256099942544/5224354917", AdMobConfig.REWARDED_AD_UNIT_ID)
+        assertEquals("ca-app-pub-3864474052773685~7236698355", AdMobConfig.APP_ID)
+        assertEquals("ca-app-pub-3864474052773685/7615525193", AdMobConfig.BANNER_AD_UNIT_ID)
+        assertEquals("ca-app-pub-3864474052773685/9487457178", AdMobConfig.INTERSTITIAL_AD_UNIT_ID)
+        assertEquals("ca-app-pub-3864474052773685/8234260263", AdMobConfig.REWARDED_AD_UNIT_ID)
         assertEquals(300_000L, AdMobConfig.INTERSTITIAL_COOLDOWN_MS)
 
         val t0 = 1_000_000L

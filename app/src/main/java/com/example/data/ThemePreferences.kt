@@ -14,6 +14,7 @@ private const val KEY_LANGUAGE_SETUP_DONE_PREFIX = "language_setup_done_"
 private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
 private const val KEY_NOTIF_PERMISSION_PROMPTED = "notification_permission_prompted"
 private const val KEY_ONLINE_VISIBILITY_ENABLED = "online_visibility_enabled"
+private const val KEY_SUKOON_HIDE_MY_ID = "sukoon_hide_my_id"
 
 class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
@@ -47,6 +48,9 @@ class ThemePreferences(context: Context) {
 
     private val _onlineVisibilityEnabled = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_VISIBILITY_ENABLED, true))
     val onlineVisibilityEnabled: StateFlow<Boolean> = _onlineVisibilityEnabled.asStateFlow()
+
+    private val _sukoonHideMyId = MutableStateFlow(prefs.getBoolean(KEY_SUKOON_HIDE_MY_ID, false))
+    val sukoonHideMyId: StateFlow<Boolean> = _sukoonHideMyId.asStateFlow()
 
     fun setDarkMode(enabled: Boolean) {
         prefs.edit()
@@ -106,6 +110,13 @@ class ThemePreferences(context: Context) {
     fun setOnlineVisibilityEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ONLINE_VISIBILITY_ENABLED, enabled).apply()
         _onlineVisibilityEnabled.value = enabled
+    }
+
+    fun isSukoonHideMyIdNow(): Boolean = prefs.getBoolean(KEY_SUKOON_HIDE_MY_ID, false)
+
+    fun setSukoonHideMyId(hidden: Boolean) {
+        prefs.edit().putBoolean(KEY_SUKOON_HIDE_MY_ID, hidden).apply()
+        _sukoonHideMyId.value = hidden
     }
 
     fun getAlertedNotificationIds(uid: String): Set<String> {
@@ -172,6 +183,25 @@ class ThemePreferences(context: Context) {
         val serialized = current.entries.toList().takeLast(250).joinToString(";") { "${it.key}=${it.value}" }
         prefs.edit().putString("chat_read_ts_map_$uid", serialized).apply()
         _chatReadTimestamps.value = current
+    }
+
+    fun getUnfollowedPairIds(uid: String): Set<String> {
+        if (uid.isBlank()) return emptySet()
+        val raw = prefs.getString("unfollowed_pairs_$uid", "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").filter { it.isNotBlank() }.toSet()
+    }
+
+    fun markPairUnfollowed(uid: String, pairId: String) {
+        if (uid.isBlank() || pairId.isBlank()) return
+        val updated = (getUnfollowedPairIds(uid) + pairId).toList().takeLast(300)
+        prefs.edit().putString("unfollowed_pairs_$uid", updated.joinToString(",")).apply()
+    }
+
+    fun clearPairUnfollowed(uid: String, pairId: String) {
+        if (uid.isBlank() || pairId.isBlank()) return
+        val updated = getUnfollowedPairIds(uid).filterNot { it == pairId }
+        prefs.edit().putString("unfollowed_pairs_$uid", updated.joinToString(",")).apply()
     }
 }
 

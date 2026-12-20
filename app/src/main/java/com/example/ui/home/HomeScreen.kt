@@ -9,9 +9,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,12 +63,17 @@ import com.example.data.PUBLIC_CHAT_ROOMS
 import com.example.data.PrivateChat
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
+import com.example.data.ANONYMOUS_LISTENER_SESSION_NAME
+import com.example.data.ANONYMOUS_SESSION_HANDLE
+import com.example.data.ANONYMOUS_USER_SESSION_NAME
 import com.example.data.appStringsFor
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.BannerAdView
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.FoundingVipBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.components.GuestGoogleGateDialog
+import com.example.ui.components.SundayVipWinnerBadge
 import com.example.ui.confessions.DilKiBaatTab
 import com.example.ui.profile.FullHdDpViewerDialog
 import androidx.lifecycle.Lifecycle
@@ -169,8 +176,10 @@ fun HomeScreen(
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
     val isRefreshingHome by viewModel.isRefreshingHome.collectAsState()
     val unreadChatIds by viewModel.unreadChatIds.collectAsState()
+    val unfollowedPairIds by viewModel.unfollowedPairIds.collectAsState()
 
     val onlineListeners by viewModel.onlineListeners.collectAsState()
+    val sukoonHideMyId by viewModel.sukoonHideMyId.collectAsState()
     val waitingListenerRequests by viewModel.waitingListenerRequests.collectAsState()
     val selectedListenerMood by viewModel.selectedListenerMood.collectAsState()
     val isSearchingLiveListener by viewModel.isSearchingLiveListener.collectAsState()
@@ -241,11 +250,12 @@ fun HomeScreen(
 
     LaunchedEffect(searchIdQuery) {
         val trimmed = searchIdQuery.trim()
-        if (trimmed.isEmpty()) {
+        val stripped = trimmed.removePrefix("@").removePrefix("#").trim()
+        if (stripped.isEmpty()) {
             hasExecutedSearch = false
             viewModel.clearSearchResults()
-        } else if (trimmed.length >= 2) {
-            kotlinx.coroutines.delay(300L)
+        } else {
+            kotlinx.coroutines.delay(280L)
             hasExecutedSearch = true
             viewModel.searchUsers(trimmed)
         }
@@ -1036,45 +1046,135 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    MaterialTheme.colorScheme.background.copy(
-                                        alpha = if (isDarkTheme) 0.78f else 0.74f
+                                    Brush.verticalGradient(
+                                        colors = if (isDarkTheme) {
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.36f),
+                                                Color.Black.copy(alpha = 0.56f)
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color(0xFFF6FBF9).copy(alpha = 0.14f),
+                                                Color(0xFFF6FBF9).copy(alpha = 0.30f)
+                                            )
+                                        }
                                     )
                                 )
                         )
 
-                    Column(
-                        modifier = Modifier.fillMaxSize()
-                    ) {
                         Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                                .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
+                            // Two-Way Privacy Toggle (Show My ID vs Hide My ID) for both Users & Listeners
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isDarkTheme) Color(0xFF102A24).copy(alpha = 0.90f)
+                                else Color.White.copy(alpha = 0.92f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (sukoonHideMyId) Color(0xFF6A1B9A).copy(alpha = 0.55f)
+                                    else Color(0xFF0E7C61).copy(alpha = 0.40f)
+                                ),
+                                shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(166.dp)
+                                    .testTag("sukoon_privacy_toggle_card")
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.sukoon_hero_art_1796368458999),
-                                    contentDescription = "Dil Se Sukoon banner",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.74f))
-                                            )
-                                        )
-                                )
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            onClick = {
+                                                if (sukoonHideMyId) viewModel.setSukoonHideMyId(false)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (!sukoonHideMyId) Color(0xFF0E7C61)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("sukoon_privacy_show_id")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "👤 Show My ID",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (!sukoonHideMyId) Color.White
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                if (!sukoonHideMyId) viewModel.setSukoonHideMyId(true)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (sukoonHideMyId) Color(0xFF6A1B9A)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("sukoon_privacy_hide_id")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "🎭 Hide My ID",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (sukoonHideMyId) Color.White
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val isListenerSelf = myProfile?.listenerMode == true
+                                    Text(
+                                        text = when {
+                                            sukoonHideMyId && isListenerSelf ->
+                                                "🎭 Private Mode ON: Users ko '$ANONYMOUS_LISTENER_SESSION_NAME' dikhega (Real name/DP hidden)"
+                                            sukoonHideMyId ->
+                                                "🎭 Private Mode ON: Listeners ko '$ANONYMOUS_USER_SESSION_NAME' dikhega (Real name/DP hidden)"
+                                            else ->
+                                                "👤 Public Mode ON: Aapka real profile name, DP aur @username dikhega"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (sukoonHideMyId) Color(0xFF6A1B9A) else Color(0xFF0E7C61),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xFF0A4D3C).copy(alpha = 0.84f),
+                                border = BorderStroke(1.dp, Color(0xFF8EF5C7).copy(alpha = 0.35f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(16.dp),
+                                    modifier = Modifier.padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val officialHostPhoto by viewModel.officialHostPhotoBase64.collectAsState()
@@ -1093,7 +1193,7 @@ fun HomeScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Spacer(modifier = Modifier.height(3.dp))
                                         Text(
                                             text = "🟢 24x7 Dil Se Sukoon • Live",
                                             style = MaterialTheme.typography.labelMedium,
@@ -1104,43 +1204,80 @@ fun HomeScreen(
                                 }
                             }
 
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDarkTheme) {
+                                    Color.Black.copy(alpha = 0.45f)
+                                } else {
+                                    Color.White.copy(alpha = 0.82f)
+                                }
                             ) {
-                                // Select Topic Chips
                                 Text(
                                     text = "Select Topic",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
+                            }
 
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    LISTENER_MOOD_TOPICS.forEach { mood ->
-                                        val isSelected = mood == selectedListenerMood
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = { viewModel.selectListenerMood(mood) },
-                                            label = {
-                                                Text(
-                                                    text = mood,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                            },
+                            // Single-column stacked full-width emoji topic buttons
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                LISTENER_MOOD_TOPICS.forEach { mood ->
+                                    val isSelected = mood == selectedListenerMood
+                                    val emojiPart = mood.substringBefore(" ")
+                                    val titlePart = mood.substringAfter(" ").ifBlank { mood }
+                                    Surface(
+                                        onClick = { viewModel.selectListenerMood(mood) },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = when {
+                                            isSelected -> Color(0xFF0E7C61)
+                                            isDarkTheme -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                            else -> Color.White.copy(alpha = 0.90f)
+                                        },
+                                        border = BorderStroke(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) Color(0xFF8EF5C7) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        ),
+                                        shadowElevation = if (isSelected) 4.dp else 2.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 54.dp)
+                                            .testTag("mood_filter_chip_${mood.hashCode()}")
+                                    ) {
+                                        Row(
                                             modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("mood_filter_chip_${mood.hashCode()}")
-                                        )
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = emojiPart,
+                                                fontSize = 22.sp
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Text(
+                                                text = titlePart,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = "Selected",
+                                                    tint = Color(0xFF8EF5C7),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                            }
 
                                 // 20-Second Live Matching Card or Connect Live Sukoon Listener CTA
                                 if (isSearchingLiveListener) {
@@ -1264,6 +1401,12 @@ fun HomeScreen(
                                         } else {
                                             "New ★"
                                         }
+                                        val listenerIsHidden = listener.hideIdInSukoon
+                                        val displayListenerName = if (listenerIsHidden) {
+                                            ANONYMOUS_LISTENER_SESSION_NAME
+                                        } else {
+                                            listener.nickname
+                                        }
                                         Card(
                                             shape = RoundedCornerShape(14.dp),
                                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1277,17 +1420,17 @@ fun HomeScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 AvatarBadge(
-                                                    avatarIndex = listener.avatarIndex,
-                                                    avatarBase64 = listener.avatarBase64,
+                                                    avatarIndex = if (listenerIsHidden) 0L else listener.avatarIndex,
+                                                    avatarBase64 = if (listenerIsHidden) null else listener.avatarBase64,
                                                     size = 44.dp,
                                                     showOnlineDot = true,
                                                     isOnline = isListenerOnline,
-                                                    isVip = listener.hasActiveVipFrame()
+                                                    isVip = !listenerIsHidden && listener.hasGoldenVipLook()
                                                 )
                                                 Spacer(modifier = Modifier.width(10.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = "${listener.nickname} • $ratingLabel",
+                                                        text = "$displayListenerName • $ratingLabel",
                                                         style = MaterialTheme.typography.titleSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
@@ -1356,10 +1499,7 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-
                             }
-                        }
-                    }
                     }
                 }
 
@@ -1530,6 +1670,119 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
+                        val filteredSearchUsers = searchResults.filter {
+                            it.userId !in blockedIds && !it.isOwnerAccount()
+                        }
+
+                        if (hasExecutedSearch && searchIdQuery.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .testTag("search_results_section_box")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(12.dp)
+                                        .heightIn(max = 320.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Search Results (${filteredSearchUsers.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                searchIdQuery = ""
+                                                hasExecutedSearch = false
+                                                viewModel.clearSearchResults()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Text("Clear", fontSize = 12.sp)
+                                        }
+                                    }
+                                    if (isSearching && filteredSearchUsers.isEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Users dhoondhe ja rahe hain...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.outline
+                                            )
+                                        }
+                                    } else if (filteredSearchUsers.isEmpty()) {
+                                        Text(
+                                            text = "Koi dost '${searchIdQuery.trim()}' naam ya @username ke saath nahi mila.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    } else {
+                                        filteredSearchUsers.forEach { foundUser ->
+                                            val (connStatus, connReq) = viewModel.connectionStateFor(foundUser.userId)
+                                            UserSearchResultRow(
+                                                user = foundUser,
+                                                isSelf = foundUser.userId == viewModel.currentUserId,
+                                                connectionStatus = connStatus,
+                                                onRowClick = { searchResultUser = foundUser },
+                                                onFollowClick = {
+                                                    if (viewModel.isGuestMode) {
+                                                        showGuestGoogleDialog = true
+                                                    } else {
+                                                        viewModel.sendFollowRequest(foundUser)
+                                                    }
+                                                },
+                                                onCancelRequestClick = {
+                                                    connReq?.let { viewModel.declineOrCancelRequest(it.id) }
+                                                },
+                                                onAcceptRequestClick = {
+                                                    if (connReq != null) {
+                                                        viewModel.acceptFollowRequest(connReq) { chatId ->
+                                                            onOpenPrivateChat(
+                                                                chatId,
+                                                                foundUser.userId,
+                                                                foundUser.nickname,
+                                                                foundUser.avatarIndex,
+                                                                foundUser.uniqueId
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                onOpenChatClick = {
+                                                    viewModel.startPrivateChatWith(foundUser) { chatId ->
+                                                        onOpenPrivateChat(
+                                                            chatId,
+                                                            foundUser.userId,
+                                                            foundUser.nickname,
+                                                            foundUser.avatarIndex,
+                                                            foundUser.uniqueId
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         when (val state = privateChatsState) {
                             is UiState.Loading -> {
                                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1550,121 +1803,11 @@ fun HomeScreen(
                                     val friendId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
                                     friendId !in blockedIds
                                 }
-                                val filteredSearchUsers = searchResults.filter {
-                                    it.userId !in blockedIds && !it.isOwnerAccount()
-                                }
 
                                 LazyColumn(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    if (hasExecutedSearch && searchIdQuery.isNotBlank()) {
-                                        item {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("search_results_section_box")
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(12.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Text(
-                                                            text = "Search Results (${filteredSearchUsers.size})",
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.primary
-                                                        )
-                                                        TextButton(
-                                                            onClick = {
-                                                                searchIdQuery = ""
-                                                                hasExecutedSearch = false
-                                                                viewModel.clearSearchResults()
-                                                            },
-                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                                        ) {
-                                                            Text("Clear", fontSize = 12.sp)
-                                                        }
-                                                    }
-                                                    if (isSearching && filteredSearchUsers.isEmpty()) {
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(vertical = 8.dp),
-                                                            horizontalArrangement = Arrangement.Center,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            Text(
-                                                                text = "Users dhoondhe ja rahe hain...",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = MaterialTheme.colorScheme.outline
-                                                            )
-                                                        }
-                                                    } else if (filteredSearchUsers.isEmpty()) {
-                                                        Text(
-                                                            text = "Koi dost '${searchIdQuery.trim()}' naam ya username ke saath nahi mila.",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.outline
-                                                        )
-                                                    } else {
-                                                        filteredSearchUsers.forEach { foundUser ->
-                                                            val (connStatus, connReq) = viewModel.connectionStateFor(foundUser.userId)
-                                                            UserSearchResultRow(
-                                                                user = foundUser,
-                                                                isSelf = foundUser.userId == viewModel.currentUserId,
-                                                                connectionStatus = connStatus,
-                                                                onRowClick = { searchResultUser = foundUser },
-                                                                onFollowClick = {
-                                                                    if (viewModel.isGuestMode) {
-                                                                        showGuestGoogleDialog = true
-                                                                    } else {
-                                                                        viewModel.sendFollowRequest(foundUser)
-                                                                    }
-                                                                },
-                                                                onCancelRequestClick = {
-                                                                    connReq?.let { viewModel.declineOrCancelRequest(it.id) }
-                                                                },
-                                                                onAcceptRequestClick = {
-                                                                    if (connReq != null) {
-                                                                        viewModel.acceptFollowRequest(connReq) { chatId ->
-                                                                            onOpenPrivateChat(
-                                                                                chatId,
-                                                                                foundUser.userId,
-                                                                                foundUser.nickname,
-                                                                                foundUser.avatarIndex,
-                                                                                foundUser.uniqueId
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                },
-                                                                onOpenChatClick = {
-                                                                    viewModel.startPrivateChatWith(foundUser) { chatId ->
-                                                                        onOpenPrivateChat(
-                                                                            chatId,
-                                                                            foundUser.userId,
-                                                                            foundUser.nickname,
-                                                                            foundUser.avatarIndex,
-                                                                            foundUser.uniqueId
-                                                                        )
-                                                                    }
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
                                     item {
                                         Text(
                                             text = strings.meriChatsFriendsTitle,
@@ -1716,13 +1859,14 @@ fun HomeScreen(
                                     } else {
                                         items(visibleChats, key = { it.id }) { chat ->
                                             val isUnread = chat.id in unreadChatIds
+                                            val fidForRow = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
+                                            val isFollowing = (chat.id !in unfollowedPairIds) && viewModel.isFollowingFriend(fidForRow)
                                             PrivateChatRow(
                                                 chat = chat,
                                                 myUid = viewModel.currentUserId,
                                                 isUnread = isUnread,
-                                                cachedFriendProfile = friendProfiles[
-                                                    if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
-                                                ],
+                                                isFollowing = isFollowing,
+                                                cachedFriendProfile = friendProfiles[fidForRow],
                                                 onLoadFriendStatus = { fid ->
                                                     if (!friendProfiles.containsKey(fid)) {
                                                         viewModel.fetchUserProfile(fid) { loaded ->
@@ -1735,8 +1879,13 @@ fun HomeScreen(
                                                     onOpenPrivateChat(chat.id, fid, fName, fAvatar, fUnique)
                                                 },
                                                 onUnfollow = { fid, fName ->
-                                                    confirmActionDialog = "Kya aap $fName ko Unfollow / Remove karna chahte hain? Unke saath personal chat band ho jayegi." to {
-                                                        viewModel.unfollowFriend(chat.id)
+                                                    confirmActionDialog = "Kya aap $fName ko Unfollow karna chahte hain?" to {
+                                                        viewModel.unfollowOnly(chat.id, fid)
+                                                    }
+                                                },
+                                                onRemove = { _, fName ->
+                                                    confirmActionDialog = "Kya aap $fName ko chat list se Remove karna chahte hain?" to {
+                                                        viewModel.removeUnfollowedChat(chat.id)
                                                     }
                                                 },
                                                 onDeleteConversation = { fName ->
@@ -1810,6 +1959,8 @@ private fun IncomingLiveListenerBanner(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("incoming_live_listener_banner")
     ) {
+        val reqIsAnon = request.requesterUniqueId == ANONYMOUS_SESSION_HANDLE
+        val reqDisplayName = if (reqIsAnon) ANONYMOUS_USER_SESSION_NAME else request.requesterName
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1817,8 +1968,8 @@ private fun IncomingLiveListenerBanner(
             verticalAlignment = Alignment.CenterVertically
         ) {
             AvatarBadge(
-                avatarIndex = request.requesterAvatarIndex,
-                avatarBase64 = request.requesterAvatarBase64,
+                avatarIndex = if (reqIsAnon) 0L else request.requesterAvatarIndex,
+                avatarBase64 = if (reqIsAnon) null else request.requesterAvatarBase64,
                 size = 40.dp,
                 showOnlineDot = true,
                 isOnline = true
@@ -1832,7 +1983,7 @@ private fun IncomingLiveListenerBanner(
                     color = Color(0xFF0E7C61)
                 )
                 Text(
-                    text = "${request.requesterName} • ${request.mood}",
+                    text = "$reqDisplayName • ${request.mood}",
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1945,25 +2096,42 @@ private fun SentRequestCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PrivateChatRow(
     chat: PrivateChat,
     myUid: String,
     isUnread: Boolean,
+    isFollowing: Boolean,
     cachedFriendProfile: UserPublicProfile?,
     onLoadFriendStatus: (String) -> Unit,
     onClick: (String, String, Long, String) -> Unit,
     onUnfollow: (String, String) -> Unit,
+    onRemove: (String, String) -> Unit,
     onDeleteConversation: (String) -> Unit,
     onBlock: (String, String) -> Unit
 ) {
     val isUser1 = chat.user1Id == myUid
     val friendId = if (isUser1) chat.user2Id else chat.user1Id
-    val friendName = cachedFriendProfile?.nickname ?: if (isUser1) chat.user2Name else chat.user1Name
-    val friendAvatar = cachedFriendProfile?.avatarIndex ?: if (isUser1) chat.user2AvatarIndex else chat.user1AvatarIndex
-    val friendUniqueId = if (isUser1) chat.user2UniqueId else chat.user1UniqueId
+    val storedFriendName = if (isUser1) chat.user2Name else chat.user1Name
+    val storedFriendUnique = if (isUser1) chat.user2UniqueId else chat.user1UniqueId
+    val hideFriendIdentity = chat.listenerChat && (
+        cachedFriendProfile?.hideIdInSukoon == true ||
+            storedFriendUnique == ANONYMOUS_SESSION_HANDLE
+        )
+    val friendIsListenerRole = chat.listenerChat && chat.listenerId == friendId
+    val friendName = if (hideFriendIdentity) {
+        if (friendIsListenerRole) ANONYMOUS_LISTENER_SESSION_NAME else ANONYMOUS_USER_SESSION_NAME
+    } else {
+        cachedFriendProfile?.nickname ?: storedFriendName
+    }
+    val friendAvatar = if (hideFriendIdentity) 0L else {
+        cachedFriendProfile?.avatarIndex ?: if (isUser1) chat.user2AvatarIndex else chat.user1AvatarIndex
+    }
+    val friendUniqueId = if (hideFriendIdentity) ANONYMOUS_SESSION_HANDLE else storedFriendUnique
     val showOnlineDot = cachedFriendProfile?.showOnlineStatus == true
     val isOnline = cachedFriendProfile?.effectiveIsOnline() == true
+    val showGoldenVip = !hideFriendIdentity && cachedFriendProfile?.hasGoldenVipLook() == true
     var showRowMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(friendId) {
@@ -1974,9 +2142,16 @@ private fun PrivateChatRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("private_chat_card_$friendId")
-            .clickable { onClick(friendId, friendName, friendAvatar, friendUniqueId) },
+            .combinedClickable(
+                onClick = { onClick(friendId, friendName, friendAvatar, friendUniqueId) },
+                onLongClick = { showRowMenu = true }
+            ),
         shape = RoundedCornerShape(16.dp),
-        border = if (isUnread) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
+        border = when {
+            showGoldenVip -> BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.7f))
+            isUnread -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+            else -> null
+        },
         colors = CardDefaults.cardColors(
             containerColor = if (isUnread) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
             else MaterialTheme.colorScheme.surface
@@ -1990,11 +2165,11 @@ private fun PrivateChatRow(
         ) {
             AvatarBadge(
                 avatarIndex = friendAvatar,
-                avatarBase64 = cachedFriendProfile?.avatarBase64,
+                avatarBase64 = if (hideFriendIdentity) null else cachedFriendProfile?.avatarBase64,
                 size = 48.dp,
                 showOnlineDot = showOnlineDot,
                 isOnline = isOnline,
-                isVip = cachedFriendProfile?.hasActiveVipFrame() == true
+                isVip = showGoldenVip
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2003,18 +2178,50 @@ private fun PrivateChatRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = friendName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = friendUniqueId,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        Text(
+                            text = friendName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!hideFriendIdentity && cachedFriendProfile?.isFoundingVip == true) {
+                            FoundingVipBadge(
+                                vipNumber = cachedFriendProfile.vipNumber,
+                                compact = true
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    if (!isFollowing) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Unfollowed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = friendUniqueId,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (!hideFriendIdentity && cachedFriendProfile?.isSundayVipWinner == true) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    SundayVipWinnerBadge(compact = true)
                 }
                 Spacer(modifier = Modifier.height(3.dp))
                 Row(
@@ -2040,33 +2247,50 @@ private fun PrivateChatRow(
                 }
             }
             Box {
-                IconButton(onClick = { showRowMenu = true }) {
+                IconButton(
+                    onClick = { showRowMenu = true },
+                    modifier = Modifier.testTag("chat_row_menu_button_$friendId")
+                ) {
                     Icon(Icons.Default.MoreVert, contentDescription = "Friend options")
                 }
                 DropdownMenu(
                     expanded = showRowMenu,
                     onDismissRequest = { showRowMenu = false }
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Unfollow / Remove Friend") },
-                        onClick = {
-                            showRowMenu = false
-                            onUnfollow(friendId, friendName)
-                        }
-                    )
+                    if (isFollowing) {
+                        DropdownMenuItem(
+                            text = { Text("Unfollow") },
+                            onClick = {
+                                showRowMenu = false
+                                onUnfollow(friendId, friendName)
+                            },
+                            modifier = Modifier.testTag("chat_menu_unfollow_$friendId")
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("Remove") },
+                            onClick = {
+                                showRowMenu = false
+                                onRemove(friendId, friendName)
+                            },
+                            modifier = Modifier.testTag("chat_menu_remove_$friendId")
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Delete Conversation") },
                         onClick = {
                             showRowMenu = false
                             onDeleteConversation(friendName)
-                        }
+                        },
+                        modifier = Modifier.testTag("chat_menu_delete_$friendId")
                     )
                     DropdownMenuItem(
                         text = { Text("Block User", color = MaterialTheme.colorScheme.error) },
                         onClick = {
                             showRowMenu = false
                             onBlock(friendId, friendName)
-                        }
+                        },
+                        modifier = Modifier.testTag("chat_menu_block_$friendId")
                     )
                 }
             }
@@ -2105,17 +2329,26 @@ private fun UserSearchResultRow(
                 size = 44.dp,
                 showOnlineDot = user.showOnlineStatus,
                 isOnline = user.effectiveIsOnline(),
-                isVip = user.hasActiveVipFrame()
+                isVip = user.hasGoldenVipLook()
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = user.nickname,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = user.nickname,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (user.isFoundingVip) {
+                        FoundingVipBadge(vipNumber = user.vipNumber, compact = true)
+                    }
+                }
                 Text(
                     text = user.uniqueId,
                     style = MaterialTheme.typography.bodySmall,
@@ -2123,6 +2356,10 @@ private fun UserSearchResultRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (user.isSundayVipWinner) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    SundayVipWinnerBadge(compact = true)
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             if (isSelf) {

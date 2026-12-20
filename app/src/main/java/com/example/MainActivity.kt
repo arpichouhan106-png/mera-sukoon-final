@@ -185,6 +185,8 @@ class MainActivity : ComponentActivity() {
         SukoonNotificationHelper.ensureAlertsNotificationChannel(this)
         SukoonNotificationHelper.ensureHostServiceChannel(this)
         SukoonNotificationHelper.ensureOwnerEscalationsChannel(this)
+        SukoonNotificationHelper.ensureAntakshariChannel(this)
+        com.example.notifications.AntakshariReminderScheduler.scheduleDailyReminders(applicationContext)
         AdMobConfig.initializeSafely(this)
 
         enableEdgeToEdge()
@@ -761,6 +763,17 @@ private fun AuthenticatedApp(
                     launchSingleTop = true
                 }
             }
+            is NotificationDeepLink.GupShupRoom -> {
+                requestedHomeTab = 1
+                navController.navigate("home") {
+                    launchSingleTop = true
+                    popUpTo("home") { inclusive = false }
+                }
+                val encTitle = Uri.encode(com.example.notifications.AntakshariReminderScheduler.GUPSHUP_ROOM_TITLE)
+                navController.navigate("chat_room/${com.example.notifications.AntakshariReminderScheduler.GUPSHUP_ROOM_ID}/$encTitle") {
+                    launchSingleTop = true
+                }
+            }
             is NotificationDeepLink.PrivateChat -> {
                 requestedHomeTab = 0
                 navController.navigate("home") {
@@ -1055,6 +1068,8 @@ private fun AuthenticatedApp(
         composable("settings") {
             val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
             val prefOnlineVisibility by themePrefs.onlineVisibilityEnabled.collectAsState()
+            val privateInfoState by viewModel.myPrivateInfo.collectAsStateWithLifecycle()
+            val blockedUserIds = (privateInfoState as? com.example.data.UiState.Success)?.data?.blockedUserIds.orEmpty()
             SettingsScreen(
                 currentUid = sessionKey,
                 currentAuthUid = user.uid,
@@ -1069,6 +1084,13 @@ private fun AuthenticatedApp(
                 onlineVisibilityEnabled = myProfile?.showOnlineStatus ?: prefOnlineVisibility,
                 onToggleOnlineVisibility = { enabled ->
                     viewModel.toggleOnlineVisibility(enabled)
+                },
+                blockedUserIds = blockedUserIds,
+                onLoadBlockedUserProfile = { targetUid, cb ->
+                    viewModel.fetchUserProfile(targetUid, cb)
+                },
+                onUnblockUser = { targetUid, displayName ->
+                    viewModel.unblockUser(targetUid, displayName)
                 },
                 appLanguage = appLanguage,
                 isDeletingAccount = isDeletingAccount,

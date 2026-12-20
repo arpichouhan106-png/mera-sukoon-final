@@ -42,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -211,6 +213,9 @@ fun GupShupGamesBar(
     currentUserId: String = "",
     currentUserName: String = "Dost",
     isGuestMode: Boolean = false,
+    isRoomResumed: Boolean = true,
+    isAnonymousMode: Boolean = false,
+    onAntakshariWinnerUpdated: (winnerUserId: String, winnerName: String) -> Unit = { _, _ -> },
     onShareToRoom: (String) -> Unit,
     onSendVoiceToRoom: (audioBase64: String, durationSec: Long, effectTag: String?) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
@@ -341,7 +346,11 @@ fun GupShupGamesBar(
                         GupShupGameTab.ANTAKSHARI -> AntakshariGameCard(
                             firestore = firestore,
                             roomId = safeRoomId,
+                            currentUserId = currentUserId,
                             currentUserName = currentUserName,
+                            isRoomResumed = isRoomResumed,
+                            isAnonymousMode = isAnonymousMode,
+                            onWinnerUpdated = onAntakshariWinnerUpdated,
                             onShareToRoom = onShareToRoom,
                             onSendVoiceToRoom = onSendVoiceToRoom,
                             onShowMessage = onShowMessage
@@ -826,11 +835,18 @@ private fun nextAntakshariLetterFrom(song: String): AntakshariLetter {
     return AntakshariLetter(hindi, latinEnd.toString())
 }
 
+private const val ANTAKSHARI_TURN_DURATION_SEC = 10
+private const val ANTAKSHARI_TURN_DURATION_MS = ANTAKSHARI_TURN_DURATION_SEC * 1000L
+
 @Composable
 private fun AntakshariGameCard(
     firestore: FirebaseFirestore?,
     roomId: String,
+    currentUserId: String,
     currentUserName: String,
+    isRoomResumed: Boolean,
+    isAnonymousMode: Boolean,
+    onWinnerUpdated: (winnerUserId: String, winnerName: String) -> Unit,
     onShareToRoom: (String) -> Unit,
     onSendVoiceToRoom: (audioBase64: String, durationSec: Long, effectTag: String?) -> Unit,
     onShowMessage: (String) -> Unit
@@ -842,6 +858,15 @@ private fun AntakshariGameCard(
     var streak by remember { mutableIntStateOf(0) }
     var lastAcceptedSong by remember { mutableStateOf<String?>(null) }
     var lastSingerName by remember { mutableStateOf("") }
+    var liveWinnerName by remember { mutableStateOf("") }
+    var liveWinnerUserId by remember { mutableStateOf("") }
+
+    var roundNumber by remember { mutableLongStateOf(1L) }
+    var roundEndsAtMs by remember {
+        mutableLongStateOf(System.currentTimeMillis() + ANTAKSHARI_TURN_DURATION_MS)
+    }
+    var secondsLeft by remember { mutableIntStateOf(ANTAKSHARI_TURN_DURATION_SEC) }
+    var lastTimeoutRoundHandled by remember { mutableLongStateOf(-1L) }
 
     val antakshariDocRef = remember(firestore, roomId) {
         firestore?.collection("gupshup_rooms")?.document(roomId)?.collection("game_state")?.document("antakshari")
@@ -858,9 +883,113 @@ private fun AntakshariGameCard(
                 if (s.isNotBlank()) lastAcceptedSong = s
                 lastSingerName = snap.getString("lastSinger").orEmpty()
                 streak = (snap.getLong("streak") ?: streak.toLong()).toInt()
+                val docRound = snap.getLong("roundNumber") ?: roundNumber
+                roundNumber = docRound
+                val docEndsAt = snap.getLong("roundEndsAtMs") ?: 0L
+                if (docEndsAt > System.currentTimeMillis()) {
+                    roundEndsAtMs = docEndsAt
+                }
+                val wName = snap.getString("lastWinnerName").orEmpty()
+                val wId = snap.getString("lastWinnerId").orEmpty()
+                if (wName.isNotBlank()) {
+                    liveWinnerName = wName
+                    liveWinnerUserId = wId
+                    onWinnerUpdated(wId, wName)
+                }
             }
         }
         onDispose { reg?.remove() }
+    }
+
+    fun effectiveDisplayName(): String {
+        return if (isAnonymousMode) {
+            com.example.data.ANONYMOUS_ROOM_DISPLAY_NAME
+        } else {
+            currentUserName.ifBlank { "Dost" }
+        }
+    }
+
+    fun effectiveWinnerUid(): String {
+        return if (isAnonymousMode) "" else currentUserId
+    }
+
+    fun advanceAfterTimeout() {
+        val timedOutRound = roundNumber
+        if (lastTimeoutRoundHandled == timedOutRound) return
+        lastTimeoutRoundHandled = timedOutRound
+
+        val others = ANTAKSHARI_POOL.filter { it != targetLetter }
+        val picked = others.random()
+        val nextRound = timedOutRound + 1L
+        val nextEndsAt = System.currentTimeMillis() + ANTAKSHARI_TURN_DURATION_MS
+
+        if (antakshariDocRef != null && firestore != null) {
+            firestore.runTransaction { tx ->
+                val snap = tx.get(antakshariDocRef)
+                val currentDocRound = snap.getLong("roundNumber") ?: 1L
+                val docEndsAt = snap.getLong("roundEndsAtMs") ?: 0L
+                if (snap.exists() && currentDocRound > timedOutRound && docEndsAt > System.currentTimeMillis()) {
+                    return@runTransaction false
+                }
+                tx.set(
+                    antakshariDocRef,
+                    mapOf(
+                        "letterHindi" to picked.hindi,
+                        "letterLatin" to picked.latin,
+                        "roundNumber" to nextRound,
+                        "roundEndsAtMs" to nextEndsAt,
+                        "updatedAtMs" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+                true
+            }.addOnSuccessListener { shouldAnnounce ->
+                if (shouldAnnounce) {
+                    targetLetter = picked
+                    roundNumber = nextRound
+                    roundEndsAtMs = nextEndsAt
+                    secondsLeft = ANTAKSHARI_TURN_DURATION_SEC
+                    feedback = false to "⏱️ Time Up! Haar gaye — Next Letter: '${picked.hindi}' (${picked.latin})"
+                    onShareToRoom("⏱️ Time Up! Haar gaye — Next Letter: '${picked.hindi}' (${picked.latin}) 🎶")
+                }
+            }.addOnFailureListener {
+                targetLetter = picked
+                roundNumber = nextRound
+                roundEndsAtMs = nextEndsAt
+                secondsLeft = ANTAKSHARI_TURN_DURATION_SEC
+                feedback = false to "⏱️ Time Up! Haar gaye — Next Letter: '${picked.hindi}' (${picked.latin})"
+                onShareToRoom("⏱️ Time Up! Haar gaye — Next Letter: '${picked.hindi}' (${picked.latin}) 🎶")
+            }
+        } else {
+            targetLetter = picked
+            roundNumber = nextRound
+            roundEndsAtMs = nextEndsAt
+            secondsLeft = ANTAKSHARI_TURN_DURATION_SEC
+            feedback = false to "⏱️ Time Up! Haar gaye — Next Letter: '${picked.hindi}' (${picked.latin})"
+            onShareToRoom("⏱️ Time Up! Haar gaye — Next Letter: '${picked.hindi}' (${picked.latin}) 🎶")
+        }
+    }
+
+    // Live 10-second countdown loop while Antakshari card is visible and resumed
+    LaunchedEffect(roomId, isRoomResumed, roundNumber, roundEndsAtMs) {
+        if (!isRoomResumed) return@LaunchedEffect
+        val nowStart = System.currentTimeMillis()
+        if (roundEndsAtMs <= nowStart) {
+            roundEndsAtMs = nowStart + ANTAKSHARI_TURN_DURATION_MS
+        }
+        while (isRoomResumed) {
+            val remainingMs = roundEndsAtMs - System.currentTimeMillis()
+            if (remainingMs <= 0L) {
+                secondsLeft = 0
+                advanceAfterTimeout()
+                break
+            } else {
+                val secs = ((remainingMs + 999L) / 1000L).toInt()
+                    .coerceIn(1, ANTAKSHARI_TURN_DURATION_SEC)
+                secondsLeft = secs
+            }
+            delay(250L)
+        }
     }
 
     val recorder = remember(context) { VoiceRecorderController(context, onShowMessage) }
@@ -910,25 +1039,50 @@ private fun AntakshariGameCard(
             feedback = false to "Gaana '${targetLetter.hindi}' ya '${targetLetter.latin}' se shuru hona chahiye!"
             return
         }
+        val prevLetter = targetLetter
         val next = nextAntakshariLetterFrom(trimmed)
         val newStreak = streak + 1
+        val nextRound = roundNumber + 1L
+        val nextEndsAt = System.currentTimeMillis() + ANTAKSHARI_TURN_DURATION_MS
+        val winnerName = effectiveDisplayName()
+        val winnerUid = effectiveWinnerUid()
+
         lastAcceptedSong = trimmed
-        lastSingerName = currentUserName.ifBlank { "Dost" }
+        lastSingerName = winnerName
+        liveWinnerName = winnerName
+        liveWinnerUserId = winnerUid
         streak = newStreak
         targetLetter = next
+        roundNumber = nextRound
+        roundEndsAtMs = nextEndsAt
+        secondsLeft = ANTAKSHARI_TURN_DURATION_SEC
         songInput = ""
-        feedback = true to "Wah! Ab agla akshar '${next.hindi}' (${next.latin})!"
+        feedback = true to "🏆 Live Winner: $winnerName! Ab agla akshar '${next.hindi}' (${next.latin})!"
+        onWinnerUpdated(winnerUid, winnerName)
+        onShareToRoom(
+            "🏆 Live Winner: $winnerName! Antakshari ('${prevLetter.hindi}'): \"$trimmed\" • Agla akshar '${next.hindi}' (${next.latin}) 🎶"
+        )
         antakshariDocRef?.set(
             mapOf(
                 "letterHindi" to next.hindi,
                 "letterLatin" to next.latin,
                 "lastSong" to trimmed.take(180),
-                "lastSinger" to lastSingerName.take(40),
+                "lastSinger" to winnerName.take(40),
+                "lastWinnerName" to winnerName.take(40),
+                "lastWinnerId" to winnerUid,
                 "streak" to newStreak.toLong(),
+                "roundNumber" to nextRound,
+                "roundEndsAtMs" to nextEndsAt,
                 "updatedAtMs" to System.currentTimeMillis()
             ),
             SetOptions.merge()
         )
+    }
+
+    val timerBadgeColor = when {
+        secondsLeft <= 3 -> Color(0xFFD32F2F)
+        secondsLeft <= 6 -> Color(0xFFEF6C00)
+        else -> Color(0xFF0E7C61)
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -941,23 +1095,75 @@ private fun AntakshariGameCard(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                modifier = Modifier.weight(1f, fill = false)
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = "अक्षर '${targetLetter.hindi}' (${targetLetter.latin}) से गाना लिखें या गायें!",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = timerBadgeColor,
+                shadowElevation = 2.dp,
+                modifier = Modifier.testTag("antakshari_countdown_timer")
+            ) {
+                Text(
+                    text = "⏱️ ${secondsLeft}s",
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "🎵 $streak",
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { (secondsLeft.toFloat() / ANTAKSHARI_TURN_DURATION_SEC.toFloat()).coerceIn(0f, 1f) },
+            color = timerBadgeColor,
+            trackColor = timerBadgeColor.copy(alpha = 0.2f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+        )
+
+        if (liveWinnerName.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFFFFF8E1),
+                border = BorderStroke(1.dp, Color(0xFFFFB300)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("antakshari_live_winner_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🏆 Live Winner: $liveWinnerName",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF795500),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         if (!lastAcceptedSong.isNullOrBlank()) {
@@ -1072,22 +1278,41 @@ private fun AntakshariGameCard(
                                 onClick = {
                                     val clip = recorder.consumePreviewAndReset(playbackController)
                                     if (clip != null) {
+                                        val winnerName = effectiveDisplayName()
+                                        val winnerUid = effectiveWinnerUid()
+                                        val prevLetter = targetLetter
+                                        val picked = ANTAKSHARI_POOL.filter { it != targetLetter }.random()
+                                        val nextRound = roundNumber + 1L
+                                        val nextEndsAt = System.currentTimeMillis() + ANTAKSHARI_TURN_DURATION_MS
+
                                         onSendVoiceToRoom(clip.first, clip.second, null)
-                                        onShareToRoom("🎤 अंताक्षरी Live Voice ('${targetLetter.hindi}') — sun kar batao kaisa gaya! 🎶")
-                                        lastSingerName = currentUserName.ifBlank { "Dost" }
+                                        onShareToRoom("🏆 Live Winner: $winnerName! 🎤 Live Voice Song ('${prevLetter.hindi}') — Agla akshar '${picked.hindi}' (${picked.latin}) 🎶")
+                                        lastSingerName = winnerName
+                                        liveWinnerName = winnerName
+                                        liveWinnerUserId = winnerUid
+                                        lastAcceptedSong = "🎤 Live Voice Song"
+                                        targetLetter = picked
+                                        roundNumber = nextRound
+                                        roundEndsAtMs = nextEndsAt
+                                        secondsLeft = ANTAKSHARI_TURN_DURATION_SEC
                                         streak++
+                                        onWinnerUpdated(winnerUid, winnerName)
                                         antakshariDocRef?.set(
                                             mapOf(
-                                                "letterHindi" to targetLetter.hindi,
-                                                "letterLatin" to targetLetter.latin,
+                                                "letterHindi" to picked.hindi,
+                                                "letterLatin" to picked.latin,
                                                 "lastSong" to "🎤 Live Voice Song",
-                                                "lastSinger" to lastSingerName.take(40),
+                                                "lastSinger" to winnerName.take(40),
+                                                "lastWinnerName" to winnerName.take(40),
+                                                "lastWinnerId" to winnerUid,
                                                 "streak" to streak.toLong(),
+                                                "roundNumber" to nextRound,
+                                                "roundEndsAtMs" to nextEndsAt,
                                                 "updatedAtMs" to System.currentTimeMillis()
                                             ),
                                             SetOptions.merge()
                                         )
-                                        feedback = true to "Wah! Aapka gaana Room mein bhej diya gaya! 🎶"
+                                        feedback = true to "🏆 Live Winner: $winnerName! Gaana Room mein bhej diya gaya! 🎶"
                                     }
                                 },
                                 modifier = Modifier
@@ -1133,7 +1358,7 @@ private fun AntakshariGameCard(
         feedback?.let { (ok, msg) ->
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (ok) "✅ $msg" else "⚠️ $msg",
+                text = if (ok) "✅ $msg" else msg,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (ok) Color(0xFF2E7D32) else Color(0xFFC62828)
@@ -1150,12 +1375,19 @@ private fun AntakshariGameCard(
                 onClick = {
                     val others = ANTAKSHARI_POOL.filter { it != targetLetter }
                     val picked = others.random()
+                    val nextRound = roundNumber + 1L
+                    val nextEndsAt = System.currentTimeMillis() + ANTAKSHARI_TURN_DURATION_MS
                     targetLetter = picked
+                    roundNumber = nextRound
+                    roundEndsAtMs = nextEndsAt
+                    secondsLeft = ANTAKSHARI_TURN_DURATION_SEC
                     feedback = null
                     antakshariDocRef?.set(
                         mapOf(
                             "letterHindi" to picked.hindi,
                             "letterLatin" to picked.latin,
+                            "roundNumber" to nextRound,
+                            "roundEndsAtMs" to nextEndsAt,
                             "updatedAtMs" to System.currentTimeMillis()
                         ),
                         SetOptions.merge()

@@ -41,6 +41,10 @@ import com.example.data.ThemePreferences
 import com.example.data.UserNotificationItem
 import com.example.data.VOICE_MAX_BASE64_LEN
 import com.example.data.VOICE_MAX_SECONDS
+import com.example.data.ANONYMOUS_LISTENER_SESSION_NAME
+import com.example.data.ANONYMOUS_SESSION_HANDLE
+import com.example.data.ANONYMOUS_USER_SESSION_NAME
+import com.example.data.effectivePostLikeGoal
 import com.example.data.formatAudioDuration
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -239,6 +243,11 @@ class MeraSukoonViewModel(
                 initialValue = initial
             )
 
+    private val _unfollowedPairIds = MutableStateFlow(themePrefs?.getUnfollowedPairIds(currentUserId).orEmpty())
+    val unfollowedPairIds: StateFlow<Set<String>> = _unfollowedPairIds.asStateFlow()
+
+    private val _deletedPrivateChatIds = MutableStateFlow<Set<String>>(emptySet())
+
     val myPublicProfile: StateFlow<UiState<UserPublicProfile?>> =
         repository.observePublicProfile(currentUserId).toUiStateFlow()
 
@@ -246,7 +255,12 @@ class MeraSukoonViewModel(
         repository.observePrivateInfo(currentUserId).toUiStateFlow()
 
     val privateChats: StateFlow<UiState<List<PrivateChat>>> =
-        repository.observeMyPrivateChats().toUiStateFlow()
+        combine(
+            repository.observeMyPrivateChats(),
+            _deletedPrivateChatIds
+        ) { chats, deletedIds ->
+            if (deletedIds.isEmpty()) chats else chats.filterNot { it.id in deletedIds }
+        }.toUiStateFlow()
 
     val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
         repository.observeChatRequests().toUiStateFlow()
@@ -392,9 +406,14 @@ class MeraSukoonViewModel(
             )
 
     val rewardsConfig: StateFlow<RewardsConfig> =
-        liveSettings.map { ls ->
+        combine(liveSettings, myPublicProfile) { ls, profileState ->
+            val profile = (profileState as? UiState.Success)?.data
+            val effectiveGoal = effectivePostLikeGoal(
+                baseGoal = ls.postLikeTarget.toLong(),
+                isFoundingVip = profile?.isFoundingVip == true
+            )
             RewardsConfig(
-                likeGoalPerPost = ls.postLikeTarget.toLong(),
+                likeGoalPerPost = effectiveGoal,
                 postRewardRs = ls.postRewardAmount.toDouble(),
                 talkRatePerMinRs = ls.listenerRatePer10Min / 10.0,
                 minWithdrawalRs = ls.minWithdrawalAmount.toLong(),
@@ -404,6 +423,16 @@ class MeraSukoonViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = RewardsConfig()
+        )
+
+    private val _localSukoonHideMyId = MutableStateFlow(themePrefs?.isSukoonHideMyIdNow() ?: false)
+    val sukoonHideMyId: StateFlow<Boolean> =
+        combine(_localSukoonHideMyId, myPublicProfile) { localHidden, profileState ->
+            (profileState as? UiState.Success)?.data?.hideIdInSukoon ?: localHidden
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = themePrefs?.isSukoonHideMyIdNow() ?: false
         )
 
     val officialHostPhotoBase64: StateFlow<String?> =
@@ -1015,7 +1044,8 @@ class MeraSukoonViewModel(
                     val body = doc.getString("body").orEmpty()
                     val isAllowedSystemBellAlert = type == "POST_LIKE" ||
                         type == "FOLLOW_REQUEST" ||
-                        type == "CHAT_REQUEST"
+                        type == "CHAT_REQUEST" ||
+                        type == "SUNDAY_VIP_WINNER"
                     if (isAllowedSystemBellAlert && doc.id.isNotBlank() && handledNotifIds.add(doc.id)) {
                         prefs.markNotificationAlerted(currentUserId, doc.id)
                         if (title.isNotBlank() && body.isNotBlank()) {
@@ -1088,12 +1118,17 @@ class MeraSukoonViewModel(
                 }
             }
 
-        // 5b. Post Reaches 500 Likes (liveSettings.postLikeTarget) Milestone
+        // 5b. Post Reaches Likes Milestone (250 for Founding 50 VIP, else liveSettings.postLikeTarget)
         notificationListenerRegistrations += firestore.collection("confessions")
             .whereEqualTo("authorId", currentUserId)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null || snap == null) return@addSnapshotListener
-                val target = liveSettings.value.postLikeTarget.coerceAtLeast(1)
+                val myProfile = (myPublicProfile.value as? UiState.Success)?.data
+                val isFoundingVip = myProfile?.isFoundingVip == true
+                val target = effectivePostLikeGoal(
+                    baseGoal = liveSettings.value.postLikeTarget.toLong(),
+                    isFoundingVip = isFoundingVip
+                ).toInt()
                 val rewardAmount = liveSettings.value.postRewardAmount.coerceAtLeast(1)
                 snap.documents.forEach { doc ->
                     val heartsCount = (doc.get("heartUserIds") as? List<*>)?.size ?: 0
@@ -1101,11 +1136,21 @@ class MeraSukoonViewModel(
                         val goalKey = "post_goal_${doc.id}_$target"
                         if (handledSysAlerts.add(goalKey)) {
                             prefs.markNotificationAlerted(sysAlertBucket, goalKey)
+                            val titleText = if (isFoundingVip) {
+                                "👑 Founding VIP: $target Likes Poore!"
+                            } else {
+                                "🎉 $target Likes Poore Ho Gaye!"
+                            }
+                            val bodyText = if (isFoundingVip) {
+                                "🎉 बधाई हो Founding VIP! आपकी पोस्ट पर $target असली Likes पूरे हो गए हैं—आपके वॉलेट में ₹$rewardAmount जुड़ गए हैं!"
+                            } else {
+                                "Badhai ho! Aapki Dil Ki Baat post par $target Likes poore ho gaye hain — ₹$rewardAmount reward jud gaya hai!"
+                            }
                             SukoonNotificationHelper.showGeneralAlertNotification(
                                 context = context,
                                 notifId = goalKey,
-                                title = "🎉 $target Likes Poore Ho Gaye!",
-                                body = "Badhai ho! Aapki Dil Ki Baat post par $target Likes poore ho gaye hain — ₹$rewardAmount reward jud gaya hai!"
+                                title = titleText,
+                                body = bodyText
                             )
                         }
                     }
@@ -1185,6 +1230,7 @@ class MeraSukoonViewModel(
                             }
                         }
                     _showInitialProfileSetup.value = false
+                    runCatching { repository.ensureFoundingVipBackfillIfEligible() }
                 } else if (isNewUser) {
                     // Brand-new Google user (or first-time guest): open ProfileSetupScreen first
                     _showInitialProfileSetup.value = true
@@ -1227,8 +1273,22 @@ class MeraSukoonViewModel(
                 else -> ConnectionStatus.PENDING_RECEIVED to req
             }
         }
+        if (pairId in _unfollowedPairIds.value) {
+            return ConnectionStatus.NONE to null
+        }
         val existingChat = (privateChats.value as? UiState.Success)?.data.orEmpty().any { it.id == pairId }
         return if (existingChat) ConnectionStatus.ACCEPTED to null else ConnectionStatus.NONE to null
+    }
+
+    fun isFollowingFriend(targetUserId: String): Boolean {
+        val pairId = repository.pairIdFor(currentUserId, targetUserId)
+        val requests = (chatRequests.value as? UiState.Success)?.data.orEmpty()
+        val req = requests.firstOrNull { it.id == pairId }
+        if (req != null) {
+            return req.status == "ACCEPTED"
+        }
+        if (pairId in _unfollowedPairIds.value) return false
+        return (privateChats.value as? UiState.Success)?.data.orEmpty().any { it.id == pairId }
     }
 
     private fun effectiveProfile(): UserPublicProfile {
@@ -1404,6 +1464,7 @@ class MeraSukoonViewModel(
         text: String,
         replyToText: String = "",
         replyToSenderName: String = "",
+        isAnonymous: Boolean = false,
         onSent: () -> Unit = {}
     ) {
         val trimmed = text.trim()
@@ -1422,10 +1483,10 @@ class MeraSukoonViewModel(
         val optimisticMsg = RoomMessage(
             id = messageId,
             senderId = currentUserId,
-            senderName = profile.nickname.ifBlank { "Dost" },
-            senderUniqueId = profile.uniqueId,
-            senderAvatarIndex = profile.avatarIndex,
-            senderAvatarBase64 = profile.avatarBase64,
+            senderName = if (isAnonymous) com.example.data.ANONYMOUS_ROOM_DISPLAY_NAME else profile.nickname.ifBlank { "Dost" },
+            senderUniqueId = if (isAnonymous) com.example.data.ANONYMOUS_ROOM_UNIQUE_ID else profile.uniqueId,
+            senderAvatarIndex = if (isAnonymous) 0L else profile.avatarIndex,
+            senderAvatarBase64 = if (isAnonymous) null else profile.avatarBase64,
             text = trimmed,
             roomId = roomId,
             replyToText = cleanReplyText,
@@ -1444,7 +1505,8 @@ class MeraSukoonViewModel(
                 rawText = trimmed,
                 messageId = messageId,
                 replyToText = cleanReplyText,
-                replyToSenderName = cleanReplySender
+                replyToSenderName = cleanReplySender,
+                isAnonymous = isAnonymous
             )
                 .onSuccess {
                     triggerRoomAutoClean(roomId)
@@ -1463,6 +1525,7 @@ class MeraSukoonViewModel(
         audioBase64: String,
         durationSec: Long,
         voiceEffectTag: String? = null,
+        isAnonymous: Boolean = false,
         onSent: () -> Unit = {}
     ) {
         val safeDuration = durationSec.coerceIn(1L, VOICE_MAX_SECONDS.toLong())
@@ -1477,10 +1540,10 @@ class MeraSukoonViewModel(
         val optimisticMsg = RoomMessage(
             id = messageId,
             senderId = currentUserId,
-            senderName = profile.nickname.ifBlank { "Dost" },
-            senderUniqueId = profile.uniqueId,
-            senderAvatarIndex = profile.avatarIndex,
-            senderAvatarBase64 = profile.avatarBase64,
+            senderName = if (isAnonymous) com.example.data.ANONYMOUS_ROOM_DISPLAY_NAME else profile.nickname.ifBlank { "Dost" },
+            senderUniqueId = if (isAnonymous) com.example.data.ANONYMOUS_ROOM_UNIQUE_ID else profile.uniqueId,
+            senderAvatarIndex = if (isAnonymous) 0L else profile.avatarIndex,
+            senderAvatarBase64 = if (isAnonymous) null else profile.avatarBase64,
             text = label,
             audioBase64 = audioBase64,
             durationSec = safeDuration,
@@ -1499,7 +1562,8 @@ class MeraSukoonViewModel(
                 rawText = label,
                 messageId = messageId,
                 audioBase64 = audioBase64,
-                durationSec = safeDuration
+                durationSec = safeDuration,
+                isAnonymous = isAnonymous
             ).onSuccess {
                 triggerRoomAutoClean(roomId)
             }.onFailure { err ->
@@ -1555,9 +1619,12 @@ class MeraSukoonViewModel(
 
     fun sendFollowRequest(targetProfile: UserPublicProfile, onDone: (String) -> Unit = {}) {
         val myProfile = effectiveProfile()
+        val pairId = repository.pairIdFor(currentUserId, targetProfile.userId)
         viewModelScope.launch {
             repository.sendChatRequest(myProfile, targetProfile)
                 .onSuccess { status ->
+                    _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                    themePrefs?.clearPairUnfollowed(currentUserId, pairId)
                     _statusBannerMessage.value = if (status == "ACCEPTED") {
                         "${targetProfile.nickname} ab aapke friend ban gaye hain! 🤝"
                     } else {
@@ -1572,9 +1639,13 @@ class MeraSukoonViewModel(
     }
 
     fun acceptFollowRequest(request: ChatRequest, onChatReady: (String) -> Unit = {}) {
+        val pairId = request.id.ifBlank { repository.pairIdFor(request.requesterId, request.receiverId) }
         viewModelScope.launch {
             repository.acceptChatRequest(request)
                 .onSuccess { chatId ->
+                    _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - chatId
+                    themePrefs?.clearPairUnfollowed(currentUserId, pairId)
                     _statusBannerMessage.value = "${request.requesterName} ki request accept ho gayi! Ab aap chat kar sakte hain."
                     onChatReady(chatId)
                 }
@@ -1592,30 +1663,73 @@ class MeraSukoonViewModel(
         }
     }
 
-    fun unfollowFriend(pairId: String, onDone: () -> Unit = {}) {
+    fun unfollowOnly(pairId: String, targetUserId: String, onDone: () -> Unit = {}) {
+        _unfollowedPairIds.value = _unfollowedPairIds.value + pairId
+        themePrefs?.markPairUnfollowed(currentUserId, pairId)
         viewModelScope.launch {
-            repository.unfollowOrRemoveFriend(pairId)
+            repository.unfollowOnly(pairId, targetUserId, effectiveProfile())
                 .onSuccess {
-                    _statusBannerMessage.value = "Unfollow / Remove ho gaya."
+                    _statusBannerMessage.value = "Unfollow ho gaya. Ab menu se Remove kar sakte hain."
                     onDone()
                 }
                 .onFailure { err ->
+                    _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                    themePrefs?.clearPairUnfollowed(currentUserId, pairId)
+                    _statusBannerMessage.value = err.localizedMessage ?: "Unfollow failed."
+                }
+        }
+    }
+
+    fun removeUnfollowedChat(pairId: String, onDone: () -> Unit = {}) {
+        _deletedPrivateChatIds.value = _deletedPrivateChatIds.value + pairId
+        val copy = _optimisticPrivateMessages.value.toMutableMap()
+        copy.remove(pairId)
+        _optimisticPrivateMessages.value = copy
+        viewModelScope.launch {
+            repository.unfollowOrRemoveFriend(pairId)
+                .onSuccess {
+                    _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                    themePrefs?.clearPairUnfollowed(currentUserId, pairId)
+                    _statusBannerMessage.value = "User ko chat list se remove kar diya gaya."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - pairId
+                    _statusBannerMessage.value = err.localizedMessage ?: "Remove failed."
+                }
+        }
+    }
+
+    fun unfollowFriend(pairId: String, onDone: () -> Unit = {}) {
+        _deletedPrivateChatIds.value = _deletedPrivateChatIds.value + pairId
+        viewModelScope.launch {
+            repository.unfollowOrRemoveFriend(pairId)
+                .onSuccess {
+                    _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                    themePrefs?.clearPairUnfollowed(currentUserId, pairId)
+                    _statusBannerMessage.value = "Unfollow ho gaya."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - pairId
                     _statusBannerMessage.value = err.localizedMessage ?: "Unfollow failed."
                 }
         }
     }
 
     fun deletePrivateConversation(chatId: String, onDone: () -> Unit = {}) {
+        _deletedPrivateChatIds.value = _deletedPrivateChatIds.value + chatId
+        val optCopy = _optimisticPrivateMessages.value.toMutableMap()
+        optCopy.remove(chatId)
+        _optimisticPrivateMessages.value = optCopy
         viewModelScope.launch {
             repository.deletePrivateConversation(chatId)
                 .onSuccess {
-                    val copy = _optimisticPrivateMessages.value.toMutableMap()
-                    copy.remove(chatId)
-                    _optimisticPrivateMessages.value = copy
                     _statusBannerMessage.value = "Poori conversation delete ho gayi."
                     onDone()
                 }
                 .onFailure { err ->
+                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - chatId
                     _statusBannerMessage.value = err.localizedMessage ?: "Conversation delete nahi ho saki."
                 }
         }
@@ -1640,11 +1754,17 @@ class MeraSukoonViewModel(
         onChatReady: (String) -> Unit
     ) {
         val (status, req) = connectionStateFor(friendProfile.userId)
+        val pairId = repository.pairIdFor(currentUserId, friendProfile.userId)
         if (status == ConnectionStatus.ACCEPTED) {
             val myProfile = effectiveProfile()
             viewModelScope.launch {
                 repository.createOrGetPrivateChat(myProfile, friendProfile)
-                    .onSuccess { chatId -> onChatReady(chatId) }
+                    .onSuccess { chatId ->
+                        _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - chatId
+                        _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                        themePrefs?.clearPairUnfollowed(currentUserId, pairId)
+                        onChatReady(chatId)
+                    }
                     .onFailure { err ->
                         _statusBannerMessage.value = err.localizedMessage ?: "Could not open chat."
                     }
@@ -1654,7 +1774,8 @@ class MeraSukoonViewModel(
         } else {
             sendFollowRequest(friendProfile) { resultStatus ->
                 if (resultStatus == "ACCEPTED") {
-                    onChatReady(repository.pairIdFor(currentUserId, friendProfile.userId))
+                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - pairId
+                    onChatReady(pairId)
                 }
             }
         }
@@ -2317,6 +2438,17 @@ class MeraSukoonViewModel(
             repository.blockUser(targetUserId)
                 .onSuccess { _statusBannerMessage.value = "User blocked. Their messages are now hidden." }
                 .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Block failed." }
+        }
+    }
+
+    fun unblockUser(targetUserId: String, userName: String = "") {
+        viewModelScope.launch {
+            repository.unblockUser(targetUserId)
+                .onSuccess {
+                    val label = userName.ifBlank { "User" }
+                    _statusBannerMessage.value = "$label ko unblock kar diya gaya hai."
+                }
+                .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Unblock failed." }
         }
     }
 
@@ -3296,6 +3428,45 @@ class MeraSukoonViewModel(
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Rating submit nahi ho saki."
                 }
+        }
+    }
+
+    fun setSukoonHideMyId(hidden: Boolean) {
+        _localSukoonHideMyId.value = hidden
+        themePrefs?.setSukoonHideMyId(hidden)
+        viewModelScope.launch {
+            repository.updateHideIdInSukoon(hidden)
+                .onSuccess {
+                    val isListener = (myPublicProfile.value as? UiState.Success)?.data?.listenerMode == true
+                    _statusBannerMessage.value = if (hidden) {
+                        if (isListener) {
+                            "🎭 Hide My ID ON: Users will see '$ANONYMOUS_LISTENER_SESSION_NAME'"
+                        } else {
+                            "🎭 Hide My ID ON: Listeners will see '$ANONYMOUS_USER_SESSION_NAME'"
+                        }
+                    } else {
+                        "👤 Show My ID ON: Real profile name & DP visible in Dil Se Sukoon"
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Privacy mode update failed."
+                }
+        }
+    }
+
+    fun pickSundayVipWinner(
+        allUsers: List<UserPublicProfile>,
+        onResult: (Result<UserPublicProfile>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.pickSundayFoundingVipWinner(allUsers)
+            result.onSuccess { winner ->
+                _statusBannerMessage.value =
+                    "🏆 Sunday VIP Winner chuna gaya: ${winner.publicDisplayName()} (VIP #${winner.vipNumber.coerceAtLeast(1L)})!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Winner select nahi ho saka."
+            }
+            onResult(result)
         }
     }
 

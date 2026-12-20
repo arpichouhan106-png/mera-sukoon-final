@@ -139,7 +139,13 @@ service cloud.firestore {
              (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120)) &&
              (!('liveMood' in data) || (data.liveMood is string && data.liveMood.size() <= 80)) &&
              (!('preferredAppLanguage' in data) || (data.preferredAppLanguage is string && data.preferredAppLanguage.size() <= 40)) &&
-             (!('blockedByOwner' in data) || (data.blockedByOwner is bool));
+             (!('blockedByOwner' in data) || (data.blockedByOwner is bool)) &&
+             (!('hideIdInSukoon' in data) || (data.hideIdInSukoon is bool)) &&
+             (!('isFoundingVip' in data) || (data.isFoundingVip is bool)) &&
+             (!('vipNumber' in data) || (data.vipNumber is int && data.vipNumber >= 0)) &&
+             (!('isSundayVipWinner' in data) || (data.isSundayVipWinner is bool)) &&
+             (!('sundayVipWinnerAtMs' in data) || (data.sundayVipWinnerAtMs is int && data.sundayVipWinnerAtMs >= 0)) &&
+             (!('sundayVipWeekKey' in data) || (data.sundayVipWeekKey is string && data.sundayVipWeekKey.size() <= 32));
     }
 
     function isValidUserPrivateInfo(data, uid) {
@@ -305,7 +311,7 @@ service cloud.firestore {
                           incoming().email.lower() == request.auth.token.email.lower())
                        ) &&
                        incoming().keys().hasAll(['userId', 'nickname', 'uniqueId', 'avatarIndex', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userId', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerRating', 'ratingSum', 'ratingCount', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'hideIdInSukoon', 'isFoundingVip', 'vipNumber', 'isSundayVipWinner', 'sundayVipWinnerAtMs', 'sundayVipWeekKey', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidUserPublicProfile(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -327,7 +333,7 @@ service cloud.firestore {
                               incoming().email.lower() == request.auth.token.email.lower())
                            ) &&
                            isValidUserPublicProfile(incoming(), userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'lastSeenAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'hideIdInSukoon', 'isFoundingVip', 'vipNumber', 'lastSeenAt', 'updatedAt'])
                          ) ||
                          (
                            !isOwnerOfProfile(userId) &&
@@ -344,10 +350,15 @@ service cloud.firestore {
                          ) ||
                          (
                            isAdmin() &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['blockedByOwner', 'listenerMode', 'listenerStatus', 'updatedAt']) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['blockedByOwner', 'listenerMode', 'listenerStatus', 'isFoundingVip', 'vipNumber', 'isSundayVipWinner', 'sundayVipWinnerAtMs', 'sundayVipWeekKey', 'updatedAt']) &&
                            (!('blockedByOwner' in incoming()) || incoming().blockedByOwner is bool) &&
                            (!('listenerMode' in incoming()) || incoming().listenerMode is bool) &&
                            (!('listenerStatus' in incoming()) || (incoming().listenerStatus is string && incoming().listenerStatus in ['ONLINE', 'BUSY'])) &&
+                           (!('isFoundingVip' in incoming()) || incoming().isFoundingVip is bool) &&
+                           (!('vipNumber' in incoming()) || (incoming().vipNumber is int && incoming().vipNumber >= 0)) &&
+                           (!('isSundayVipWinner' in incoming()) || incoming().isSundayVipWinner is bool) &&
+                           (!('sundayVipWinnerAtMs' in incoming()) || (incoming().sundayVipWinnerAtMs is int && incoming().sundayVipWinnerAtMs >= 0)) &&
+                           (!('sundayVipWeekKey' in incoming()) || (incoming().sundayVipWeekKey is string && incoming().sundayVipWeekKey.size() <= 32)) &&
                            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
                          )
                        );
@@ -637,6 +648,8 @@ service cloud.firestore {
              data.authorAvatarIndex is int && data.authorAvatarIndex >= 0 && data.authorAvatarIndex <= 6 &&
              (!('authorAvatarBase64' in data) || (data.authorAvatarBase64 is string && data.authorAvatarBase64.size() <= 360000)) &&
              (!('authorVipUntilMs' in data) || (data.authorVipUntilMs is int && data.authorVipUntilMs >= 0)) &&
+             (!('authorIsFoundingVip' in data) || (data.authorIsFoundingVip is bool)) &&
+             (!('authorIsSundayVipWinner' in data) || (data.authorIsSundayVipWinner is bool)) &&
              data.storyType in ['PHOTO', 'TEXT', 'VIDEO'] &&
              (data.storyType != 'PHOTO' || ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 750000)) &&
              (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 750000)) &&
@@ -696,7 +709,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'mentionedUserIds', 'mentionedUsernames', 'originalAuthorUsername', 'originalAuthorName', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'authorIsFoundingVip', 'authorIsSundayVipWinner', 'storyType', 'imageBase64', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'mentionedUserIds', 'mentionedUsernames', 'originalAuthorUsername', 'originalAuthorName', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&
@@ -844,7 +857,7 @@ service cloud.firestore {
                        isOwnerOfProfile(incoming().senderUid) &&
                        incoming().senderUid != userId &&
                        incoming().senderName is string && incoming().senderName.size() <= 60 &&
-                       incoming().type in ['STORY_LIKE', 'STORY_MENTION', 'FOLLOW_REQUEST', 'POST_LIKE', 'NEW_FOLLOWER', 'UNFOLLOWED'] &&
+                       incoming().type in ['STORY_LIKE', 'STORY_MENTION', 'FOLLOW_REQUEST', 'POST_LIKE', 'NEW_FOLLOWER', 'UNFOLLOWED', 'SUNDAY_VIP_WINNER'] &&
                        incoming().title is string && incoming().title.size() <= 100 &&
                        incoming().body is string && incoming().body.size() <= 300 &&
                        incoming().isRead == false &&

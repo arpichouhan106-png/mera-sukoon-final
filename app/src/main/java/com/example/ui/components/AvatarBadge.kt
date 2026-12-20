@@ -9,9 +9,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -22,6 +25,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,5 +174,84 @@ fun AvatarBadge(
                     .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
             )
         }
+    }
+}
+
+@Composable
+fun FoundingVipBadge(
+    vipNumber: Long = 0L,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val goldBrush = remember {
+        Brush.horizontalGradient(
+            colors = listOf(Color(0xFFFFE082), Color(0xFFFFB300), Color(0xFFFFCA28))
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(if (compact) 8.dp else 12.dp),
+        color = Color.Transparent,
+        shadowElevation = if (compact) 1.dp else 2.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
+            .background(goldBrush)
+            .border(
+                width = 0.8.dp,
+                color = Color(0xFFFF8F00),
+                shape = RoundedCornerShape(if (compact) 8.dp else 12.dp)
+            )
+            .testTag("founding_vip_badge")
+    ) {
+        Text(
+            text = if (compact && vipNumber in 1L..50L) "👑 VIP #$vipNumber" else "👑 Founding 50 VIP",
+            fontSize = if (compact) 9.sp else 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color(0xFF4E3400),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 6.dp else 9.dp,
+                vertical = if (compact) 2.dp else 4.dp
+            )
+        )
+    }
+}
+
+@Composable
+fun SundayVipWinnerBadge(
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val winnerBrush = remember {
+        Brush.horizontalGradient(
+            colors = listOf(Color(0xFFFFF8E1), Color(0xFFFFD54F), Color(0xFFFFE082))
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(if (compact) 8.dp else 12.dp),
+        color = Color.Transparent,
+        shadowElevation = if (compact) 1.dp else 2.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
+            .background(winnerBrush)
+            .border(
+                width = 1.dp,
+                color = Color(0xFFFFA000),
+                shape = RoundedCornerShape(if (compact) 8.dp else 12.dp)
+            )
+            .testTag("sunday_vip_winner_badge")
+    ) {
+        Text(
+            text = "🏆 Sunday VIP Winner",
+            fontSize = if (compact) 9.sp else 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color(0xFF5D3A00),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 6.dp else 9.dp,
+                vertical = if (compact) 2.dp else 4.dp
+            )
+        )
     }
 }
