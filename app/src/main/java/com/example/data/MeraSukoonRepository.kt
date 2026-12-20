@@ -6,6 +6,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -1261,23 +1262,33 @@ class MeraSukoonRepository(
         }
     }
 
+    private fun List<RoomMessage>.filterActiveRecentRoomMessages(nowMs: Long = System.currentTimeMillis()): List<RoomMessage> {
+        val cutoffMs = nowMs - GUPSHUP_MESSAGE_LIFETIME_MS
+        return filter { msg -> msg.effectiveCreatedAtMs(nowMs) >= cutoffMs }
+            .sortedBy { it.effectiveCreatedAtMs(nowMs) }
+            .takeLast(GUPSHUP_MESSAGE_MAX_COUNT)
+    }
+
     fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> {
         if (db == null) {
-            return guestRoomMessages.map { it[roomId].orEmpty() }
+            return guestRoomMessages.map { it[roomId].orEmpty().filterActiveRecentRoomMessages() }
         }
         return flow {
             val uid = requireUserId()
             val path = "rooms/$roomId/messages"
             val firestoreFlow = requireDb().collection("rooms").document(roomId).collection("messages")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .limitToLast(100)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(GUPSHUP_MESSAGE_MAX_COUNT.toLong())
                 .snapshots()
-                .map { snap -> snap.toObjects(RoomMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    snap.toObjects(RoomMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filterActiveRecentRoomMessages()
+                }
             if (isGuestMode) {
                 emitAll(
                     firestoreFlow.catch { err ->
                         Log.w(REPO_TAG, "Guest room stream fallback: ${err.message}")
-                        emitAll(guestRoomMessages.map { it[roomId].orEmpty() })
+                        emitAll(guestRoomMessages.map { it[roomId].orEmpty().filterActiveRecentRoomMessages() })
                     }
                 )
             } else {
@@ -1338,6 +1349,87 @@ class MeraSukoonRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun autoCleanRoomMessages(roomId: String): Int {
+        if (roomId.isBlank()) return 0
+        val nowMs = System.currentTimeMillis()
+        val cutoffMs = nowMs - GUPSHUP_MESSAGE_LIFETIME_MS
+        val cutoffTs = Timestamp(Date(cutoffMs))
+
+        val currentMap = guestRoomMessages.value.toMutableMap()
+        val localList = currentMap[roomId].orEmpty()
+        if (localList.isNotEmpty()) {
+            val prunedLocal = localList.filterActiveRecentRoomMessages(nowMs)
+            if (prunedLocal.size != localList.size) {
+                currentMap[roomId] = prunedLocal
+                guestRoomMessages.value = currentMap
+            }
+        }
+
+        val firestore = db ?: return 0
+        val currentUser = auth.currentUser
+        val isSignedInUser = currentUser != null
+        val isOwnerAdmin = currentUser?.email?.trim()?.equals(OWNER_EMAIL, ignoreCase = true) == true
+        val myUid = currentUser?.uid ?: guestId
+
+        return try {
+            val messagesRef = firestore.collection("rooms").document(roomId).collection("messages")
+            val toDelete = LinkedHashMap<String, DocumentReference>()
+
+            val expiredSnap = messagesRef
+                .whereLessThan("createdAt", cutoffTs)
+                .limit(150)
+                .get()
+                .await()
+
+            for (doc in expiredSnap.documents) {
+                val senderId = doc.getString("senderId").orEmpty()
+                val canDeleteExpired = isSignedInUser || senderId.startsWith("guest_")
+                if (canDeleteExpired) {
+                    toDelete[doc.id] = doc.reference
+                }
+            }
+
+            val recentSnap = messagesRef
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(200)
+                .get()
+                .await()
+
+            if (recentSnap.documents.size > GUPSHUP_MESSAGE_MAX_COUNT) {
+                recentSnap.documents.drop(GUPSHUP_MESSAGE_MAX_COUNT).forEach { doc ->
+                    val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: nowMs
+                    val senderId = doc.getString("senderId").orEmpty()
+                    val isExpired = createdMs <= cutoffMs
+                    val canDeleteOverflow = if (isExpired) {
+                        isSignedInUser || senderId.startsWith("guest_")
+                    } else {
+                        isOwnerAdmin ||
+                            (isSignedInUser && senderId == myUid) ||
+                            (!isSignedInUser && senderId.startsWith("guest_"))
+                    }
+                    if (canDeleteOverflow) {
+                        toDelete[doc.id] = doc.reference
+                    }
+                }
+            }
+
+            if (toDelete.isEmpty()) return 0
+            var deletedCount = 0
+            toDelete.values.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { ref -> batch.delete(ref) }
+                batch.commit().await()
+                deletedCount += chunk.size
+            }
+            deletedCount
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "autoCleanRoomMessages($roomId) skipped: ${e.message}")
+            0
         }
     }
 
@@ -1407,7 +1499,7 @@ class MeraSukoonRepository(
                 createdAt = Timestamp.now()
             )
             val currentMap = guestRoomMessages.value.toMutableMap()
-            currentMap[roomId] = currentMap[roomId].orEmpty() + newMsg
+            currentMap[roomId] = (currentMap[roomId].orEmpty() + newMsg).filterActiveRecentRoomMessages()
             guestRoomMessages.value = currentMap
         }
         if (db == null) {

@@ -12,6 +12,8 @@ import com.example.data.ConnectionStatus
 import com.example.data.DilKiBaatPost
 import com.example.data.FREE_DAILY_AI_LIMIT
 import com.example.data.FREE_DAILY_POST_LIMIT
+import com.example.data.GUPSHUP_MESSAGE_LIFETIME_MS
+import com.example.data.GUPSHUP_MESSAGE_MAX_COUNT
 import com.example.data.GlobalNotice
 import com.example.data.GuestSessionStore
 import com.example.data.HostChatMessage
@@ -641,15 +643,20 @@ class MeraSukoonViewModel(
             _activeRoomId,
             _optimisticRoomMessages
         ) { serverState, roomId, optimisticMap ->
-            val optimistic = if (roomId != null) optimisticMap[roomId].orEmpty() else emptyList()
+            val nowMs = System.currentTimeMillis()
+            val cutoffMs = nowMs - GUPSHUP_MESSAGE_LIFETIME_MS
+            val optimistic = if (roomId != null) {
+                optimisticMap[roomId].orEmpty().filter { it.effectiveCreatedAtMs(nowMs) >= cutoffMs }
+            } else emptyList()
             when (serverState) {
                 is UiState.Success -> {
-                    val serverIds = serverState.data.mapTo(HashSet()) { it.id }
+                    val serverActive = serverState.data.filter { it.effectiveCreatedAtMs(nowMs) >= cutoffMs }
+                    val serverIds = serverActive.mapTo(HashSet()) { it.id }
                     val pending = optimistic.filter { it.id !in serverIds }
-                    UiState.Success(serverState.data + pending)
+                    UiState.Success((serverActive + pending).takeLast(GUPSHUP_MESSAGE_MAX_COUNT))
                 }
                 else -> {
-                    if (optimistic.isNotEmpty()) UiState.Success(optimistic) else serverState
+                    if (optimistic.isNotEmpty()) UiState.Success(optimistic.takeLast(GUPSHUP_MESSAGE_MAX_COUNT)) else serverState
                 }
             }
         }.stateIn(
@@ -1125,6 +1132,26 @@ class MeraSukoonViewModel(
 
     fun setActiveRoom(roomId: String?) {
         _activeRoomId.value = roomId
+        if (!roomId.isNullOrBlank()) {
+            triggerRoomAutoClean(roomId)
+        }
+    }
+
+    private fun triggerRoomAutoClean(roomId: String) {
+        if (roomId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val cutoffMs = System.currentTimeMillis() - GUPSHUP_MESSAGE_LIFETIME_MS
+            val existingOpt = _optimisticRoomMessages.value[roomId].orEmpty()
+            val prunedOpt = existingOpt
+                .filter { it.effectiveCreatedAtMs() >= cutoffMs }
+                .takeLast(GUPSHUP_MESSAGE_MAX_COUNT)
+            if (prunedOpt.size != existingOpt.size) {
+                val copy = _optimisticRoomMessages.value.toMutableMap()
+                copy[roomId] = prunedOpt
+                _optimisticRoomMessages.value = copy
+            }
+            repository.autoCleanRoomMessages(roomId)
+        }
     }
 
     fun setActivePrivateChat(chatId: String?) {
@@ -1307,6 +1334,9 @@ class MeraSukoonViewModel(
                 replyToText = cleanReplyText,
                 replyToSenderName = cleanReplySender
             )
+                .onSuccess {
+                    triggerRoomAutoClean(roomId)
+                }
                 .onFailure { err ->
                     val updatedMap = _optimisticRoomMessages.value.toMutableMap()
                     updatedMap[roomId] = updatedMap[roomId].orEmpty().filter { it.id != messageId }
@@ -1358,7 +1388,9 @@ class MeraSukoonViewModel(
                 messageId = messageId,
                 audioBase64 = audioBase64,
                 durationSec = safeDuration
-            ).onFailure { err ->
+            ).onSuccess {
+                triggerRoomAutoClean(roomId)
+            }.onFailure { err ->
                 val updatedMap = _optimisticRoomMessages.value.toMutableMap()
                 updatedMap[roomId] = updatedMap[roomId].orEmpty().filter { it.id != messageId }
                 _optimisticRoomMessages.value = updatedMap

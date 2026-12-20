@@ -254,6 +254,60 @@ test("Public room messages allow valid rooms and reject spoofing or invalid room
   );
 });
 
+test("Public room auto-clean allows deleting expired (>24h) messages and DESC limit(100) query", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+
+  const recentTs = nowTs();
+  const expiredTs = new Date(Date.now() - 25 * 60 * 60 * 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminRoomRef = context.firestore().collection("rooms").doc("room_gupshup").collection("messages");
+    await adminRoomRef.doc("msg_recent_alice").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "Recent message",
+      roomId: "room_gupshup",
+      createdAt: recentTs,
+    });
+    await adminRoomRef.doc("msg_expired_alice").set({
+      senderId: ALICE_UID,
+      senderName: "AliceDost",
+      senderUniqueId: "#SUK4821",
+      senderAvatarIndex: 2,
+      text: "Old expired message",
+      roomId: "room_gupshup",
+      createdAt: expiredTs,
+    });
+  });
+
+  // Matches Kotlin repository query: orderBy("createdAt", DESCENDING).limit(100)
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_gupshup").collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get()
+  );
+
+  // Bob cannot delete Alice's recent (<24h) message
+  await assertFails(
+    bobDb.collection("rooms").doc("room_gupshup").collection("messages").doc("msg_recent_alice").delete()
+  );
+
+  // Bob CAN auto-clean Alice's expired (>24h) message
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_gupshup").collection("messages").doc("msg_expired_alice").delete()
+  );
+
+  // Owner CAN manually clear Alice's recent message anytime
+  await assertSucceeds(
+    ownerDb.collection("rooms").doc("room_gupshup").collection("messages").doc("msg_recent_alice").delete()
+  );
+});
+
 test("Private chats isolate participants and enforce query filters", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();

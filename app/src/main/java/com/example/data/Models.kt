@@ -17,6 +17,8 @@ const val OWNER_HOST_PIN = "2026"
 const val FREE_DAILY_AI_LIMIT = 5
 const val FREE_DAILY_POST_LIMIT = 2
 const val STORY_LIFETIME_MS = 24L * 60L * 60L * 1000L
+const val GUPSHUP_MESSAGE_LIFETIME_MS = 24L * 60L * 60L * 1000L
+const val GUPSHUP_MESSAGE_MAX_COUNT = 100
 const val VIP_FRAME_DURATION_MS = 24L * 60L * 60L * 1000L
 const val GOLD_POST_HIGHLIGHT_MS = 2L * 60L * 60L * 1000L
 const val VOICE_MAX_SECONDS = 25
@@ -264,7 +266,10 @@ data class RoomMessage(
     val replyToText: String = "",
     val replyToSenderName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun effectiveCreatedAtMs(fallbackMs: Long = System.currentTimeMillis()): Long =
+        createdAt?.toDate()?.time ?: fallbackMs
+}
 
 @Keep
 @IgnoreExtraProperties

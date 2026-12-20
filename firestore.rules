@@ -454,7 +454,11 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isValidRoomId(roomId) && isValidId(messageId) && (
                        (isSignedIn() && (isOwnerOfProfile(existing().senderId) || isAdmin())) ||
-                       (!isSignedIn() && isGuestId(existing().senderId))
+                       (!isSignedIn() && isGuestId(existing().senderId)) ||
+                       (isSignedIn() &&
+                        'createdAt' in existing() &&
+                        existing().createdAt is timestamp &&
+                        existing().createdAt <= request.time - duration.value(24, 'h'))
                      );
     }
 

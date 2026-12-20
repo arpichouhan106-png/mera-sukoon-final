@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.ConnectionStatus
+import com.example.data.GUPSHUP_MESSAGE_LIFETIME_MS
+import com.example.data.GUPSHUP_MESSAGE_MAX_COUNT
 import com.example.data.RoomMessage
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
@@ -102,6 +104,7 @@ fun ChatRoomScreen(
     var lastTypingAtMs by remember { mutableLongStateOf(0L) }
     var elapsedActiveRoomMs by remember { mutableLongStateOf(0L) }
     var isRoomResumed by remember { mutableStateOf(true) }
+    var currentWallTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -115,6 +118,13 @@ fun ChatRoomScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(isRoomResumed) {
+        while (isRoomResumed) {
+            currentWallTimeMs = System.currentTimeMillis()
+            delay(60_000L)
         }
     }
 
@@ -878,11 +888,14 @@ fun ChatRoomScreen(
                     }
                 }
                 is UiState.Success -> {
+                    val expiryCutoffMs = currentWallTimeMs - GUPSHUP_MESSAGE_LIFETIME_MS
                     val visibleMessages = state.data.filter { msg ->
+                        val msgTimeMs = msg.effectiveCreatedAtMs(currentWallTimeMs)
                         msg.id !in locallyDeletedIds &&
                             msg.senderId !in blockedIds &&
-                            (msg.createdAt?.toDate()?.time ?: System.currentTimeMillis()) >= clearedAfter
-                    }
+                            msgTimeMs >= clearedAfter &&
+                            msgTimeMs >= expiryCutoffMs
+                    }.takeLast(GUPSHUP_MESSAGE_MAX_COUNT)
 
                     val hasOtherOnline = visibleMessages.any { it.senderId != viewModel.currentUserId }
                     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
