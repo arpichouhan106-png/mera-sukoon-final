@@ -43,6 +43,7 @@ googleid = "1.1.1"
 playServicesAds = "23.6.0"
 playServicesAuth = "21.1.1"
 media3 = "1.6.1"
+mlkitFaceDetection = "16.1.7"
 
 
 [libraries]
@@ -105,6 +106,7 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 androidx-media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 androidx-media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+mlkit-face-detection = { group = "com.google.mlkit", name = "face-detection", version.ref = "mlkitFaceDetection" }
 
 
 [plugins]

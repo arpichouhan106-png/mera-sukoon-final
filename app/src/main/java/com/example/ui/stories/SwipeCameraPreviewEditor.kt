@@ -8,7 +8,6 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -39,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -66,7 +66,7 @@ import kotlin.math.roundToInt
 @OptIn(UnstableApi::class)
 @Composable
 fun SwipeCameraPreviewEditor(
-    mediaType: String, // "PHOTO" or "VIDEO"
+    mediaType: String,
     mediaUri: Uri,
     initialFilter: CameraLensFilter,
     initialMusic: StoryMusicSelection?,
@@ -99,6 +99,7 @@ fun SwipeCameraPreviewEditor(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var selectedCategory by remember { mutableStateOf(initialFilter.category) }
     var selectedFilter by remember { mutableStateOf(initialFilter) }
     var selectedMusic by remember { mutableStateOf(initialMusic) }
     var stickers by remember { mutableStateOf(initialStickers) }
@@ -200,7 +201,16 @@ fun SwipeCameraPreviewEditor(
         )
     }
 
-    fun toggleSticker(id: String, emoji: String, text: String, isArFace: Boolean, isPill: Boolean, x: Float, y: Float) {
+    fun toggleSticker(
+        id: String,
+        emoji: String,
+        text: String,
+        isArFace: Boolean,
+        isPill: Boolean,
+        x: Float,
+        y: Float,
+        scale: Float = 1f
+    ) {
         val existing = stickers.any { it.id == id }
         stickers = if (existing) {
             stickers.filterNot { it.id == id }
@@ -212,7 +222,8 @@ fun SwipeCameraPreviewEditor(
                 isArFace = isArFace,
                 isPill = isPill,
                 xNorm = x,
-                yNorm = y
+                yNorm = y,
+                scale = scale
             )
         }
     }
@@ -445,6 +456,9 @@ fun SwipeCameraPreviewEditor(
                 }
             }
 
+            // Desi Atmospheric Frame Overlay
+            DesiFilterFrameOverlay(filter = selectedFilter)
+
             // Draggable Stickers Layer (Time, Sukoon Mood, AR stickers)
             stickers.forEach { sticker ->
                 val centerX = sticker.xNorm * canvasW
@@ -456,6 +470,11 @@ fun SwipeCameraPreviewEditor(
                                 (centerX - with(density) { 48.dp.toPx() }).roundToInt(),
                                 (centerY - with(density) { 24.dp.toPx() }).roundToInt()
                             )
+                        }
+                        .graphicsLayer {
+                            scaleX = sticker.scale
+                            scaleY = sticker.scale
+                            rotationZ = sticker.rotationDeg
                         }
                         .pointerInput(sticker.id) {
                             detectDragGestures { change, dragAmount ->
@@ -483,10 +502,7 @@ fun SwipeCameraPreviewEditor(
                     contentAlignment = Alignment.Center
                 ) {
                     if (sticker.isArFace || !sticker.isPill) {
-                        Text(
-                            text = sticker.emoji,
-                            fontSize = 54.sp
-                        )
+                        Text(text = sticker.emoji, fontSize = 54.sp)
                     } else {
                         Surface(
                             shape = CircleShape,
@@ -534,7 +550,6 @@ fun SwipeCameraPreviewEditor(
                 )
             }
 
-            // Music Pill
             Surface(
                 shape = CircleShape,
                 color = if (selectedMusic != null) Color(0xFF008069).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.52f),
@@ -615,7 +630,7 @@ fun SwipeCameraPreviewEditor(
             }
         }
 
-        // Bottom Controls Dock (Stickers, Filters, Caption, Visibility + 3 One-Tap Actions)
+        // Bottom Controls Dock (Time/Mood stickers, 4 Category Tabs, 25+ Filter/AR Carousel, Visibility + 3 Actions)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -651,99 +666,152 @@ fun SwipeCameraPreviewEditor(
                 )
             }
 
-            // Draggable Stickers Quick Pills (Time, Sukoon Mood, AR Stickers)
+            // Category Chips (✨ Beauty, 🎬 Mood, 🐰 Cute AR, 🪔 Desi) + Time/Mood Stickers
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val hasTime = stickers.any { it.id == "time_sticker" }
-                val hasMood = stickers.any { it.id == "mood_sticker" }
-                FilterChip(
-                    selected = hasTime,
-                    onClick = {
-                        toggleSticker(
-                            id = "time_sticker",
-                            emoji = "🕒",
-                            text = "🕒 ${currentFormattedClockSticker()}",
-                            isArFace = false,
-                            isPill = true,
-                            x = 0.5f,
-                            y = 0.24f
-                        )
-                    },
-                    label = { Text("🕒 Time", fontSize = 12.sp) },
-                    modifier = Modifier.testTag("sticker_chip_time")
-                )
-                FilterChip(
-                    selected = hasMood,
-                    onClick = {
-                        toggleSticker(
-                            id = "mood_sticker",
-                            emoji = "✨",
-                            text = SUKOON_MOOD_STICKERS[sukoonMoodIdx],
-                            isArFace = false,
-                            isPill = true,
-                            x = 0.5f,
-                            y = 0.70f
-                        )
-                    },
-                    label = { Text("✨ Sukoon Mood", fontSize = 12.sp) },
-                    modifier = Modifier.testTag("sticker_chip_mood")
-                )
-                ArStickerPreset.entries.forEach { preset ->
-                    val active = stickers.any { it.id == preset.id }
-                    FilterChip(
-                        selected = active,
-                        onClick = {
-                            toggleSticker(
-                                id = preset.id,
-                                emoji = preset.emoji,
-                                text = preset.emoji,
-                                isArFace = true,
-                                isPill = false,
-                                x = preset.defaultX,
-                                y = preset.defaultY
-                            )
-                        },
-                        label = { Text("${preset.emoji} ${preset.label}", fontSize = 12.sp) },
-                        modifier = Modifier.testTag("sticker_chip_${preset.id}")
-                    )
-                }
-            }
-
-            // Lens Switcher in Preview
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CameraLensFilter.entries.forEach { lens ->
-                    val isSelected = selectedFilter == lens
+                CameraFilterCategory.entries.forEach { cat ->
+                    val isCat = selectedCategory == cat
                     Surface(
                         shape = CircleShape,
-                        color = if (isSelected) Color(0xFF008069) else Color.White.copy(alpha = 0.14f),
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.25f)
-                        ),
+                        color = if (isCat) Color(0xFF008069) else Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, if (isCat) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.22f)),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
-                            .clickable { selectedFilter = lens }
-                            .testTag("preview_filter_${lens.id}")
+                            .clickable { selectedCategory = cat }
+                            .testTag("preview_cat_${cat.id}")
                     ) {
                         Text(
-                            text = "${lens.badgeEmoji} ${lens.label}",
+                            text = cat.label,
                             color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            fontSize = 11.sp,
+                            fontWeight = if (isCat) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                         )
+                    }
+                }
+
+                val hasTime = stickers.any { it.id == "time_sticker" }
+                val hasMood = stickers.any { it.id == "mood_sticker" }
+                Surface(
+                    shape = CircleShape,
+                    color = if (hasTime) Color(0xFF2563EB) else Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable {
+                            toggleSticker(
+                                id = "time_sticker",
+                                emoji = "🕒",
+                                text = "🕒 ${currentFormattedClockSticker()}",
+                                isArFace = false,
+                                isPill = true,
+                                x = 0.5f,
+                                y = 0.24f
+                            )
+                        }
+                        .testTag("sticker_chip_time")
+                ) {
+                    Text("🕒 Time", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (hasMood) Color(0xFF2563EB) else Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable {
+                            toggleSticker(
+                                id = "mood_sticker",
+                                emoji = "✨",
+                                text = SUKOON_MOOD_STICKERS[sukoonMoodIdx],
+                                isArFace = false,
+                                isPill = true,
+                                x = 0.5f,
+                                y = 0.70f
+                            )
+                        }
+                        .testTag("sticker_chip_mood")
+                ) {
+                    Text("✨ Mood", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+            }
+
+            // Category-filtered Horizontal Lens / AR Sticker Carousel
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selectedCategory == CameraFilterCategory.CUTE_AR) {
+                    ArStickerPreset.entries.forEach { preset ->
+                        val active = stickers.any { it.id == preset.id }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) Color(0xFF008069) else Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(
+                                width = if (active) 1.5.dp else 1.dp,
+                                color = if (active) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable {
+                                    toggleSticker(
+                                        id = preset.id,
+                                        emoji = preset.emoji,
+                                        text = preset.emoji,
+                                        isArFace = true,
+                                        isPill = false,
+                                        x = preset.defaultX,
+                                        y = preset.defaultY,
+                                        scale = preset.defaultScale
+                                    )
+                                }
+                                .testTag("sticker_chip_${preset.id}")
+                        ) {
+                            Text(
+                                text = "${preset.emoji} ${preset.label}",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                } else {
+                    CameraLensFilter.forCategory(selectedCategory).forEach { lens ->
+                        val isSelected = selectedFilter == lens
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable { selectedFilter = lens }
+                                .testTag("preview_filter_${lens.id}")
+                        ) {
+                            Text(
+                                text = "${lens.badgeEmoji} ${lens.label}",
+                                color = if (isSelected) Color(0xFF0A1412) else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -872,7 +940,6 @@ fun SwipeCameraPreviewEditor(
         }
     }
 
-    // Friend Picker Dialog for "💬 Send to Friend"
     if (showFriendPickerDialog) {
         AlertDialog(
             onDismissRequest = { showFriendPickerDialog = false },
@@ -930,7 +997,6 @@ fun SwipeCameraPreviewEditor(
         )
     }
 
-    // @Mention Friends & Users Dialog
     if (showMentionDialog) {
         var mentionQuery by remember { mutableStateOf("") }
         var remoteUsers by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }

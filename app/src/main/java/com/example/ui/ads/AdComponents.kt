@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -54,107 +53,46 @@ fun BannerAdView(modifier: Modifier = Modifier) {
     var adLoaded by remember { mutableStateOf(false) }
     var adFailed by remember { mutableStateOf(false) }
 
-    Column(
+    if (adFailed) return
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("banner_ad_view")
+            .height(if (adLoaded) 60.dp else 0.dp)
+            .testTag("banner_ad_view"),
+        contentAlignment = Alignment.Center
     ) {
-        if (!adFailed) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (adLoaded) 60.dp else 0.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val widthDp = maxWidth.value.toInt().coerceAtLeast(320)
-                AndroidView(
-                    factory = { ctx ->
-                        AdView(ctx).apply {
-                            try {
-                                val adaptiveSize = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(ctx, widthDp)
-                                setAdSize(adaptiveSize)
-                                adUnitId = AdMobConfig.BANNER_AD_UNIT_ID
-                                adListener = object : AdListener() {
-                                    override fun onAdLoaded() {
-                                        adLoaded = true
-                                        adFailed = false
-                                    }
+        val widthDp = maxWidth.value.toInt().coerceAtLeast(320)
+        AndroidView(
+            factory = { ctx ->
+                AdView(ctx).apply {
+                    try {
+                        val adaptiveSize = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(ctx, widthDp)
+                        setAdSize(adaptiveSize)
+                        adUnitId = AdMobConfig.BANNER_AD_UNIT_ID
+                        adListener = object : AdListener() {
+                            override fun onAdLoaded() {
+                                adLoaded = true
+                                adFailed = false
+                            }
 
-                                    override fun onAdFailedToLoad(error: LoadAdError) {
-                                        adFailed = true
-                                    }
-                                }
-                                loadAd(AdRequest.Builder().build())
-                            } catch (t: Throwable) {
+                            override fun onAdFailedToLoad(error: LoadAdError) {
+                                adLoaded = false
                                 adFailed = true
                             }
                         }
-                    },
-                    onRelease = { adView ->
-                        runCatching { adView.destroy() }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        if (!adLoaded) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(10.dp),
-                tonalElevation = 1.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Campaign,
-                            contentDescription = "Ad",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "Sponsored · AdMob Banner",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Chai, Baatein aur Sukoon — Share with #SUK friends!",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = "AD",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            fontSize = 10.sp,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
+                        loadAd(AdRequest.Builder().build())
+                    } catch (_: Throwable) {
+                        adLoaded = false
+                        adFailed = true
                     }
                 }
-            }
-        }
+            },
+            onRelease = { adView ->
+                runCatching { adView.destroy() }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

@@ -15,7 +15,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -67,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,9 +91,13 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.PrivateChat
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 private const val MAX_CAMERA_VIDEO_MS = 30_000L
@@ -158,6 +166,7 @@ fun SwipeCameraScreen(
     }
 }
 
+@OptIn(ExperimentalGetImage::class)
 @Composable
 private fun SwipeCameraContent(
     remainingPostsToday: Int,
@@ -186,11 +195,17 @@ private fun SwipeCameraContent(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var capturedMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
+    var capturedStickersSnapshot by remember { mutableStateOf<List<CameraStickerOverlay>>(emptyList()) }
+
+    var selectedCategory by remember { mutableStateOf(CameraFilterCategory.BEAUTY) }
     var selectedFilter by remember { mutableStateOf(CameraLensFilter.IPHONE_TRUE_TONE) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
 
     var activeArStickers by remember { mutableStateOf<List<CameraStickerOverlay>>(emptyList()) }
+    val manuallyDraggedArIds = remember { mutableStateMapOf<String, Boolean>() }
+    var trackedFace by remember { mutableStateOf<TrackedFaceAnchors?>(null) }
+
     var isFrontCamera by remember { mutableStateOf(true) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
     var showScreenFlash by remember { mutableStateOf(false) }
@@ -232,6 +247,25 @@ private fun SwipeCameraContent(
         }
     }
 
+    // ML Kit Face Detector for Cute AR Stickers (lightweight fast mode)
+    val faceExecutor = remember { Executors.newSingleThreadExecutor() }
+    val faceDetector = remember {
+        val opts = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .build()
+        FaceDetection.getClient(opts)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { faceDetector.close() }
+            runCatching { faceExecutor.shutdown() }
+        }
+    }
+
+    val currentArActive by rememberUpdatedState(activeArStickers.isNotEmpty())
+    val currentFrontFacing by rememberUpdatedState(isFrontCamera)
+
     // Gallery Photo & Video Picker (Android Photo Picker - zero storage permissions)
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -239,11 +273,11 @@ private fun SwipeCameraContent(
         if (uri != null) {
             val mime = context.contentResolver.getType(uri).orEmpty()
             val mediaType = if (mime.startsWith("video/")) "VIDEO" else "PHOTO"
+            capturedStickersSnapshot = activeArStickers
             capturedMedia = mediaType to uri
         }
     }
 
-    // Lip-sync Music Controller while recording video
     val lipSyncPlayer = remember { StoryAudioPlayerController(context) }
     DisposableEffect(Unit) {
         onDispose { lipSyncPlayer.stop() }
@@ -279,7 +313,7 @@ private fun SwipeCameraContent(
             mediaUri = mediaPair.second,
             initialFilter = selectedFilter,
             initialMusic = selectedMusic,
-            initialStickers = activeArStickers,
+            initialStickers = capturedStickersSnapshot,
             remainingPostsToday = remainingPostsToday,
             acceptedChats = acceptedChats,
             currentUserId = currentUserId,
@@ -377,6 +411,38 @@ private fun SwipeCameraContent(
                         .build()
                     val vidCapture = VideoCapture.withOutput(recorder)
 
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build().apply {
+                            setAnalyzer(faceExecutor) { imageProxy ->
+                                val mediaImg = imageProxy.image
+                                if (mediaImg == null || !currentArActive) {
+                                    imageProxy.close()
+                                    return@setAnalyzer
+                                }
+                                val rotDeg = imageProxy.imageInfo.rotationDegrees
+                                val imgW = mediaImg.width
+                                val imgH = mediaImg.height
+                                val input = InputImage.fromMediaImage(mediaImg, rotDeg)
+                                faceDetector.process(input)
+                                    .addOnSuccessListener { faces ->
+                                        val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                                        trackedFace = primary?.let {
+                                            extractTrackedFaceAnchors(
+                                                face = it,
+                                                imageWidth = imgW,
+                                                imageHeight = imgH,
+                                                rotationDegrees = rotDeg,
+                                                isFrontCamera = currentFrontFacing
+                                            )
+                                        }
+                                    }
+                                    .addOnCompleteListener {
+                                        imageProxy.close()
+                                    }
+                            }
+                        }
+
                     cameraProvider.unbindAll()
                     try {
                         cameraProvider.bindToLifecycle(
@@ -384,18 +450,32 @@ private fun SwipeCameraContent(
                             selector,
                             preview,
                             imgCapture,
-                            vidCapture
+                            vidCapture,
+                            analysis
                         )
                         videoCaptureState.value = vidCapture
                     } catch (_: Exception) {
-                        cameraProvider.unbindAll()
-                        cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            selector,
-                            preview,
-                            imgCapture
-                        )
-                        videoCaptureState.value = null
+                        // Some devices restrict 4 simultaneous camera streams; fall back cleanly to 3 streams
+                        try {
+                            cameraProvider.unbindAll()
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                imgCapture,
+                                vidCapture
+                            )
+                            videoCaptureState.value = vidCapture
+                        } catch (_: Exception) {
+                            cameraProvider.unbindAll()
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                imgCapture
+                            )
+                            videoCaptureState.value = null
+                        }
                     }
                     imageCaptureState.value = imgCapture
                     cameraErrorText = null
@@ -422,6 +502,19 @@ private fun SwipeCameraContent(
         }
     }
 
+    fun resolvedStickersForCapture(): List<CameraStickerOverlay> {
+        val face = trackedFace
+        return activeArStickers.map { sticker ->
+            val preset = ArStickerPreset.entries.firstOrNull { it.id == sticker.id }
+            if (preset != null && face != null && manuallyDraggedArIds[sticker.id] != true) {
+                val (nx, ny, sc) = resolveStickerPositionWithFace(preset, face)
+                sticker.copy(xNorm = nx, yNorm = ny, scale = sc, rotationDeg = face.headTiltDeg)
+            } else {
+                sticker
+            }
+        }
+    }
+
     fun takePhotoCapture() {
         val capture = imageCaptureState.value
         if (capture == null) {
@@ -441,6 +534,7 @@ private fun SwipeCameraContent(
             showScreenFlash = true
         }
         capture.flashMode = flashMode
+        val frozenStickers = resolvedStickersForCapture()
         capture.takePicture(
             opts,
             ContextCompat.getMainExecutor(context),
@@ -452,6 +546,7 @@ private fun SwipeCameraContent(
                         "${context.packageName}.fileprovider",
                         photoFile
                     )
+                    capturedStickersSnapshot = frozenStickers
                     capturedMedia = "PHOTO" to uri
                 }
 
@@ -497,6 +592,7 @@ private fun SwipeCameraContent(
                                 videoFile
                             )
                         }
+                        capturedStickersSnapshot = resolvedStickersForCapture()
                         capturedMedia = "VIDEO" to outUri
                     } else {
                         runCatching { videoFile.delete() }
@@ -515,7 +611,6 @@ private fun SwipeCameraContent(
         }
     }
 
-    // Auto-stop recording at 30 seconds max
     LaunchedEffect(isRecordingVideo, recordingElapsedMs) {
         if (isRecordingVideo && recordingElapsedMs >= MAX_CAMERA_VIDEO_MS) {
             stopVideoRecordingCapture()
@@ -528,7 +623,7 @@ private fun SwipeCameraContent(
             .background(Color.Black)
             .testTag("swipe_camera_screen")
     ) {
-        // 1. Live CameraX Viewfinder (or Graceful Permission / Hardware Fallback)
+        // 1. Live CameraX Viewfinder
         if (hasCameraPermission && cameraErrorText == null) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -540,7 +635,6 @@ private fun SwipeCameraContent(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Optical lens tint & subtle natural contrast scrim (ensures visual feedback on API 24-30 too)
                 if (selectedFilter.previewOverlayAlpha > 0f) {
                     Box(
                         modifier = Modifier
@@ -552,21 +646,44 @@ private fun SwipeCameraContent(
                     )
                 }
 
-                // Live AR Face Overlay Stickers (draggable on viewfinder)
+                // Desi & Festive Atmospheric Frame Overlays
+                DesiFilterFrameOverlay(filter = selectedFilter)
+
+                // Live AR Face Overlay Stickers (ML Kit face-tracked + draggable)
                 activeArStickers.forEach { sticker ->
-                    val cx = sticker.xNorm * widthPx
-                    val cy = sticker.yNorm * heightPx
+                    val preset = ArStickerPreset.entries.firstOrNull { it.id == sticker.id }
+                    val isManuallyDragged = manuallyDraggedArIds[sticker.id] == true
+                    val (targetX, targetY, targetScale) = if (preset != null && trackedFace != null && !isManuallyDragged) {
+                        resolveStickerPositionWithFace(preset, trackedFace)
+                    } else {
+                        Triple(sticker.xNorm, sticker.yNorm, sticker.scale)
+                    }
+                    val targetTilt = if (!isManuallyDragged) (trackedFace?.headTiltDeg ?: 0f) else 0f
+
+                    val animX by animateFloatAsState(targetValue = targetX, animationSpec = tween(90), label = "ar_x_${sticker.id}")
+                    val animY by animateFloatAsState(targetValue = targetY, animationSpec = tween(90), label = "ar_y_${sticker.id}")
+                    val animScale by animateFloatAsState(targetValue = targetScale, animationSpec = tween(90), label = "ar_s_${sticker.id}")
+                    val animTilt by animateFloatAsState(targetValue = targetTilt, animationSpec = tween(90), label = "ar_r_${sticker.id}")
+
+                    val cx = animX * widthPx
+                    val cy = animY * heightPx
                     Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    (cx - with(density) { 34.dp.toPx() }).roundToInt(),
-                                    (cy - with(density) { 34.dp.toPx() }).roundToInt()
+                                    (cx - with(density) { 36.dp.toPx() }).roundToInt(),
+                                    (cy - with(density) { 36.dp.toPx() }).roundToInt()
                                 )
+                            }
+                            .graphicsLayer {
+                                scaleX = animScale
+                                scaleY = animScale
+                                rotationZ = animTilt
                             }
                             .pointerInput(sticker.id) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
+                                    manuallyDraggedArIds[sticker.id] = true
                                     activeArStickers = activeArStickers.map { item ->
                                         if (item.id == sticker.id) {
                                             item.copy(
@@ -782,72 +899,59 @@ private fun SwipeCameraContent(
             }
         }
 
-        // 3. Bottom Studio Controls: AR Stickers + Filter Carousel + Gallery + Tap/Hold Shutter
+        // 3. Bottom Studio Controls: 4 Category Chips + 25+ Filter/AR Lens Carousel + Gallery + Tap/Hold Shutter
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f), Color.Black.copy(alpha = 0.90f))
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.92f))
                     )
                 )
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp, top = 16.dp),
+                .padding(bottom = 14.dp, top = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Fun AR/Face Overlay Stickers quick toggle strip
+            // Compact Category Chips: ✨ Beauty | 🎬 Mood | 🐰 Cute AR | 🪔 Desi
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 14.dp)
+                    .testTag("camera_category_chips"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ArStickerPreset.entries.forEachIndexed { idx, preset ->
+                CameraFilterCategory.entries.forEachIndexed { idx, cat ->
                     if (idx > 0) Spacer(modifier = Modifier.width(8.dp))
-                    val active = activeArStickers.any { it.id == preset.id }
+                    val isCatSelected = selectedCategory == cat
                     Surface(
                         shape = CircleShape,
-                        color = if (active) Color(0xFF008069).copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.48f),
+                        color = if (isCatSelected) Color(0xFF008069) else Color.Black.copy(alpha = 0.50f),
                         border = BorderStroke(
-                            1.dp,
-                            if (active) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.28f)
+                            width = if (isCatSelected) 1.5.dp else 1.dp,
+                            color = if (isCatSelected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.28f)
                         ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
-                            .clickable {
-                                activeArStickers = if (active) {
-                                    activeArStickers.filterNot { it.id == preset.id }
-                                } else {
-                                    activeArStickers + CameraStickerOverlay(
-                                        id = preset.id,
-                                        emoji = preset.emoji,
-                                        text = preset.emoji,
-                                        isArFace = true,
-                                        isPill = false,
-                                        xNorm = preset.defaultX,
-                                        yNorm = preset.defaultY
-                                    )
-                                }
-                            }
-                            .testTag("camera_ar_pill_${preset.id}")
+                            .clickable { selectedCategory = cat }
+                            .testTag("camera_cat_${cat.id}")
                     ) {
                         Text(
-                            text = "${preset.emoji} ${preset.label}",
+                            text = cat.label,
                             color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            fontWeight = if (isCatSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
 
-            // Real-Time Filter Carousel (🍎 iPhone True-Tone HD default + Glow, Golden, Retro, B&W)
+            // Smooth Horizontal Lens & Face-Sticker Carousel (25+ lenses & stickers)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -857,41 +961,94 @@ private fun SwipeCameraContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CameraLensFilter.entries.forEach { lens ->
-                    val isSelected = selectedFilter == lens
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.50f),
-                        border = BorderStroke(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable { selectedFilter = lens }
-                            .testTag("camera_lens_${lens.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                if (selectedCategory == CameraFilterCategory.CUTE_AR) {
+                    ArStickerPreset.entries.forEach { preset ->
+                        val active = activeArStickers.any { it.id == preset.id }
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (active) Color.White else Color.Black.copy(alpha = 0.52f),
+                            border = BorderStroke(
+                                width = if (active) 2.dp else 1.dp,
+                                color = if (active) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(22.dp))
+                                .clickable {
+                                    manuallyDraggedArIds.remove(preset.id)
+                                    activeArStickers = if (active) {
+                                        activeArStickers.filterNot { it.id == preset.id }
+                                    } else {
+                                        val (nx, ny, sc) = resolveStickerPositionWithFace(preset, trackedFace)
+                                        activeArStickers + CameraStickerOverlay(
+                                            id = preset.id,
+                                            emoji = preset.emoji,
+                                            text = preset.emoji,
+                                            isArFace = true,
+                                            isPill = false,
+                                            xNorm = nx,
+                                            yNorm = ny,
+                                            scale = sc,
+                                            rotationDeg = trackedFace?.headTiltDeg ?: 0f
+                                        )
+                                    }
+                                }
+                                .testTag("camera_ar_pill_${preset.id}")
                         ) {
-                            Text(text = lens.badgeEmoji, fontSize = 15.sp)
-                            Text(
-                                text = lens.label,
-                                color = if (isSelected) Color(0xFF0A1412) else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                maxLines = 1
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(text = preset.emoji, fontSize = 15.sp)
+                                Text(
+                                    text = preset.label,
+                                    color = if (active) Color(0xFF0A1412) else Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    CameraLensFilter.forCategory(selectedCategory).forEach { lens ->
+                        val isSelected = selectedFilter == lens
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.52f),
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(22.dp))
+                                .clickable { selectedFilter = lens }
+                                .testTag("camera_lens_${lens.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(text = lens.badgeEmoji, fontSize = 15.sp)
+                                Text(
+                                    text = lens.label,
+                                    color = if (isSelected) Color(0xFF0A1412) else Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
 
+            val arCountLabel = if (activeArStickers.isNotEmpty()) "  •  ${activeArStickers.size} AR" else ""
             Text(
-                text = "Tap for Photo  •  Hold for Video  •  ${selectedFilter.fullTitle}",
+                text = "Tap Photo • Hold Video • ${selectedFilter.fullTitle}$arCountLabel",
                 color = Color.White.copy(alpha = 0.78f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -908,7 +1065,6 @@ private fun SwipeCameraContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Bottom-Left Gallery Picker Button
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -946,7 +1102,6 @@ private fun SwipeCameraContent(
                     )
                 }
 
-                // Center Snapchat-Style Tap/Hold Shutter Button
                 val shutterScale by animateFloatAsState(
                     targetValue = if (isRecordingVideo) 1.22f else 1f,
                     animationSpec = tween(180),
@@ -966,10 +1121,8 @@ private fun SwipeCameraContent(
                                     waitForUpOrCancellation()
                                 }
                                 if (liftedEarly != null) {
-                                    // Single tap -> Capture crisp photo
                                     takePhotoCapture()
                                 } else {
-                                    // Held >= 260ms -> Smooth Video Recording until release
                                     startVideoRecordingCapture()
                                     do {
                                         val event = awaitPointerEvent()
@@ -1000,11 +1153,14 @@ private fun SwipeCameraContent(
                             .size(if (isRecordingVideo) 46.dp else 66.dp)
                             .clip(if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape)
                             .background(if (isRecordingVideo) Color(0xFFFF3B30) else Color.White)
-                            .border(2.dp, Color.Black.copy(alpha = 0.15f), if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape)
+                            .border(
+                                2.dp,
+                                Color.Black.copy(alpha = 0.15f),
+                                if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape
+                            )
                     )
                 }
 
-                // Bottom-Right Quick Flip Camera
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier

@@ -16,7 +16,24 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.ColorMatrix as ComposeColorMatrix
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceLandmark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -27,66 +44,336 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+enum class CameraFilterCategory(
+    val id: String,
+    val label: String
+) {
+    BEAUTY("beauty", "✨ Beauty"),
+    MOOD("mood", "🎬 Mood"),
+    CUTE_AR("cute_ar", "🐰 Cute AR"),
+    DESI("desi", "🪔 Desi")
+}
+
 enum class CameraLensFilter(
     val id: String,
+    val category: CameraFilterCategory,
     val badgeEmoji: String,
     val label: String,
     val fullTitle: String,
     val previewOverlayColor: Long,
     val previewOverlayAlpha: Float
 ) {
+    // 1. Beauty & True-Tone (8)
     IPHONE_TRUE_TONE(
         id = "true_tone",
+        category = CameraFilterCategory.BEAUTY,
         badgeEmoji = "🍎",
-        label = "True-Tone",
+        label = "True-Tone HD",
         fullTitle = "🍎 iPhone True-Tone HD",
         previewOverlayColor = 0xFFFFF4E6L,
-        previewOverlayAlpha = 0.04f
+        previewOverlayAlpha = 0.03f
+    ),
+    KOREAN_GLASS_SKIN(
+        id = "korean_glass",
+        category = CameraFilterCategory.BEAUTY,
+        badgeEmoji = "✨",
+        label = "Korean Glass",
+        fullTitle = "✨ Korean Glass Skin",
+        previewOverlayColor = 0xFFF3E5F5L,
+        previewOverlayAlpha = 0.07f
+    ),
+    ROSE_PINK_GLOW(
+        id = "rose_pink",
+        category = CameraFilterCategory.BEAUTY,
+        badgeEmoji = "🌸",
+        label = "Rose Glow",
+        fullTitle = "🌸 Rose Pink Glow",
+        previewOverlayColor = 0xFFFFCDD2L,
+        previewOverlayAlpha = 0.10f
+    ),
+    PEACH_CREAM(
+        id = "peach_cream",
+        category = CameraFilterCategory.BEAUTY,
+        badgeEmoji = "🍑",
+        label = "Peach Cream",
+        fullTitle = "🍑 Peach & Cream",
+        previewOverlayColor = 0xFFFFCCBCL,
+        previewOverlayAlpha = 0.09f
+    ),
+    WARM_SUNLIGHT(
+        id = "warm_sunlight",
+        category = CameraFilterCategory.BEAUTY,
+        badgeEmoji = "☀️",
+        label = "Warm Sun",
+        fullTitle = "☀️ Warm Sunlight",
+        previewOverlayColor = 0xFFFFE082L,
+        previewOverlayAlpha = 0.10f
+    ),
+    DEWY_FRESH(
+        id = "dewy_fresh",
+        category = CameraFilterCategory.BEAUTY,
+        badgeEmoji = "💧",
+        label = "Dewy Fresh",
+        fullTitle = "💧 Dewy Fresh",
+        previewOverlayColor = 0xFFE0F7FAL,
+        previewOverlayAlpha = 0.08f
+    ),
+    SOFT_PORCELAIN(
+        id = "soft_porcelain",
+        category = CameraFilterCategory.BEAUTY,
+        badgeEmoji = "🌟",
+        label = "Porcelain",
+        fullTitle = "🌟 Soft Porcelain",
+        previewOverlayColor = 0xFFFFF8E1L,
+        previewOverlayAlpha = 0.07f
     ),
     NATURAL_GLOW(
         id = "natural_glow",
+        category = CameraFilterCategory.BEAUTY,
         badgeEmoji = "✨",
-        label = "Glow",
+        label = "Natural Glow",
         fullTitle = "✨ Natural Glow",
         previewOverlayColor = 0xFFFFE8F0L,
         previewOverlayAlpha = 0.08f
     ),
+
+    // 2. Mood & Cinematic (10)
+    BOLLYWOOD_CINEMA(
+        id = "bollywood_cinema",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "🎬",
+        label = "Bollywood",
+        fullTitle = "🎬 Bollywood Cinema",
+        previewOverlayColor = 0xFFFFB74DL,
+        previewOverlayAlpha = 0.10f
+    ),
     GOLDEN_HOUR(
         id = "golden_hour",
+        category = CameraFilterCategory.MOOD,
         badgeEmoji = "🌅",
-        label = "Golden",
+        label = "Golden Hour",
         fullTitle = "🌅 Golden Hour",
         previewOverlayColor = 0xFFFFA726L,
         previewOverlayAlpha = 0.14f
     ),
-    RETRO(
-        id = "retro",
+    MIDNIGHT_AESTHETIC(
+        id = "midnight",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "🌙",
+        label = "Midnight",
+        fullTitle = "🌙 Midnight Aesthetic",
+        previewOverlayColor = 0xFF1A237EL,
+        previewOverlayAlpha = 0.14f
+    ),
+    FRESH_EMERALD(
+        id = "fresh_emerald",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "🌿",
+        label = "Emerald",
+        fullTitle = "🌿 Fresh Emerald",
+        previewOverlayColor = 0xFF00897BL,
+        previewOverlayAlpha = 0.11f
+    ),
+    RETRO_90S_VINTAGE(
+        id = "retro_90s",
+        category = CameraFilterCategory.MOOD,
         badgeEmoji = "🎞️",
-        label = "Retro",
-        fullTitle = "🎞️ Retro",
+        label = "90s Vintage",
+        fullTitle = "🎞️ 90s Vintage",
         previewOverlayColor = 0xFFD7CCC8L,
         previewOverlayAlpha = 0.13f
     ),
     CLASSIC_BW(
         id = "classic_bw",
+        category = CameraFilterCategory.MOOD,
         badgeEmoji = "🖤",
-        label = "B&W",
+        label = "Classic B&W",
         fullTitle = "🖤 Classic B&W",
         previewOverlayColor = 0xFF000000L,
         previewOverlayAlpha = 0.05f
-    )
+    ),
+    SEPIA_NOSTALGIA(
+        id = "sepia",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "🤎",
+        label = "Sepia",
+        fullTitle = "🤎 Sepia Nostalgia",
+        previewOverlayColor = 0xFF8D6E63L,
+        previewOverlayAlpha = 0.15f
+    ),
+    NEON_CYBER(
+        id = "neon_cyber",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "💜",
+        label = "Neon Cyber",
+        fullTitle = "💜 Neon Cyber",
+        previewOverlayColor = 0xFFAA00FFL,
+        previewOverlayAlpha = 0.13f
+    ),
+    OCEAN_TEAL(
+        id = "ocean_teal",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "🌊",
+        label = "Ocean Teal",
+        fullTitle = "🌊 Ocean Teal",
+        previewOverlayColor = 0xFF00ACC1L,
+        previewOverlayAlpha = 0.12f
+    ),
+    SUNSET_CORAL(
+        id = "sunset_coral",
+        category = CameraFilterCategory.MOOD,
+        badgeEmoji = "🔥",
+        label = "Sunset Coral",
+        fullTitle = "🔥 Sunset Coral",
+        previewOverlayColor = 0xFFFF7043L,
+        previewOverlayAlpha = 0.13f
+    ),
+
+    // 3. Desi & Festive (4)
+    DIWALI_SPARKLE(
+        id = "diwali_sparkle",
+        category = CameraFilterCategory.DESI,
+        badgeEmoji = "🪔",
+        label = "Diwali Sparkle",
+        fullTitle = "🪔 Diwali Sparkle",
+        previewOverlayColor = 0xFFFFCA28L,
+        previewOverlayAlpha = 0.13f
+    ),
+    HOLI_COLORS(
+        id = "holi_colors",
+        category = CameraFilterCategory.DESI,
+        badgeEmoji = "🎨",
+        label = "Holi Colors",
+        fullTitle = "🎨 Holi Colors",
+        previewOverlayColor = 0xFFFF4081L,
+        previewOverlayAlpha = 0.10f
+    ),
+    DIL_SE_SUKOON(
+        id = "dil_se_sukoon",
+        category = CameraFilterCategory.DESI,
+        badgeEmoji = "❤️",
+        label = "Dil Se Sukoon",
+        fullTitle = "❤️ Dil Se Sukoon",
+        previewOverlayColor = 0xFFE91E63L,
+        previewOverlayAlpha = 0.09f
+    ),
+    MONSOON_RAIN(
+        id = "monsoon_rain",
+        category = CameraFilterCategory.DESI,
+        badgeEmoji = "🌧️",
+        label = "Monsoon Rain",
+        fullTitle = "🌧️ Monsoon Rain",
+        previewOverlayColor = 0xFF26A69AL,
+        previewOverlayAlpha = 0.13f
+    );
+
+    companion object {
+        fun forCategory(category: CameraFilterCategory): List<CameraLensFilter> =
+            entries.filter { it.category == category }
+    }
+}
+
+enum class ArFaceAnchor {
+    FOREHEAD,
+    EYES,
+    NOSE_CHEEKS,
+    CHEEKS_TOP,
+    AROUND_HEAD
 }
 
 enum class ArStickerPreset(
     val id: String,
     val emoji: String,
     val label: String,
+    val anchor: ArFaceAnchor,
     val defaultX: Float,
-    val defaultY: Float
+    val defaultY: Float,
+    val defaultScale: Float = 1f
 ) {
-    CROWN("ar_crown", "👑", "Crown", 0.5f, 0.25f),
-    HEART_EYES("ar_heart_eyes", "😍", "Heart Eyes", 0.5f, 0.37f),
-    COOL_GLASSES("ar_glasses", "🕶️", "Cool Glasses", 0.5f, 0.38f)
+    QUEEN_CROWN("ar_crown", "👑", "Queen Crown", ArFaceAnchor.FOREHEAD, 0.5f, 0.23f, 1.05f),
+    HEART_EYES("ar_heart_eyes", "😍", "Heart Eyes", ArFaceAnchor.EYES, 0.5f, 0.37f, 1.10f),
+    COOL_GLASSES("ar_glasses", "🕶️", "Cool Glasses", ArFaceAnchor.EYES, 0.5f, 0.37f, 1.25f),
+    BUNNY_EARS("ar_bunny", "🐰", "Bunny Ears", ArFaceAnchor.FOREHEAD, 0.5f, 0.20f, 1.15f),
+    KITTY_WHISKERS("ar_kitty", "🐱", "Kitty Whiskers", ArFaceAnchor.NOSE_CHEEKS, 0.5f, 0.48f, 1.10f),
+    GLOWING_BUTTERFLIES("ar_butterflies", "🦋", "Butterflies", ArFaceAnchor.AROUND_HEAD, 0.36f, 0.28f, 0.95f),
+    ANGEL_HALO("ar_halo", "😇", "Angel Halo", ArFaceAnchor.FOREHEAD, 0.5f, 0.19f, 1.05f),
+    FLOWER_CROWN("ar_flower_crown", "🌸", "Flower Crown", ArFaceAnchor.FOREHEAD, 0.5f, 0.23f, 1.05f),
+    SPARKLE_CHEEKS("ar_sparkle_cheeks", "✨", "Sparkle Cheeks", ArFaceAnchor.CHEEKS_TOP, 0.5f, 0.47f, 1.0f)
+}
+
+data class TrackedFaceAnchors(
+    val centerX: Float,
+    val foreheadY: Float,
+    val eyesX: Float,
+    val eyesY: Float,
+    val noseX: Float,
+    val noseY: Float,
+    val faceWidthNorm: Float,
+    val headTiltDeg: Float
+)
+
+fun extractTrackedFaceAnchors(
+    face: Face,
+    imageWidth: Int,
+    imageHeight: Int,
+    rotationDegrees: Int,
+    isFrontCamera: Boolean
+): TrackedFaceAnchors {
+    val rotated = rotationDegrees == 90 || rotationDegrees == 270
+    val uprightW = (if (rotated) imageHeight else imageWidth).toFloat().coerceAtLeast(1f)
+    val uprightH = (if (rotated) imageWidth else imageHeight).toFloat().coerceAtLeast(1f)
+
+    fun mapX(rawX: Float): Float {
+        val norm = (rawX / uprightW).coerceIn(0.05f, 0.95f)
+        return if (isFrontCamera) (1f - norm) else norm
+    }
+
+    fun mapY(rawY: Float): Float = (rawY / uprightH).coerceIn(0.05f, 0.95f)
+
+    val box = face.boundingBox
+    val centerX = mapX(box.exactCenterX())
+    val faceWidthNorm = (box.width().toFloat() / uprightW).coerceIn(0.18f, 0.80f)
+    val foreheadY = mapY(box.top - box.height() * 0.10f)
+
+    val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
+    val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+    val eyesX = if (leftEye != null && rightEye != null) {
+        mapX((leftEye.x + rightEye.x) / 2f)
+    } else centerX
+    val eyesY = if (leftEye != null && rightEye != null) {
+        mapY((leftEye.y + rightEye.y) / 2f)
+    } else mapY(box.top + box.height() * 0.37f)
+
+    val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
+    val noseX = if (nose != null) mapX(nose.x) else centerX
+    val noseY = if (nose != null) mapY(nose.y) else mapY(box.exactCenterY())
+
+    val tilt = if (isFrontCamera) -face.headEulerAngleZ else face.headEulerAngleZ
+    return TrackedFaceAnchors(
+        centerX = centerX,
+        foreheadY = foreheadY,
+        eyesX = eyesX,
+        eyesY = eyesY,
+        noseX = noseX,
+        noseY = noseY,
+        faceWidthNorm = faceWidthNorm,
+        headTiltDeg = tilt.coerceIn(-35f, 35f)
+    )
+}
+
+fun resolveStickerPositionWithFace(
+    preset: ArStickerPreset,
+    face: TrackedFaceAnchors?
+): Triple<Float, Float, Float> {
+    if (face == null) return Triple(preset.defaultX, preset.defaultY, preset.defaultScale)
+    val scale = (face.faceWidthNorm / 0.42f).coerceIn(0.75f, 1.45f) * preset.defaultScale
+    return when (preset.anchor) {
+        ArFaceAnchor.FOREHEAD -> Triple(face.centerX, face.foreheadY, scale)
+        ArFaceAnchor.EYES -> Triple(face.eyesX, face.eyesY, scale)
+        ArFaceAnchor.NOSE_CHEEKS -> Triple(face.noseX, face.noseY, scale)
+        ArFaceAnchor.CHEEKS_TOP -> Triple(face.noseX, (face.eyesY + face.noseY) / 2f + 0.03f, scale)
+        ArFaceAnchor.AROUND_HEAD -> Triple((face.centerX - 0.14f).coerceIn(0.12f, 0.88f), (face.foreheadY - 0.02f).coerceIn(0.12f, 0.85f), scale)
+    }
 }
 
 val SUKOON_MOOD_STICKERS = listOf(
@@ -104,102 +391,222 @@ data class CameraStickerOverlay(
     val isArFace: Boolean,
     val isPill: Boolean,
     val xNorm: Float,
-    val yNorm: Float
+    val yNorm: Float,
+    val scale: Float = 1f,
+    val rotationDeg: Float = 0f
 )
 
 fun currentFormattedClockSticker(): String {
     return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
 }
 
-fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
-    val matrix = ColorMatrix()
-    when (filter) {
-        CameraLensFilter.IPHONE_TRUE_TONE -> {
-            // Crisp natural reality: subtle warm skin balance + clean HDR contrast + clarity
-            val sat = ColorMatrix().apply { setSaturation(1.08f) }
-            val contrast = 1.07f
-            val shift = -8f
-            val tone = ColorMatrix(
-                floatArrayOf(
-                    contrast, 0f, 0f, 0f, shift + 4.5f,
-                    0f, contrast, 0f, 0f, shift + 1.5f,
-                    0f, 0f, contrast * 0.985f, 0f, shift - 3.5f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            matrix.postConcat(sat)
-            matrix.postConcat(tone)
-        }
-
-        CameraLensFilter.NATURAL_GLOW -> {
-            // Soft luminous skin glow with balanced warmth
-            val sat = ColorMatrix().apply { setSaturation(1.10f) }
-            val contrast = 0.98f
-            val bright = 12f
-            val glow = ColorMatrix(
-                floatArrayOf(
-                    contrast * 1.02f, 0f, 0f, 0f, bright + 6f,
-                    0f, contrast * 1.01f, 0f, 0f, bright + 3f,
-                    0f, 0f, contrast, 0f, bright - 1f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            matrix.postConcat(sat)
-            matrix.postConcat(glow)
-        }
-
-        CameraLensFilter.GOLDEN_HOUR -> {
-            // Warm sunset amber tint
-            val sat = ColorMatrix().apply { setSaturation(1.16f) }
-            val golden = ColorMatrix(
-                floatArrayOf(
-                    1.12f, 0.03f, 0f, 0f, 12f,
-                    0.02f, 1.02f, 0f, 0f, 4f,
-                    0f, 0f, 0.84f, 0f, -6f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            matrix.postConcat(sat)
-            matrix.postConcat(golden)
-        }
-
-        CameraLensFilter.RETRO -> {
-            // Classic analog film fade
-            val sat = ColorMatrix().apply { setSaturation(0.76f) }
-            val retro = ColorMatrix(
-                floatArrayOf(
-                    0.95f, 0.06f, 0.02f, 0f, 14f,
-                    0.02f, 0.93f, 0.03f, 0f, 11f,
-                    0f, 0.04f, 0.84f, 0f, 16f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            matrix.postConcat(sat)
-            matrix.postConcat(retro)
-        }
-
-        CameraLensFilter.CLASSIC_BW -> {
-            // Sharp high-clarity monochrome
-            val sat = ColorMatrix().apply { setSaturation(0f) }
-            val c = 1.18f
-            val t = -18f
-            val bw = ColorMatrix(
-                floatArrayOf(
-                    c, 0f, 0f, 0f, t,
-                    0f, c, 0f, 0f, t,
-                    0f, 0f, c, 0f, t,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            matrix.postConcat(sat)
-            matrix.postConcat(bw)
-        }
+private fun toneContrastMatrix(
+    saturation: Float,
+    contrast: Float,
+    rGain: Float = 1f,
+    gGain: Float = 1f,
+    bGain: Float = 1f,
+    rBias: Float = 0f,
+    gBias: Float = 0f,
+    bBias: Float = 0f
+): ColorMatrix {
+    val sat = ColorMatrix().apply { setSaturation(saturation) }
+    val baseShift = (1f - contrast) * 128f
+    val tone = ColorMatrix(
+        floatArrayOf(
+            contrast * rGain, 0f, 0f, 0f, baseShift + rBias,
+            0f, contrast * gGain, 0f, 0f, baseShift + gBias,
+            0f, 0f, contrast * bGain, 0f, baseShift + bBias,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    return ColorMatrix().apply {
+        postConcat(sat)
+        postConcat(tone)
     }
-    return matrix
+}
+
+fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
+    return when (filter) {
+        // Beauty & True-Tone (8)
+        CameraLensFilter.IPHONE_TRUE_TONE ->
+            toneContrastMatrix(1.08f, 1.07f, rGain = 1.01f, bGain = 0.985f, rBias = 4f, gBias = 1.5f, bBias = -3f)
+        CameraLensFilter.KOREAN_GLASS_SKIN ->
+            toneContrastMatrix(1.04f, 0.99f, rGain = 1.02f, gGain = 1.01f, bGain = 1.03f, rBias = 12f, gBias = 11f, bBias = 14f)
+        CameraLensFilter.ROSE_PINK_GLOW ->
+            toneContrastMatrix(1.09f, 1.01f, rGain = 1.06f, gGain = 0.98f, bGain = 1.03f, rBias = 10f, gBias = 2f, bBias = 6f)
+        CameraLensFilter.PEACH_CREAM ->
+            toneContrastMatrix(1.10f, 1.00f, rGain = 1.07f, gGain = 1.02f, bGain = 0.93f, rBias = 12f, gBias = 6f, bBias = -2f)
+        CameraLensFilter.WARM_SUNLIGHT ->
+            toneContrastMatrix(1.15f, 1.06f, rGain = 1.08f, gGain = 1.04f, bGain = 0.90f, rBias = 10f, gBias = 6f, bBias = -6f)
+        CameraLensFilter.DEWY_FRESH ->
+            toneContrastMatrix(1.07f, 1.04f, rGain = 0.97f, gGain = 1.02f, bGain = 1.06f, rBias = 4f, gBias = 7f, bBias = 10f)
+        CameraLensFilter.SOFT_PORCELAIN ->
+            toneContrastMatrix(0.96f, 0.97f, rGain = 1.01f, gGain = 1.01f, bGain = 1.01f, rBias = 11f, gBias = 10f, bBias = 11f)
+        CameraLensFilter.NATURAL_GLOW ->
+            toneContrastMatrix(1.10f, 0.98f, rGain = 1.02f, gGain = 1.01f, bGain = 1.00f, rBias = 16f, gBias = 13f, bBias = 9f)
+
+        // Mood & Cinematic (10)
+        CameraLensFilter.BOLLYWOOD_CINEMA ->
+            toneContrastMatrix(1.18f, 1.15f, rGain = 1.06f, gGain = 1.01f, bGain = 0.92f, rBias = 6f, gBias = 1f, bBias = -4f)
+        CameraLensFilter.GOLDEN_HOUR ->
+            toneContrastMatrix(1.16f, 1.05f, rGain = 1.12f, gGain = 1.02f, bGain = 0.84f, rBias = 12f, gBias = 4f, bBias = -6f)
+        CameraLensFilter.MIDNIGHT_AESTHETIC ->
+            toneContrastMatrix(0.92f, 1.14f, rGain = 0.88f, gGain = 0.94f, bGain = 1.12f, rBias = -8f, gBias = -4f, bBias = 12f)
+        CameraLensFilter.FRESH_EMERALD ->
+            toneContrastMatrix(1.12f, 1.06f, rGain = 0.90f, gGain = 1.08f, bGain = 1.00f, rBias = -4f, gBias = 8f, bBias = 3f)
+        CameraLensFilter.RETRO_90S_VINTAGE ->
+            toneContrastMatrix(0.76f, 0.92f, rGain = 1.02f, gGain = 0.99f, bGain = 0.88f, rBias = 14f, gBias = 11f, bBias = 14f)
+        CameraLensFilter.CLASSIC_BW ->
+            toneContrastMatrix(0f, 1.18f)
+        CameraLensFilter.SEPIA_NOSTALGIA -> {
+            val sat = ColorMatrix().apply { setSaturation(0f) }
+            val sepia = ColorMatrix(
+                floatArrayOf(
+                    1.12f, 0f, 0f, 0f, 16f,
+                    0f, 0.95f, 0f, 0f, 6f,
+                    0f, 0f, 0.72f, 0f, -10f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            ColorMatrix().apply {
+                postConcat(sat)
+                postConcat(sepia)
+            }
+        }
+        CameraLensFilter.NEON_CYBER ->
+            toneContrastMatrix(1.26f, 1.14f, rGain = 1.10f, gGain = 0.90f, bGain = 1.14f, rBias = 6f, gBias = -6f, bBias = 12f)
+        CameraLensFilter.OCEAN_TEAL ->
+            toneContrastMatrix(1.10f, 1.07f, rGain = 0.88f, gGain = 1.04f, bGain = 1.10f, rBias = -6f, gBias = 5f, bBias = 10f)
+        CameraLensFilter.SUNSET_CORAL ->
+            toneContrastMatrix(1.20f, 1.08f, rGain = 1.14f, gGain = 0.96f, bGain = 0.88f, rBias = 14f, gBias = 2f, bBias = -5f)
+
+        // Desi & Festive (4)
+        CameraLensFilter.DIWALI_SPARKLE ->
+            toneContrastMatrix(1.18f, 1.09f, rGain = 1.12f, gGain = 1.05f, bGain = 0.84f, rBias = 14f, gBias = 8f, bBias = -8f)
+        CameraLensFilter.HOLI_COLORS ->
+            toneContrastMatrix(1.36f, 1.08f, rGain = 1.04f, gGain = 1.02f, bGain = 1.04f, rBias = 4f, gBias = 2f, bBias = 4f)
+        CameraLensFilter.DIL_SE_SUKOON ->
+            toneContrastMatrix(1.14f, 1.04f, rGain = 1.08f, gGain = 0.98f, bGain = 1.00f, rBias = 10f, gBias = 2f, bBias = 4f)
+        CameraLensFilter.MONSOON_RAIN ->
+            toneContrastMatrix(0.88f, 1.10f, rGain = 0.90f, gGain = 1.02f, bGain = 1.09f, rBias = -4f, gBias = 4f, bBias = 12f)
+    }
 }
 
 fun buildComposeColorMatrix(filter: CameraLensFilter): ComposeColorMatrix {
     return ComposeColorMatrix(buildAndroidColorMatrix(filter).array)
+}
+
+@Composable
+fun DesiFilterFrameOverlay(
+    filter: CameraLensFilter,
+    modifier: Modifier = Modifier
+) {
+    if (filter.category != CameraFilterCategory.DESI) return
+
+    Box(modifier = modifier.fillMaxSize()) {
+        when (filter) {
+            CameraLensFilter.DIWALI_SPARKLE -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                        .border(
+                            width = 2.dp,
+                            brush = Brush.linearGradient(
+                                listOf(ComposeColor(0xFFFFD54F), ComposeColor(0xFFFF7043), ComposeColor(0xFFFFD54F))
+                            ),
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                )
+                Text("🪔", fontSize = 32.sp, modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp, top = 74.dp))
+                Text("✨", fontSize = 28.sp, modifier = Modifier.align(Alignment.TopEnd).padding(end = 18.dp, top = 74.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ComposeColor(0x993E2723),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 74.dp)
+                ) {
+                    Text(
+                        text = "✨ Shubh Deepavali ✨",
+                        color = ComposeColor(0xFFFFE082),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            CameraLensFilter.HOLI_COLORS -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                        .border(
+                            width = 2.5.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    ComposeColor(0xFFFF4081),
+                                    ComposeColor(0xFFFFD54F),
+                                    ComposeColor(0xFF00E5FF),
+                                    ComposeColor(0xFF69F0AE)
+                                )
+                            ),
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                )
+                Text("🎨", fontSize = 30.sp, modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp, top = 74.dp))
+                Text("🌈", fontSize = 30.sp, modifier = Modifier.align(Alignment.TopEnd).padding(end = 18.dp, top = 74.dp))
+            }
+
+            CameraLensFilter.DIL_SE_SUKOON -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                        .border(
+                            width = 1.5.dp,
+                            brush = Brush.linearGradient(
+                                listOf(ComposeColor(0xFF26A69A), ComposeColor(0xFFFF4081))
+                            ),
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ComposeColor(0x88004D40),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 74.dp)
+                ) {
+                    Text(
+                        text = "❤️ Dil Se Sukoon ✨",
+                        color = ComposeColor.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            CameraLensFilter.MONSOON_RAIN -> {
+                Text("🌧️", fontSize = 30.sp, modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp, top = 74.dp))
+                Text("☔", fontSize = 28.sp, modifier = Modifier.align(Alignment.TopEnd).padding(end = 18.dp, top = 74.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ComposeColor(0x880D2B36),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 74.dp)
+                ) {
+                    Text(
+                        text = "🌧️ Monsoon Chai & Sukoon",
+                        color = ComposeColor(0xFFB2EBF2),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            else -> Unit
+        }
+    }
 }
 
 suspend fun renderFilteredSnapBitmap(
@@ -228,10 +635,59 @@ fun applyFilterAndStickersToBitmap(
         runCatching { source.recycle() }
     }
 
+    if (filter.category == CameraFilterCategory.DESI) {
+        drawDesiFrameOverlayOnCanvas(canvas, out.width.toFloat(), out.height.toFloat(), filter)
+    }
     if (stickers.isNotEmpty()) {
         drawStickersOnCanvas(canvas, out.width.toFloat(), out.height.toFloat(), stickers)
     }
     return out
+}
+
+private fun drawDesiFrameOverlayOnCanvas(
+    canvas: Canvas,
+    width: Float,
+    height: Float,
+    filter: CameraLensFilter
+) {
+    val shortSide = min(width, height).coerceAtLeast(320f)
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = shortSide * 0.008f
+    }
+    val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = shortSide * 0.09f
+    }
+    val margin = shortSide * 0.03f
+    val rect = RectF(margin, margin, width - margin, height - margin)
+    val radius = shortSide * 0.05f
+
+    when (filter) {
+        CameraLensFilter.DIWALI_SPARKLE -> {
+            borderPaint.color = Color.argb(190, 255, 213, 79)
+            canvas.drawRoundRect(rect, radius, radius, borderPaint)
+            canvas.drawText("🪔", width * 0.14f, height * 0.12f, emojiPaint)
+            canvas.drawText("✨", width * 0.86f, height * 0.12f, emojiPaint)
+        }
+        CameraLensFilter.HOLI_COLORS -> {
+            borderPaint.color = Color.argb(190, 255, 64, 129)
+            canvas.drawRoundRect(rect, radius, radius, borderPaint)
+            canvas.drawText("🎨", width * 0.14f, height * 0.12f, emojiPaint)
+            canvas.drawText("🌈", width * 0.86f, height * 0.12f, emojiPaint)
+        }
+        CameraLensFilter.DIL_SE_SUKOON -> {
+            borderPaint.color = Color.argb(175, 38, 166, 154)
+            canvas.drawRoundRect(rect, radius, radius, borderPaint)
+            canvas.drawText("❤️", width * 0.14f, height * 0.12f, emojiPaint)
+            canvas.drawText("✨", width * 0.86f, height * 0.12f, emojiPaint)
+        }
+        CameraLensFilter.MONSOON_RAIN -> {
+            canvas.drawText("🌧️", width * 0.14f, height * 0.12f, emojiPaint)
+            canvas.drawText("☔", width * 0.86f, height * 0.12f, emojiPaint)
+        }
+        else -> Unit
+    }
 }
 
 private fun drawStickersOnCanvas(
@@ -259,8 +715,12 @@ private fun drawStickersOnCanvas(
     stickers.forEach { sticker ->
         val cx = (sticker.xNorm.coerceIn(0.08f, 0.92f)) * width
         val cy = (sticker.yNorm.coerceIn(0.08f, 0.92f)) * height
+        canvas.save()
+        if (kotlin.math.abs(sticker.rotationDeg) > 0.5f) {
+            canvas.rotate(sticker.rotationDeg, cx, cy)
+        }
         if (sticker.isArFace || !sticker.isPill) {
-            textPaint.textSize = shortSide * 0.145f
+            textPaint.textSize = shortSide * 0.15f * sticker.scale.coerceIn(0.6f, 1.8f)
             val yOffset = (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(sticker.emoji, cx, cy - yOffset, textPaint)
         } else {
@@ -279,6 +739,7 @@ private fun drawStickersOnCanvas(
             val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
             canvas.drawText(label, cx, baseline, textPaint)
         }
+        canvas.restore()
     }
 }
 
