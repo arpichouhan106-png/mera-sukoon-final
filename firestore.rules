@@ -461,7 +461,7 @@ service cloud.firestore {
     // 5. Persistent Private 1-to-1 Chats
     match /private_chats/{chatId} {
       allow get: if isSignedIn() && isValidId(chatId) && (resource == null || hasParticipantAccess(existing()));
-      allow list: if isSignedIn() && hasParticipantAccess(existing());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.get('participantIds', []) || request.auth.uid in resource.data.get('ownerUids', []) || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(chatId) &&
@@ -485,7 +485,7 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && hasParticipantAccess(existing());
-        allow list: if isSignedIn() && isValidId(chatId) && hasParticipantAccess(existing());
+        allow list: if isSignedIn() && isValidId(chatId) && (request.auth.uid in resource.data.get('participantIds', []) || request.auth.uid in resource.data.get('ownerUids', []) || isAdmin());
 
         allow create: if isSignedIn() &&
                          isValidId(chatId) &&
@@ -530,7 +530,7 @@ service cloud.firestore {
     // 5b. Instagram-Style Follow & Chat Requests
     match /chat_requests/{pairId} {
       allow get: if isSignedIn() && isValidId(pairId) && (resource == null || hasParticipantAccess(existing()));
-      allow list: if isSignedIn() && hasParticipantAccess(existing());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.get('participantIds', []) || request.auth.uid in resource.data.get('ownerUids', []) || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(pairId) &&
@@ -687,7 +687,7 @@ service cloud.firestore {
     // 8. 24-Hour Personal Stories (Full HD Photo, Video up to 30s, or Text/Shayari)
     match /stories/{storyId} {
       allow get: if isSignedIn() && isValidId(storyId) && canReadStoryData(existing());
-      allow list: if isSignedIn() && canReadStoryData(existing());
+      allow list: if isSignedIn() && canReadStoryData(resource.data);
 
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
@@ -854,7 +854,7 @@ service cloud.firestore {
     // 11. Creator & Listener Reward Claims (UPI Withdrawal)
     match /reward_claims/{claimId} {
       allow get: if isSignedIn() && isValidId(claimId) && (isOwnerOfProfile(existing().uid) || isAdmin());
-      allow list: if isSignedIn() && (isOwnerOfProfile(existing().uid) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(claimId) &&
