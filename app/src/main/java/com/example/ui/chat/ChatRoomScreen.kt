@@ -49,6 +49,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CommunityRulesDialog
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.profile.FullHdDpViewerDialog
+import com.example.ui.stories.MeraSukoonProCamera
 import kotlinx.coroutines.delay
 
 private const val GUPSHUP_PERIODIC_AD_INTERVAL_MS = 12 * 60 * 1000L // 12 minutes
@@ -73,6 +74,7 @@ fun ChatRoomScreen(
 
     val roomMessagesState by viewModel.activeRoomMessages.collectAsState()
     val privateInfoState by viewModel.myPrivateInfo.collectAsState()
+    val privateChatsState by viewModel.privateChats.collectAsState()
     val chatRequestsState by viewModel.chatRequests.collectAsState()
     val clearedTimestamps by viewModel.clearedTimestamps.collectAsState()
     val locallyDeletedIds by viewModel.locallyDeletedMessageIds.collectAsState()
@@ -96,6 +98,7 @@ fun ChatRoomScreen(
     var showGuestGoogleGate by remember { mutableStateOf(false) }
     var selectedVoiceEffect by remember { mutableStateOf(MagicVoiceEffect.NORMAL) }
     var showMagicVoicePicker by remember { mutableStateOf(false) }
+    var showProCamera by remember { mutableStateOf(false) }
     var lastTypingAtMs by remember { mutableLongStateOf(0L) }
     var elapsedActiveRoomMs by remember { mutableLongStateOf(0L) }
     var isRoomResumed by remember { mutableStateOf(true) }
@@ -502,6 +505,77 @@ fun ChatRoomScreen(
         )
     }
 
+    if (showProCamera) {
+        val acceptedChats = remember(privateChatsState, blockedIds, viewModel.currentUserId) {
+            (privateChatsState as? UiState.Success)?.data.orEmpty().filter { chat ->
+                val otherId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
+                otherId.isNotBlank() && otherId !in blockedIds
+            }
+        }
+        val availableFriends = remember(acceptedChats, viewModel.currentUserId) {
+            acceptedChats.map { chat ->
+                val isU1 = chat.user1Id == viewModel.currentUserId
+                val friendId = if (isU1) chat.user2Id else chat.user1Id
+                val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
+                val handle = (if (isU1) chat.user2UniqueId else chat.user1UniqueId).trim()
+                friendId to if (handle.isNotBlank()) "$friendName ($handle)" else friendName
+            }.distinctBy { it.first }
+        }
+        MeraSukoonProCamera(
+            remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
+            acceptedChats = acceptedChats,
+            currentUserId = viewModel.currentUserId,
+            availableFriends = availableFriends,
+            onSearchUsers = { q -> viewModel.searchMentionableUsers(q) },
+            onPostRichStory = { request, bypassQuota, onNeedAd, onDone ->
+                viewModel.postRichStory(
+                    storyType = request.storyType,
+                    imageBase64 = request.imageBase64,
+                    videoBase64 = request.videoBase64,
+                    videoChunks = request.videoChunks,
+                    videoDurationMs = request.videoDurationMs,
+                    musicTitle = request.musicTitle,
+                    musicArtist = request.musicArtist,
+                    musicCoverUrl = request.musicCoverUrl,
+                    musicUrl = request.musicUrl,
+                    musicAudioBase64 = request.musicAudioBase64,
+                    musicStartMs = request.musicStartMs,
+                    musicDurationMs = request.musicDurationMs,
+                    musicShowLyrics = request.musicShowLyrics,
+                    musicLyricsText = request.musicLyricsText,
+                    musicFontStyle = request.musicFontStyle,
+                    overlayText = request.overlayText,
+                    overlayTextColor = request.overlayTextColor,
+                    overlayTextFont = request.overlayTextFont,
+                    overlayTextX = request.overlayTextX,
+                    overlayTextY = request.overlayTextY,
+                    caption = request.caption,
+                    bgStyleIndex = request.bgStyleIndex,
+                    visibility = request.visibility,
+                    mentionedUserIds = request.mentionedUserIds,
+                    mentionedUsernames = request.mentionedUsernames,
+                    originalAuthorUsername = request.originalAuthorUsername,
+                    originalAuthorName = request.originalAuthorName,
+                    bypassDailyQuota = bypassQuota,
+                    onNeedRewardAd = onNeedAd,
+                    onPosted = onDone
+                )
+            },
+            onSendToFriend = { chat, thumbB64, cap, isVid, musicTitle, onRes ->
+                viewModel.sendDirectSnapToFriend(
+                    chat = chat,
+                    thumbnailBase64 = thumbB64,
+                    caption = cap,
+                    isVideo = isVid,
+                    musicTitle = musicTitle,
+                    onResult = onRes
+                )
+            },
+            onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+            onDismiss = { showProCamera = false }
+        )
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
@@ -711,7 +785,10 @@ fun ChatRoomScreen(
                         )
                         showMagicVoicePicker = false
                     },
-                    onShowMessage = { msg -> viewModel.showStatusBanner(msg) }
+                    onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+                    onOpenCamera = if (!viewModel.isGuestMode) {
+                        { showProCamera = true }
+                    } else null
                 )
             }
         }

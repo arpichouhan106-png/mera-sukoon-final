@@ -68,6 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -897,9 +900,19 @@ fun StoryMusicPickerSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val player = remember { StoryAudioPlayerController(context) }
+    val pickerLifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(Unit) {
-        onDispose { player.stop() }
+    DisposableEffect(pickerLifecycleOwner, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                player.stop()
+            }
+        }
+        pickerLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            pickerLifecycleOwner.lifecycle.removeObserver(observer)
+            player.stop()
+        }
     }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -1975,6 +1988,19 @@ fun InstagramFullTrimmerOverlay(
         }
     }
 
+    val trimmerLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(trimmerLifecycleOwner, audioController) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                isPlaying = false
+                audioController.stop()
+            }
+        }
+        trimmerLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            trimmerLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     DisposableEffect(target.id, target.streamUrl, target.localUri) {
         audioController.start(
             streamUrl = target.streamUrl,

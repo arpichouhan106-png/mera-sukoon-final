@@ -1,13 +1,10 @@
 package com.example.ui.stories
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
@@ -105,11 +102,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -191,17 +190,6 @@ fun groupStoriesByAuthor(
             .thenByDescending { it.hasUnseen }
             .thenByDescending { it.stories.lastOrNull()?.createdAtMs ?: 0L }
     )
-}
-
-private fun createTempCameraUri(context: Context, isVideo: Boolean = false): Uri? {
-    return try {
-        val dir = File(context.cacheDir, "story_captures").apply { mkdirs() }
-        val ext = if (isVideo) "mp4" else "jpg"
-        val file = File(dir, "story_${System.currentTimeMillis()}.$ext")
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    } catch (_: Exception) {
-        null
-    }
 }
 
 private fun formatRelativeTime(createdAtMs: Long): String {
@@ -503,405 +491,23 @@ fun StoryCreatorDialog(
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-
-    var storyMode by remember { mutableStateOf(initialEditorMedia?.first ?: "PHOTO") } // "PHOTO", "VIDEO"
-    var isPublishing by remember { mutableStateOf(false) }
-    var visibility by remember { mutableStateOf("EVERYONE") } // "EVERYONE" or "FOLLOWERS"
-
-    var pendingEditorMedia by remember(initialEditorMedia) { mutableStateOf<Pair<String, Uri>?>(initialEditorMedia) } // "PHOTO"/"VIDEO" to Uri
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraAction by remember { mutableStateOf("PHOTO") } // "PHOTO" or "VIDEO"
-    var pendingDirectPublishAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var showContent by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { showContent = true }
-
-    // 1. Photo Gallery Picker -> opens Full-Screen Story Editor (NEVER posts immediately)
-    val photoGalleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            pendingEditorMedia = "PHOTO" to uri
-        }
-    }
-
-    // 2. Video Gallery Picker -> opens Full-Screen Story Editor (NEVER posts immediately)
-    val videoGalleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            pendingEditorMedia = "VIDEO" to uri
-        }
-    }
-
-    // 3. Camera Photo Capture -> opens Full-Screen Story Editor
-    val cameraPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val capturedUri = pendingCameraUri
-        if (success && capturedUri != null) {
-            pendingEditorMedia = "PHOTO" to capturedUri
-        }
-    }
-
-    // 4. Camera Video Capture -> opens Full-Screen Story Editor
-    val cameraVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo()
-    ) { success ->
-        val capturedUri = pendingCameraUri
-        if (success && capturedUri != null) {
-            pendingEditorMedia = "VIDEO" to capturedUri
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val isVid = pendingCameraAction == "VIDEO"
-            val uri = createTempCameraUri(context, isVideo = isVid)
-            if (uri != null) {
-                pendingCameraUri = uri
-                if (isVid) cameraVideoLauncher.launch(uri) else cameraPhotoLauncher.launch(uri)
-            } else {
-                onShowMessage("Camera file tayyar nahi ho saki.")
-            }
-        } else {
-            onShowMessage("Camera permission zaroori hai photo ya video record karne ke liye.")
-        }
-    }
-
-    fun launchCamera(mode: String) {
-        pendingCameraAction = mode
-        val isVid = mode == "VIDEO"
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            val uri = createTempCameraUri(context, isVideo = isVid)
-            if (uri != null) {
-                pendingCameraUri = uri
-                if (isVid) cameraVideoLauncher.launch(uri) else cameraPhotoLauncher.launch(uri)
-            } else {
-                onShowMessage("Camera file tayyar nahi ho saki.")
-            }
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    fun executePublish(request: StoryPublishRequest, bypassQuota: Boolean) {
-        val invokePublish: (Boolean) -> Unit = { bypass ->
-            isPublishing = true
-            val onNeedAdCallback = {
-                isPublishing = false
-                pendingDirectPublishAction = {
-                    isPublishing = true
-                    if (onPostRichStory != null) {
-                        onPostRichStory(request, true, {}) {
-                            isPublishing = false
-                            pendingEditorMedia = null
-                            onDismiss()
-                        }
-                    } else if (request.storyType == "PHOTO" && !request.imageBase64.isNullOrBlank()) {
-                        onPostPhotoStory(request.imageBase64, request.caption, request.visibility, true, {}) {
-                            isPublishing = false
-                            pendingEditorMedia = null
-                            onDismiss()
-                        }
-                    } else {
-                        isPublishing = false
-                        pendingEditorMedia = null
-                        onDismiss()
-                    }
-                }
-            }
-            val onDoneCallback = {
-                isPublishing = false
-                pendingEditorMedia = null
-                onDismiss()
-            }
-
+    MeraSukoonProCamera(
+        remainingPostsToday = remainingPostsToday,
+        availableFriends = availableFriends,
+        initialEditorMedia = initialEditorMedia,
+        onSearchUsers = onSearchUsers,
+        onPostRichStory = { request, bypass, onNeedAd, onDone ->
             if (onPostRichStory != null) {
-                onPostRichStory(request, bypass, onNeedAdCallback, onDoneCallback)
+                onPostRichStory(request, bypass, onNeedAd, onDone)
             } else if (request.storyType == "PHOTO" && !request.imageBase64.isNullOrBlank()) {
-                onPostPhotoStory(request.imageBase64, request.caption, request.visibility, bypass, onNeedAdCallback, onDoneCallback)
+                onPostPhotoStory(request.imageBase64, request.caption, request.visibility, bypass, onNeedAd, onDone)
             } else {
-                onDoneCallback()
+                onDone()
             }
-        }
-
-        if (!bypassQuota && remainingPostsToday <= 0) {
-            // 3rd+ story: directly play Rewarded Video Ad with NO confirmation popup when tapping Share
-            pendingDirectPublishAction = { invokePublish(true) }
-        } else {
-            invokePublish(bypassQuota)
-        }
-    }
-
-    if (pendingDirectPublishAction != null) {
-        RewardedVideoAdDialog(
-            rewardTitle = "Publishing your Story ✨",
-            autoCompleteFallback = true,
-            onRewardEarned = {
-                val publishNow = pendingDirectPublishAction
-                pendingDirectPublishAction = null
-                publishNow?.invoke()
-            },
-            onDismiss = {
-                pendingDirectPublishAction = null
-            }
-        )
-    }
-
-    // Full-Screen Instagram-Style Story Editor for Photo & Video (opened immediately after picking)
-    val editorPair = pendingEditorMedia
-    if (editorPair != null) {
-        StoryEditorDialog(
-            initialMode = editorPair.first,
-            mediaUri = editorPair.second,
-            initialVisibility = visibility,
-            availableFriends = availableFriends,
-            onSearchUsers = onSearchUsers,
-            isPublishing = isPublishing,
-            onCancel = { pendingEditorMedia = null },
-            onShare = { publishRequest ->
-                executePublish(publishRequest, bypassQuota = false)
-            },
-            onError = { errMsg -> onShowMessage(errMsg) }
-        )
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val dialogView = LocalView.current
-        SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                window.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT
-                )
-            }
-        }
-        AnimatedVisibility(
-            visible = showContent,
-            enter = slideInHorizontally(
-                initialOffsetX = { -it / 2 },
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = 180))
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.background,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("story_creator_fullscreen")
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                // Full-Screen Header Bar
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Nayi Story Share Karein",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 10.dp)
-                        )
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("story_creator_close_button")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-
-                // 2 Mode Chips ONLY: Photo / Camera and Video (up to 30s)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    FilterChip(
-                        selected = storyMode == "PHOTO",
-                        onClick = { storyMode = "PHOTO" },
-                        label = { Text("📷 Photo / Camera", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
-                        modifier = Modifier.weight(1f).testTag("story_mode_photo_chip")
-                    )
-                    FilterChip(
-                        selected = storyMode == "VIDEO",
-                        onClick = { storyMode = "VIDEO" },
-                        label = { Text("🎥 Video", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
-                        modifier = Modifier.weight(1f).testTag("story_mode_video_chip")
-                    )
-                }
-
-                when (storyMode) {
-                    "VIDEO" -> {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "Video Story (5s to 30s Max) 🎥",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "30 seconds tak ki koi bhi video (5s, 10s, 20s, 30s) chunein ya record karein—Trim, Music 🎵 aur Text Editor ke saath!",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            videoGalleryLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f).testTag("story_video_gallery_button"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Pick Video")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { launchCamera("VIDEO") },
-                                        modifier = Modifier.weight(1f).testTag("story_video_camera_button"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Record")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    else -> {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "Full HD Photo / Camera Story ✨",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Photo select ya click karte hi Full-Screen Editor khulega jahan aap Zoom, Music 🎵 aur Text (Aa) add kar sakte hain.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            photoGalleryLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f).testTag("story_gallery_button"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Gallery")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { launchCamera("PHOTO") },
-                                        modifier = Modifier.weight(1f).testTag("story_camera_button"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Camera")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Story Visibility Pre-selection
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = visibility == "EVERYONE",
-                        onClick = { visibility = "EVERYONE" },
-                        leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Everyone") },
-                        modifier = Modifier.weight(1f).testTag("story_visibility_everyone")
-                    )
-                    FilterChip(
-                        selected = visibility == "FOLLOWERS",
-                        onClick = { visibility = "FOLLOWERS" },
-                        leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Followers Only") },
-                        modifier = Modifier.weight(1f).testTag("story_visibility_followers")
-                    )
-                }
-                }
-            }
-            }
-        }
-    }
+        },
+        onShowMessage = onShowMessage,
+        onDismiss = onDismiss
+    )
 }
 
 @Composable
@@ -1046,6 +652,20 @@ fun StoryViewerDialog(
 
     // Music Playback Controller (for streamed iTunes tracks + Phone Audio Clips)
     val audioPlayer = remember { StoryAudioPlayerController(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, audioPlayer, videoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                audioPlayer.stop()
+                videoPlayer?.playWhenReady = false
+                videoPlayer?.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val isSongReady by audioPlayer.isSongReady.collectAsState()
     val isSongBuffering by audioPlayer.isSongBuffering.collectAsState()
     val hasSongError by audioPlayer.hasSongError.collectAsState()

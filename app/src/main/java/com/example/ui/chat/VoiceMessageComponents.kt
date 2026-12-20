@@ -57,6 +57,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
@@ -701,7 +702,8 @@ fun VoiceChatInputBar(
     previewPitch: Float = 1.0f,
     previewSpeed: Float = 1.0f,
     voiceEffectLabel: String? = null,
-    magicVoiceAccessory: (@Composable () -> Unit)? = null
+    magicVoiceAccessory: (@Composable () -> Unit)? = null,
+    onOpenCamera: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -799,6 +801,23 @@ fun VoiceChatInputBar(
                             .onFocusChanged { isInputFocused = it.isFocused }
                             .testTag(inputTestTag)
                     )
+                }
+                if (onOpenCamera != null && enabled) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(
+                        onClick = onOpenCamera,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .testTag("chat_camera_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoCamera,
+                            contentDescription = "Open Pro Camera",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
                 }
                 if (showHeartbeatButton && enabled) {
                     Spacer(modifier = Modifier.width(6.dp))

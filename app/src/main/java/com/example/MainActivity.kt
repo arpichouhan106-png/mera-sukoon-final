@@ -908,11 +908,13 @@ private fun AuthenticatedApp(
                 isGuestMode = false,
                 followers = followers,
                 following = following,
+                acceptedChats = acceptedChats,
                 availableFriends = availableFriendsForStory,
                 remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
                 myDilKiBaatLikes = myDilKiBaatLikes,
                 estimatedRewardBalance = estimatedRewardBalance,
                 myRewardClaims = myRewardClaims,
+                onSearchUsers = { q -> viewModel.searchMentionableUsers(q) },
                 onSaveListenerSettings = { mode, status, topics, languages ->
                     viewModel.saveListenerSettings(mode, status, topics, languages)
                 },
@@ -980,6 +982,16 @@ private fun AuthenticatedApp(
                         bypassDailyQuota = bypassQuota,
                         onNeedRewardAd = onNeedAd,
                         onPosted = onDone
+                    )
+                },
+                onSendToFriend = { chat, thumbB64, caption, isVid, musicTitle, onRes ->
+                    viewModel.sendDirectSnapToFriend(
+                        chat = chat,
+                        thumbnailBase64 = thumbB64,
+                        caption = caption,
+                        isVideo = isVid,
+                        musicTitle = musicTitle,
+                        onResult = onRes
                     )
                 },
                 onUnlockExtraPostsReward = { viewModel.unlockExtraDailyPostsReward() },

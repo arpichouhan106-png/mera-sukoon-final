@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.LISTENER_LANGUAGE_OPTIONS
 import com.example.data.LISTENER_MOOD_TOPICS
+import com.example.data.PrivateChat
 import com.example.data.RewardClaim
 import com.example.data.SavedAccount
 import com.example.data.UserPublicProfile
@@ -81,7 +82,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.stories.GlowingAddStoryBadge
-import com.example.ui.stories.StoryCreatorDialog
+import com.example.ui.stories.MeraSukoonProCamera
 import com.example.ui.stories.StoryPublishRequest
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -97,11 +98,13 @@ fun ProfileSettingsScreen(
     isGuestMode: Boolean,
     followers: List<FollowConnectionItem>,
     following: List<FollowConnectionItem>,
+    acceptedChats: List<PrivateChat> = emptyList(),
     availableFriends: List<Pair<String, String>> = emptyList(),
     remainingPostsToday: Int = 2,
     myDilKiBaatLikes: Long = 0L,
     estimatedRewardBalance: Long = 0L,
     myRewardClaims: List<RewardClaim> = emptyList(),
+    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)? = null,
     onSaveListenerSettings: (listenerMode: Boolean, listenerStatus: String, listenerTopics: List<String>, listenerLanguages: List<String>) -> Unit = { _, _, _, _ -> },
     onSaveUpiId: (String) -> Unit = {},
     onWithdrawToUpi: (String) -> Unit = {},
@@ -132,6 +135,14 @@ fun ProfileSettingsScreen(
         onNeedAd: () -> Unit,
         onDone: () -> Unit
     ) -> Unit)? = null,
+    onSendToFriend: (
+        chat: PrivateChat,
+        thumbnailBase64: String,
+        caption: String,
+        isVideo: Boolean,
+        musicTitle: String?,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit = { _, _, _, _, _, onRes -> onRes(false, "Unavailable") },
     onUnlockExtraPostsReward: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -187,13 +198,23 @@ fun ProfileSettingsScreen(
     }
 
     if (showStoryCreator) {
-        StoryCreatorDialog(
+        MeraSukoonProCamera(
             remainingPostsToday = remainingPostsToday,
+            acceptedChats = acceptedChats,
+            currentUserId = currentUid,
             availableFriends = availableFriends,
-            onPostPhotoStory = onPostPhotoStory,
-            onPostTextStory = onPostTextStory,
-            onPostRichStory = onPostRichStory,
-            onUnlockExtraPostsReward = onUnlockExtraPostsReward,
+            onSearchUsers = onSearchUsers,
+            onPostRichStory = { request, bypassQuota, onNeedAd, onDone ->
+                val rich = onPostRichStory
+                if (rich != null) {
+                    rich(request, bypassQuota, onNeedAd, onDone)
+                } else if (request.storyType == "PHOTO" && !request.imageBase64.isNullOrBlank()) {
+                    onPostPhotoStory(request.imageBase64, request.caption, request.visibility, bypassQuota, onNeedAd, onDone)
+                } else {
+                    onDone()
+                }
+            },
+            onSendToFriend = onSendToFriend,
             onShowMessage = { msg ->
                 onShowMessage(msg)
                 scope.launch { snackbarHostState.showSnackbar(msg) }

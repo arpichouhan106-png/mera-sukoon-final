@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.CHAT_REACTION_EMOJIS
 import com.example.data.ChatWallpaperTheme
 import com.example.data.ConnectionStatus
+import com.example.data.PrivateChat
 import com.example.data.PrivateMessage
 import com.example.data.ThemePreferences
 import com.example.data.UiState
@@ -71,6 +72,7 @@ import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
+import com.example.ui.stories.MeraSukoonProCamera
 import kotlinx.coroutines.delay
 
 private sealed interface ChatTimelineRow {
@@ -154,6 +156,7 @@ fun PrivateChatScreen(
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showTouchTray by remember { mutableStateOf(false) }
     var showCustomTouchEmojiDialog by remember { mutableStateOf(false) }
+    var showProCamera by remember { mutableStateOf(false) }
     var selectedWallpaper by remember(chatId) { mutableStateOf(themePrefs.getChatWallpaper(chatId)) }
     var heartbeatPulseTrigger by remember { mutableIntStateOf(0) }
     var pulseEmoji by remember { mutableStateOf("💓") }
@@ -384,6 +387,72 @@ fun PrivateChatScreen(
                 themePrefs.setChatWallpaper(chatId, theme)
             },
             onDismiss = { showWallpaperDialog = false }
+        )
+    }
+
+    if (showProCamera) {
+        val directChatTarget = currentChat ?: PrivateChat(
+            id = chatId,
+            user1Id = viewModel.currentUserId,
+            user2Id = friendId,
+            user2Name = resolvedFriendDisplayName,
+            user2AvatarIndex = friendProfile?.avatarIndex ?: friendAvatarIndex,
+            user2UniqueId = friendUniqueId,
+            participantIds = listOf(viewModel.currentUserId, friendId).sorted()
+        )
+        MeraSukoonProCamera(
+            remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
+            acceptedChats = currentChats.ifEmpty { listOf(directChatTarget) },
+            currentUserId = viewModel.currentUserId,
+            availableFriends = listOf(friendId to resolvedFriendDisplayName),
+            targetFriendChat = directChatTarget,
+            onSearchUsers = { q -> viewModel.searchMentionableUsers(q) },
+            onPostRichStory = { request, bypassQuota, onNeedAd, onDone ->
+                viewModel.postRichStory(
+                    storyType = request.storyType,
+                    imageBase64 = request.imageBase64,
+                    videoBase64 = request.videoBase64,
+                    videoChunks = request.videoChunks,
+                    videoDurationMs = request.videoDurationMs,
+                    musicTitle = request.musicTitle,
+                    musicArtist = request.musicArtist,
+                    musicCoverUrl = request.musicCoverUrl,
+                    musicUrl = request.musicUrl,
+                    musicAudioBase64 = request.musicAudioBase64,
+                    musicStartMs = request.musicStartMs,
+                    musicDurationMs = request.musicDurationMs,
+                    musicShowLyrics = request.musicShowLyrics,
+                    musicLyricsText = request.musicLyricsText,
+                    musicFontStyle = request.musicFontStyle,
+                    overlayText = request.overlayText,
+                    overlayTextColor = request.overlayTextColor,
+                    overlayTextFont = request.overlayTextFont,
+                    overlayTextX = request.overlayTextX,
+                    overlayTextY = request.overlayTextY,
+                    caption = request.caption,
+                    bgStyleIndex = request.bgStyleIndex,
+                    visibility = request.visibility,
+                    mentionedUserIds = request.mentionedUserIds,
+                    mentionedUsernames = request.mentionedUsernames,
+                    originalAuthorUsername = request.originalAuthorUsername,
+                    originalAuthorName = request.originalAuthorName,
+                    bypassDailyQuota = bypassQuota,
+                    onNeedRewardAd = onNeedAd,
+                    onPosted = onDone
+                )
+            },
+            onSendToFriend = { chat, thumbB64, cap, isVid, musicTitle, onRes ->
+                viewModel.sendDirectSnapToFriend(
+                    chat = chat,
+                    thumbnailBase64 = thumbB64,
+                    caption = cap,
+                    isVideo = isVid,
+                    musicTitle = musicTitle,
+                    onResult = onRes
+                )
+            },
+            onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+            onDismiss = { showProCamera = false }
         )
     }
 
@@ -884,7 +953,8 @@ fun PrivateChatScreen(
                             viewModel.sendHeartbeatTouch(chatId, participants)
                         },
                         isTouchTrayOpen = showTouchTray,
-                        onOpenTouchTray = { showTouchTray = !showTouchTray }
+                        onOpenTouchTray = { showTouchTray = !showTouchTray },
+                        onOpenCamera = { showProCamera = true }
                     )
                 } else {
                     Surface(
