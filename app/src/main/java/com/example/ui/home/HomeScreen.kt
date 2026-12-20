@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.stories.StoriesBar
 import com.example.ui.stories.StoryCreatorDialog
 import com.example.ui.stories.StoryViewerDialog
+import com.example.ui.stories.SwipeCameraScreen
 import com.example.ui.stories.groupStoriesByAuthor
 import java.util.Locale
 
@@ -221,6 +222,7 @@ fun HomeScreen(
 
     val activeStoriesState by viewModel.activeStories.collectAsState()
     var showStoryCreator by remember { mutableStateOf(false) }
+    var showSwipeCamera by remember { mutableStateOf(false) }
     var pendingIncomingMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var viewerInitialGroupIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -323,6 +325,62 @@ fun HomeScreen(
         (fromChats + fromRequests)
             .filter { it.first.isNotBlank() && it.first != viewModel.currentUserId && it.first !in blockedIds }
             .distinctBy { it.first }
+    }
+
+    if (showSwipeCamera) {
+        SwipeCameraScreen(
+            remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
+            acceptedChats = acceptedChats,
+            currentUserId = viewModel.currentUserId,
+            availableFriends = availableMentionFriends,
+            onSearchUsers = { q -> viewModel.searchMentionableUsers(q) },
+            onPostRichStory = { request, bypassQuota, onNeedAd, onDone ->
+                viewModel.postRichStory(
+                    storyType = request.storyType,
+                    imageBase64 = request.imageBase64,
+                    videoBase64 = request.videoBase64,
+                    videoChunks = request.videoChunks,
+                    videoDurationMs = request.videoDurationMs,
+                    musicTitle = request.musicTitle,
+                    musicArtist = request.musicArtist,
+                    musicCoverUrl = request.musicCoverUrl,
+                    musicUrl = request.musicUrl,
+                    musicAudioBase64 = request.musicAudioBase64,
+                    musicStartMs = request.musicStartMs,
+                    musicDurationMs = request.musicDurationMs,
+                    musicShowLyrics = request.musicShowLyrics,
+                    musicLyricsText = request.musicLyricsText,
+                    musicFontStyle = request.musicFontStyle,
+                    overlayText = request.overlayText,
+                    overlayTextColor = request.overlayTextColor,
+                    overlayTextFont = request.overlayTextFont,
+                    overlayTextX = request.overlayTextX,
+                    overlayTextY = request.overlayTextY,
+                    caption = request.caption,
+                    bgStyleIndex = request.bgStyleIndex,
+                    visibility = request.visibility,
+                    mentionedUserIds = request.mentionedUserIds,
+                    mentionedUsernames = request.mentionedUsernames,
+                    originalAuthorUsername = request.originalAuthorUsername,
+                    originalAuthorName = request.originalAuthorName,
+                    bypassDailyQuota = bypassQuota,
+                    onNeedRewardAd = onNeedAd,
+                    onPosted = onDone
+                )
+            },
+            onSendToFriend = { chat, thumbB64, caption, isVid, musicTitle, onRes ->
+                viewModel.sendDirectSnapToFriend(
+                    chat = chat,
+                    thumbnailBase64 = thumbB64,
+                    caption = caption,
+                    isVideo = isVid,
+                    musicTitle = musicTitle,
+                    onResult = onRes
+                )
+            },
+            onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+            onDismiss = { showSwipeCamera = false }
+        )
     }
 
     if (showStoryCreator) {
@@ -1515,7 +1573,7 @@ fun HomeScreen(
                                 available: Offset,
                                 source: NestedScrollSource
                             ): Offset {
-                                if (source == NestedScrollSource.UserInput && !showStoryCreator) {
+                                if (source == NestedScrollSource.UserInput && !showStoryCreator && !showSwipeCamera) {
                                     if (available.x > 0f || storySwipeDragPx > 0f) {
                                         val next = (storySwipeDragPx + available.x).coerceIn(0f, 320f)
                                         if (next > 0f) {
@@ -1531,7 +1589,7 @@ fun HomeScreen(
                                 if (storySwipeDragPx > 0f) {
                                     if (storySwipeDragPx >= 110f || available.x > 700f) {
                                         storySwipeDragPx = 0f
-                                        showStoryCreator = true
+                                        showSwipeCamera = true
                                     } else {
                                         storySwipeDragPx = 0f
                                     }
@@ -1546,13 +1604,13 @@ fun HomeScreen(
                             .fillMaxSize()
                             .testTag("meri_chats_swipe_container")
                             .nestedScroll(storySwipeNestedScroll)
-                            .pointerInput(showStoryCreator) {
+                            .pointerInput(showStoryCreator, showSwipeCamera) {
                                 detectHorizontalDragGestures(
                                     onDragStart = {
                                         storySwipeDragPx = 0f
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
-                                        if (!showStoryCreator && (dragAmount > 0f || storySwipeDragPx > 0f)) {
+                                        if (!showStoryCreator && !showSwipeCamera && (dragAmount > 0f || storySwipeDragPx > 0f)) {
                                             val next = (storySwipeDragPx + dragAmount).coerceIn(0f, 320f)
                                             if (next > 0f) {
                                                 change.consume()
@@ -1563,7 +1621,7 @@ fun HomeScreen(
                                     onDragEnd = {
                                         if (storySwipeDragPx >= 110f) {
                                             storySwipeDragPx = 0f
-                                            showStoryCreator = true
+                                            showSwipeCamera = true
                                         } else {
                                             storySwipeDragPx = 0f
                                         }
@@ -1590,7 +1648,7 @@ fun HomeScreen(
                             StoriesBar(
                                 myProfile = myProfile,
                                 storyGroups = storyGroups,
-                                onAddStoryClick = { showStoryCreator = true },
+                                onAddStoryClick = { showSwipeCamera = true },
                                 onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },
                                 currentUserId = viewModel.currentUserId,
                                 onLoadMoreStories = { viewModel.loadMoreStories() }

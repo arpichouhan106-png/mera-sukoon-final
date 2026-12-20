@@ -2613,6 +2613,68 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun sendDirectSnapToFriend(
+        chat: PrivateChat,
+        thumbnailBase64: String,
+        caption: String,
+        isVideo: Boolean = false,
+        musicTitle: String? = null,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanThumb = thumbnailBase64.takeIf { it.isNotBlank() && it.length <= 160_000 }
+        if (cleanThumb == null) {
+            val msg = "Snap image compress nahi ho saki. Kripya dobara try karein."
+            _statusBannerMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val cleanCaption = caption.trim().take(200)
+        if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
+            val msg = "Kripya shisht bhasha ka upyog karein."
+            _statusBannerMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val myProfile = effectiveProfile()
+        val participantIds = listOf(chat.user1Id, chat.user2Id).filter { it.isNotBlank() }.distinct()
+        val friendName = if (chat.user1Id == currentUserId) chat.user2Name else chat.user1Name
+        val safeFriend = friendName.ifBlank { "Friend" }
+        val musicSuffix = musicTitle?.trim()?.takeIf { it.isNotBlank() }?.let { " • 🎵 $it" }.orEmpty()
+        val previewMeta = buildString {
+            append(if (isVideo) "🎥 Video Snap" else "📸 Snap")
+            if (cleanCaption.isNotEmpty()) append(": $cleanCaption")
+            append(musicSuffix)
+        }.take(240)
+        val messageText = if (cleanCaption.isNotEmpty()) {
+            cleanCaption
+        } else if (isVideo) {
+            "🎥 Sent a Video Snap$musicSuffix"
+        } else {
+            "📸 Sent a Snap$musicSuffix"
+        }.take(1000)
+
+        viewModelScope.launch {
+            repository.sendPrivateMessage(
+                chatId = chat.id,
+                participantIds = participantIds,
+                myProfile = myProfile,
+                rawText = messageText,
+                messageType = "story_reaction",
+                storyId = if (isVideo) "direct_snap_video" else "direct_snap",
+                storyPreviewCaption = previewMeta,
+                storyThumbnailBase64 = cleanThumb
+            ).onSuccess {
+                val okMsg = "$safeFriend ko Snap bhej diya gaya! 📸"
+                _statusBannerMessage.value = okMsg
+                onResult(true, okMsg)
+            }.onFailure { err ->
+                val failMsg = err.localizedMessage ?: "Snap send nahi ho saka."
+                _statusBannerMessage.value = failMsg
+                onResult(false, failMsg)
+            }
+        }
+    }
+
     fun postConfession(
         text: String,
         category: String,

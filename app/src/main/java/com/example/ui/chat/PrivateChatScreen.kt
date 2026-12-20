@@ -29,11 +29,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1359,69 +1363,161 @@ private fun PrivateMessageBubbleItem(
                             modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
                         )
                     } else if (isStoryReaction) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.testTag("story_reaction_bubble_${msg.id}")
-                        ) {
-                            Text(
-                                text = if (isMe) "You reacted to their story" else "Reacted to your story",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isMe) Color.White.copy(alpha = 0.82f) else incomingText.copy(alpha = 0.65f)
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isMe) Color.Black.copy(alpha = 0.18f)
-                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                    )
-                                    .padding(6.dp)
+                        val isDirectSnap = msg.storyId == "direct_snap" || msg.storyId == "direct_snap_video"
+                        val thumbBitmap = remember(msg.storyThumbnailBase64) {
+                            com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
+                        }
+                        var showFullSnapDialog by remember { mutableStateOf(false) }
+
+                        if (showFullSnapDialog && thumbBitmap != null) {
+                            Dialog(
+                                onDismissRequest = { showFullSnapDialog = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false)
                             ) {
-                                val thumbBitmap = remember(msg.storyThumbnailBase64) {
-                                    com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
-                                }
-                                if (thumbBitmap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black)
+                                        .clickable { showFullSnapDialog = false }
+                                ) {
                                     androidx.compose.foundation.Image(
                                         bitmap = thumbBitmap.asImageBitmap(),
-                                        contentDescription = "Story preview",
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        contentDescription = "Full Snap Preview",
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier
-                                            .size(width = 42.dp, height = 56.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .fillMaxSize()
+                                            .padding(16.dp)
                                     )
-                                } else {
-                                    Box(
+                                    IconButton(
+                                        onClick = { showFullSnapDialog = false },
                                         modifier = Modifier
-                                            .size(width = 38.dp, height = 48.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(Color(0xFF0E7C61), Color(0xFF3949AB))
-                                                )
-                                            ),
-                                        contentAlignment = Alignment.Center
+                                            .align(Alignment.TopEnd)
+                                            .statusBarsPadding()
+                                            .padding(12.dp)
                                     ) {
-                                        Text("✨", fontSize = 16.sp)
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Close snap",
+                                            tint = Color.White
+                                        )
+                                    }
+                                    if (msg.text.isNotBlank()) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .navigationBarsPadding()
+                                                .padding(20.dp)
+                                        ) {
+                                            Text(
+                                                text = msg.text,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                        }
+
+                        if (isDirectSnap && thumbBitmap != null) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.testTag("direct_snap_bubble_${msg.id}")
+                            ) {
                                 Text(
-                                    text = msg.storyPreviewCaption?.ifBlank { "Story" } ?: "Story",
+                                    text = if (msg.storyId == "direct_snap_video") "🎥 Video Snap" else "📸 Snap",
                                     fontSize = 11.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (isMe) Color.White.copy(alpha = 0.92f) else incomingText.copy(alpha = 0.85f),
-                                    modifier = Modifier.widthIn(max = 175.dp)
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isMe) Color.White.copy(alpha = 0.88f) else MaterialTheme.colorScheme.primary
+                                )
+                                androidx.compose.foundation.Image(
+                                    bitmap = thumbBitmap.asImageBitmap(),
+                                    contentDescription = "Snap photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 190.dp, height = 240.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { showFullSnapDialog = true }
+                                )
+                                if (msg.storyPreviewCaption?.isNotBlank() == true && !msg.storyPreviewCaption.startsWith("📸 Snap") && !msg.storyPreviewCaption.startsWith("🎥 Video Snap")) {
+                                    Text(
+                                        text = msg.storyPreviewCaption,
+                                        fontSize = 11.sp,
+                                        color = if (isMe) Color.White.copy(alpha = 0.85f) else incomingText.copy(alpha = 0.78f)
+                                    )
+                                }
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isMe) Color.White else incomingText
                                 )
                             }
-                            Text(
-                                text = msg.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isMe) Color.White else incomingText
-                            )
+                        } else {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.testTag("story_reaction_bubble_${msg.id}")
+                            ) {
+                                Text(
+                                    text = if (isMe) "You reacted to their story" else "Reacted to your story",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isMe) Color.White.copy(alpha = 0.82f) else incomingText.copy(alpha = 0.65f)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isMe) Color.Black.copy(alpha = 0.18f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                        )
+                                        .padding(6.dp)
+                                ) {
+                                    if (thumbBitmap != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = thumbBitmap.asImageBitmap(),
+                                            contentDescription = "Story preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(width = 42.dp, height = 56.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 38.dp, height = 48.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(Color(0xFF0E7C61), Color(0xFF3949AB))
+                                                    )
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("✨", fontSize = 16.sp)
+                                        }
+                                    }
+                                    Text(
+                                        text = msg.storyPreviewCaption?.ifBlank { "Story" } ?: "Story",
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isMe) Color.White.copy(alpha = 0.92f) else incomingText.copy(alpha = 0.85f),
+                                        modifier = Modifier.widthIn(max = 175.dp)
+                                    )
+                                }
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isMe) Color.White else incomingText
+                                )
+                            }
                         }
                     } else {
                         Text(

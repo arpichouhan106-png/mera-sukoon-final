@@ -1,0 +1,1043 @@
+package com.example.ui.stories
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.view.TextureView
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FlashAuto
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.PrivateChat
+import kotlinx.coroutines.delay
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private const val MAX_CAMERA_VIDEO_MS = 30_000L
+
+@Composable
+fun SwipeCameraScreen(
+    remainingPostsToday: Int,
+    acceptedChats: List<PrivateChat>,
+    currentUserId: String,
+    availableFriends: List<Pair<String, String>>,
+    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)? = null,
+    onPostRichStory: (
+        request: StoryPublishRequest,
+        bypassDailyQuota: Boolean,
+        onNeedAd: () -> Unit,
+        onDone: () -> Unit
+    ) -> Unit,
+    onSendToFriend: (
+        chat: PrivateChat,
+        thumbnailBase64: String,
+        caption: String,
+        isVideo: Boolean,
+        musicTitle: String?,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView as? DialogWindowProvider ?: dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                )
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
+
+        SwipeCameraContent(
+            remainingPostsToday = remainingPostsToday,
+            acceptedChats = acceptedChats,
+            currentUserId = currentUserId,
+            availableFriends = availableFriends,
+            onSearchUsers = onSearchUsers,
+            onPostRichStory = onPostRichStory,
+            onSendToFriend = onSendToFriend,
+            onShowMessage = onShowMessage,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+private fun SwipeCameraContent(
+    remainingPostsToday: Int,
+    acceptedChats: List<PrivateChat>,
+    currentUserId: String,
+    availableFriends: List<Pair<String, String>>,
+    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)?,
+    onPostRichStory: (
+        request: StoryPublishRequest,
+        bypassDailyQuota: Boolean,
+        onNeedAd: () -> Unit,
+        onDone: () -> Unit
+    ) -> Unit,
+    onSendToFriend: (
+        chat: PrivateChat,
+        thumbnailBase64: String,
+        caption: String,
+        isVideo: Boolean,
+        musicTitle: String?,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var capturedMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
+    var selectedFilter by remember { mutableStateOf(CameraLensFilter.IPHONE_TRUE_TONE) }
+    var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
+    var showMusicSheet by remember { mutableStateOf(false) }
+
+    var activeArStickers by remember { mutableStateOf<List<CameraStickerOverlay>>(emptyList()) }
+    var isFrontCamera by remember { mutableStateOf(true) }
+    var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var showScreenFlash by remember { mutableStateOf(false) }
+
+    var isRecordingVideo by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    var cameraErrorText by remember { mutableStateOf<String?>(null) }
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasCameraPermission = results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        hasAudioPermission = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    LaunchedEffect(Unit) {
+        prefetchDefaultItunesSongs()
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            )
+        }
+    }
+
+    // Gallery Photo & Video Picker (Android Photo Picker - zero storage permissions)
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            val mediaType = if (mime.startsWith("video/")) "VIDEO" else "PHOTO"
+            capturedMedia = mediaType to uri
+        }
+    }
+
+    // Lip-sync Music Controller while recording video
+    val lipSyncPlayer = remember { StoryAudioPlayerController(context) }
+    DisposableEffect(Unit) {
+        onDispose { lipSyncPlayer.stop() }
+    }
+
+    LaunchedEffect(isRecordingVideo) {
+        if (isRecordingVideo) {
+            recordingElapsedMs = 0L
+            val music = selectedMusic
+            if (music != null) {
+                lipSyncPlayer.start(
+                    streamUrl = music.streamUrl,
+                    audioBase64 = music.audioBase64,
+                    startMs = music.startMs,
+                    durationMs = music.durationMs.coerceIn(3_000L, 30_000L),
+                    synthPresetIndex = music.synthPresetIndex
+                )
+            }
+            while (isRecordingVideo && recordingElapsedMs < MAX_CAMERA_VIDEO_MS) {
+                delay(100L)
+                recordingElapsedMs += 100L
+            }
+        } else {
+            lipSyncPlayer.stop()
+            recordingElapsedMs = 0L
+        }
+    }
+
+    val mediaPair = capturedMedia
+    if (mediaPair != null) {
+        SwipeCameraPreviewEditor(
+            mediaType = mediaPair.first,
+            mediaUri = mediaPair.second,
+            initialFilter = selectedFilter,
+            initialMusic = selectedMusic,
+            initialStickers = activeArStickers,
+            remainingPostsToday = remainingPostsToday,
+            acceptedChats = acceptedChats,
+            currentUserId = currentUserId,
+            availableFriends = availableFriends,
+            onSearchUsers = onSearchUsers,
+            onPostRichStory = onPostRichStory,
+            onSendToFriend = onSendToFriend,
+            onShowMessage = onShowMessage,
+            onRetake = { capturedMedia = null },
+            onCloseAll = onDismiss
+        )
+        return
+    }
+
+    BackHandler { onDismiss() }
+
+    if (showMusicSheet) {
+        StoryMusicPickerSheet(
+            currentSelection = selectedMusic,
+            onSelectMusic = { chosen -> selectedMusic = chosen },
+            onDismiss = { showMusicSheet = false }
+        )
+    }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+    }
+
+    val imageCaptureState = remember { mutableStateOf<ImageCapture?>(null) }
+    val videoCaptureState = remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    val activeRecordingState = remember { mutableStateOf<Recording?>(null) }
+
+    // Apply real-time GPU RenderEffect filter on API 31+ to the TextureView inside PreviewView
+    LaunchedEffect(selectedFilter, hasCameraPermission) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val effect = AndroidRenderEffect.createColorFilterEffect(
+                ColorMatrixColorFilter(buildAndroidColorMatrix(selectedFilter))
+            )
+            val texture = (0 until previewView.childCount)
+                .map { previewView.getChildAt(it) }
+                .firstOrNull { it is TextureView }
+            (texture ?: previewView).setRenderEffect(effect)
+        }
+    }
+
+    DisposableEffect(hasCameraPermission, isFrontCamera, flashMode, lifecycleOwner) {
+        if (!hasCameraPermission) {
+            onDispose { }
+        } else {
+            val providerFuture = ProcessCameraProvider.getInstance(context)
+            var boundProvider: ProcessCameraProvider? = null
+            val executor = ContextCompat.getMainExecutor(context)
+
+            providerFuture.addListener({
+                try {
+                    val cameraProvider = providerFuture.get()
+                    boundProvider = cameraProvider
+
+                    val selector = if (isFrontCamera) {
+                        if (cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
+                            CameraSelector.DEFAULT_FRONT_CAMERA
+                        } else {
+                            CameraSelector.DEFAULT_BACK_CAMERA
+                        }
+                    } else {
+                        if (cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                            CameraSelector.DEFAULT_BACK_CAMERA
+                        } else {
+                            CameraSelector.DEFAULT_FRONT_CAMERA
+                        }
+                    }
+
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    val imgCapture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setFlashMode(flashMode)
+                        .build()
+
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(
+                            QualitySelector.from(
+                                Quality.HD,
+                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                            )
+                        )
+                        .build()
+                    val vidCapture = VideoCapture.withOutput(recorder)
+
+                    cameraProvider.unbindAll()
+                    try {
+                        cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            imgCapture,
+                            vidCapture
+                        )
+                        videoCaptureState.value = vidCapture
+                    } catch (_: Exception) {
+                        cameraProvider.unbindAll()
+                        cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            imgCapture
+                        )
+                        videoCaptureState.value = null
+                    }
+                    imageCaptureState.value = imgCapture
+                    cameraErrorText = null
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val effect = AndroidRenderEffect.createColorFilterEffect(
+                            ColorMatrixColorFilter(buildAndroidColorMatrix(selectedFilter))
+                        )
+                        val texture = (0 until previewView.childCount)
+                            .map { previewView.getChildAt(it) }
+                            .firstOrNull { it is TextureView }
+                        (texture ?: previewView).setRenderEffect(effect)
+                    }
+                } catch (_: Exception) {
+                    cameraErrorText = "Camera preview is device par unavailable hai — Gallery se photo ya video chunein!"
+                }
+            }, executor)
+
+            onDispose {
+                runCatching { activeRecordingState.value?.stop() }
+                activeRecordingState.value = null
+                runCatching { boundProvider?.unbindAll() }
+            }
+        }
+    }
+
+    fun takePhotoCapture() {
+        val capture = imageCaptureState.value
+        if (capture == null) {
+            onShowMessage("Camera ready nahi hai — Gallery button try karein.")
+            return
+        }
+        val dir = File(context.cacheDir, "story_captures").apply { mkdirs() }
+        val photoFile = File(dir, "snap_${System.currentTimeMillis()}.jpg")
+        val metadata = ImageCapture.Metadata().apply {
+            isReversedHorizontal = isFrontCamera
+        }
+        val opts = ImageCapture.OutputFileOptions.Builder(photoFile)
+            .setMetadata(metadata)
+            .build()
+
+        if (isFrontCamera && flashMode == ImageCapture.FLASH_MODE_ON) {
+            showScreenFlash = true
+        }
+        capture.flashMode = flashMode
+        capture.takePicture(
+            opts,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    showScreenFlash = false
+                    val uri = outputFileResults.savedUri ?: FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        photoFile
+                    )
+                    capturedMedia = "PHOTO" to uri
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    showScreenFlash = false
+                    onShowMessage("Photo capture nahi ho saki. Dobara try karein.")
+                }
+            }
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startVideoRecordingCapture() {
+        val vidCapture = videoCaptureState.value
+        if (vidCapture == null) {
+            onShowMessage("Video recording is device par supported nahi hai — Gallery se video chunein.")
+            return
+        }
+        val dir = File(context.cacheDir, "story_captures").apply { mkdirs() }
+        val videoFile = File(dir, "snap_vid_${System.currentTimeMillis()}.mp4")
+        val fileOutputOpts = FileOutputOptions.Builder(videoFile).build()
+
+        var pendingRecording = vidCapture.output.prepareRecording(context, fileOutputOpts)
+        if (hasAudioPermission) {
+            pendingRecording = pendingRecording.withAudioEnabled()
+        }
+        val started = pendingRecording.start(ContextCompat.getMainExecutor(context)) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> {
+                    isRecordingVideo = true
+                }
+
+                is VideoRecordEvent.Finalize -> {
+                    isRecordingVideo = false
+                    activeRecordingState.value = null
+                    if (!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED) {
+                        val outUri = if (event.outputResults.outputUri != Uri.EMPTY) {
+                            event.outputResults.outputUri
+                        } else {
+                            FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                videoFile
+                            )
+                        }
+                        capturedMedia = "VIDEO" to outUri
+                    } else {
+                        runCatching { videoFile.delete() }
+                        onShowMessage("Video record nahi ho saki. Thodi lambi hold karke try karein.")
+                    }
+                }
+            }
+        }
+        activeRecordingState.value = started
+        isRecordingVideo = true
+    }
+
+    fun stopVideoRecordingCapture() {
+        if (isRecordingVideo || activeRecordingState.value != null) {
+            runCatching { activeRecordingState.value?.stop() }
+        }
+    }
+
+    // Auto-stop recording at 30 seconds max
+    LaunchedEffect(isRecordingVideo, recordingElapsedMs) {
+        if (isRecordingVideo && recordingElapsedMs >= MAX_CAMERA_VIDEO_MS) {
+            stopVideoRecordingCapture()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .testTag("swipe_camera_screen")
+    ) {
+        // 1. Live CameraX Viewfinder (or Graceful Permission / Hardware Fallback)
+        if (hasCameraPermission && cameraErrorText == null) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                val density = LocalDensity.current
+
+                AndroidView(
+                    factory = { previewView },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Optical lens tint & subtle natural contrast scrim (ensures visual feedback on API 24-30 too)
+                if (selectedFilter.previewOverlayAlpha > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Color(selectedFilter.previewOverlayColor)
+                                    .copy(alpha = selectedFilter.previewOverlayAlpha)
+                            )
+                    )
+                }
+
+                // Live AR Face Overlay Stickers (draggable on viewfinder)
+                activeArStickers.forEach { sticker ->
+                    val cx = sticker.xNorm * widthPx
+                    val cy = sticker.yNorm * heightPx
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (cx - with(density) { 34.dp.toPx() }).roundToInt(),
+                                    (cy - with(density) { 34.dp.toPx() }).roundToInt()
+                                )
+                            }
+                            .pointerInput(sticker.id) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    activeArStickers = activeArStickers.map { item ->
+                                        if (item.id == sticker.id) {
+                                            item.copy(
+                                                xNorm = (item.xNorm + dragAmount.x / widthPx).coerceIn(0.10f, 0.90f),
+                                                yNorm = (item.yNorm + dragAmount.y / heightPx).coerceIn(0.15f, 0.80f)
+                                            )
+                                        } else item
+                                    }
+                                }
+                            }
+                            .testTag("camera_ar_overlay_${sticker.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = sticker.emoji, fontSize = 58.sp)
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Videocam,
+                    contentDescription = null,
+                    tint = Color(0xFF26A69A),
+                    modifier = Modifier.size(56.dp)
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = cameraErrorText ?: "Snapchat-style Camera kholne ke liye Camera permission dein",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!hasCameraPermission) {
+                        Button(
+                            onClick = {
+                                permissionLauncher.launch(
+                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069))
+                        ) {
+                            Text("Allow Camera")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open Gallery")
+                    }
+                }
+            }
+        }
+
+        // Front-Camera Screen Flash Overlay
+        AnimatedVisibility(
+            visible = showScreenFlash,
+            enter = fadeIn(tween(60)),
+            exit = fadeOut(tween(180))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = 0.85f))
+            )
+        }
+
+        // 2. Top Controls: Close | 🎵 Add Music Pill | Flash + Flip Camera
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
+                    )
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = {
+                    if (isRecordingVideo) stopVideoRecordingCapture()
+                    onDismiss()
+                },
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    .testTag("camera_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close camera",
+                    tint = Color.White
+                )
+            }
+
+            if (isRecordingVideo) {
+                val sec = (recordingElapsedMs / 1000L).toInt()
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFFD32F2F),
+                    modifier = Modifier.testTag("camera_recording_timer")
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "● 00:%02d / 00:30", sec),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    shape = CircleShape,
+                    color = if (selectedMusic != null) Color(0xFF008069).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.50f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 8.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { showMusicSheet = true }
+                        .testTag("camera_add_music_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selectedMusic?.title ?: "🎵 Add Music",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (selectedMusic != null) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove music",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { selectedMusic = null }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(
+                    onClick = {
+                        flashMode = when (flashMode) {
+                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                            else -> ImageCapture.FLASH_MODE_OFF
+                        }
+                    },
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        .testTag("camera_flash_button")
+                ) {
+                    val flashIcon = when (flashMode) {
+                        ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
+                        ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
+                        else -> Icons.Default.FlashOff
+                    }
+                    Icon(
+                        imageVector = flashIcon,
+                        contentDescription = "Toggle flash",
+                        tint = if (flashMode == ImageCapture.FLASH_MODE_ON) Color(0xFFFFD54F) else Color.White
+                    )
+                }
+
+                IconButton(
+                    onClick = { if (!isRecordingVideo) isFrontCamera = !isFrontCamera },
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        .testTag("camera_flip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cameraswitch,
+                        contentDescription = "Flip camera",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+
+        // 3. Bottom Studio Controls: AR Stickers + Filter Carousel + Gallery + Tap/Hold Shutter
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f), Color.Black.copy(alpha = 0.90f))
+                    )
+                )
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp, top = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Fun AR/Face Overlay Stickers quick toggle strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArStickerPreset.entries.forEachIndexed { idx, preset ->
+                    if (idx > 0) Spacer(modifier = Modifier.width(8.dp))
+                    val active = activeArStickers.any { it.id == preset.id }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (active) Color(0xFF008069).copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.48f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable {
+                                activeArStickers = if (active) {
+                                    activeArStickers.filterNot { it.id == preset.id }
+                                } else {
+                                    activeArStickers + CameraStickerOverlay(
+                                        id = preset.id,
+                                        emoji = preset.emoji,
+                                        text = preset.emoji,
+                                        isArFace = true,
+                                        isPill = false,
+                                        xNorm = preset.defaultX,
+                                        yNorm = preset.defaultY
+                                    )
+                                }
+                            }
+                            .testTag("camera_ar_pill_${preset.id}")
+                    ) {
+                        Text(
+                            text = "${preset.emoji} ${preset.label}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Real-Time Filter Carousel (🍎 iPhone True-Tone HD default + Glow, Golden, Retro, B&W)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp)
+                    .testTag("camera_filter_carousel"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CameraLensFilter.entries.forEach { lens ->
+                    val isSelected = selectedFilter == lens
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.50f),
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Color(0xFF26A69A) else Color.White.copy(alpha = 0.30f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { selectedFilter = lens }
+                            .testTag("camera_lens_${lens.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(text = lens.badgeEmoji, fontSize = 15.sp)
+                            Text(
+                                text = lens.label,
+                                color = if (isSelected) Color(0xFF0A1412) else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Tap for Photo  •  Hold for Video  •  ${selectedFilter.fullTitle}",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            // Bottom Shutter Row: Bottom-Left 🖼️ Gallery | Center Tap/Hold Shutter | Bottom-Right Flip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Bottom-Left Gallery Picker Button
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        }
+                        .padding(6.dp)
+                        .testTag("camera_gallery_button")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoLibrary,
+                                contentDescription = "Open Gallery",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "🖼️ Gallery",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Center Snapchat-Style Tap/Hold Shutter Button
+                val shutterScale by animateFloatAsState(
+                    targetValue = if (isRecordingVideo) 1.22f else 1f,
+                    animationSpec = tween(180),
+                    label = "shutter_scale"
+                )
+                val recordingFraction = (recordingElapsedMs.toFloat() / MAX_CAMERA_VIDEO_MS.toFloat()).coerceIn(0f, 1f)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(88.dp)
+                        .scale(shutterScale)
+                        .pointerInput(hasCameraPermission, isFrontCamera, flashMode, cameraErrorText) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                val liftedEarly = withTimeoutOrNull(260L) {
+                                    waitForUpOrCancellation()
+                                }
+                                if (liftedEarly != null) {
+                                    // Single tap -> Capture crisp photo
+                                    takePhotoCapture()
+                                } else {
+                                    // Held >= 260ms -> Smooth Video Recording until release
+                                    startVideoRecordingCapture()
+                                    do {
+                                        val event = awaitPointerEvent()
+                                    } while (event.changes.any { it.pressed })
+                                    stopVideoRecordingCapture()
+                                }
+                            }
+                        }
+                        .testTag("camera_shutter_button")
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.35f),
+                            style = Stroke(width = 5.dp.toPx())
+                        )
+                        if (isRecordingVideo) {
+                            drawArc(
+                                color = Color(0xFFFF3B30),
+                                startAngle = -90f,
+                                sweepAngle = 360f * recordingFraction,
+                                useCenter = false,
+                                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(if (isRecordingVideo) 46.dp else 66.dp)
+                            .clip(if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape)
+                            .background(if (isRecordingVideo) Color(0xFFFF3B30) else Color.White)
+                            .border(2.dp, Color.Black.copy(alpha = 0.15f), if (isRecordingVideo) RoundedCornerShape(14.dp) else CircleShape)
+                    )
+                }
+
+                // Bottom-Right Quick Flip Camera
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { if (!isRecordingVideo) isFrontCamera = !isFrontCamera }
+                        .padding(6.dp)
+                        .testTag("camera_bottom_flip_button")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Cameraswitch,
+                                contentDescription = "Switch front or back camera",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "Flip",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
