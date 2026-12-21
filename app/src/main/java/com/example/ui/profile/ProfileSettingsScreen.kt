@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
@@ -499,19 +500,9 @@ fun ProfileSettingsScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (profile?.isFoundingVip == true || profile?.isSundayVipWinner == true) {
+                                if (profile?.isSundayVipWinner == true) {
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (profile.isFoundingVip) {
-                                            FoundingVipBadge(vipNumber = profile.vipNumber, compact = false)
-                                        }
-                                        if (profile.isSundayVipWinner) {
-                                            SundayVipWinnerBadge(compact = false)
-                                        }
-                                    }
+                                    SundayVipWinnerBadge(compact = false)
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Surface(
@@ -830,24 +821,24 @@ private fun ListenerWalletCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Apna Conversation Style Chunein (Multi-select):",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                FlowRow(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     LISTENER_MOOD_TOPICS.forEach { topic ->
                         val isSelected = selectedTopics.any {
                             com.example.data.listenerTopicMatches(topic, listOf(it))
                         }
-                        FilterChip(
-                            selected = isSelected,
+                        val emojiPart = topic.substringBefore(" ")
+                        val titlePart = topic.substringAfter(" ").ifBlank { topic }
+                        Surface(
                             onClick = {
                                 if (isGuestMode) {
                                     onRequireSignIn()
@@ -859,17 +850,50 @@ private fun ListenerWalletCard(
                                     onSaveListenerSettings(isListenerMode, listenerStatus, updated, selectedLanguages)
                                 }
                             },
-                            label = {
-                                Text(
-                                    text = topic,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
+                            shape = RoundedCornerShape(16.dp),
+                            color = when {
+                                isSelected -> Color(0xFF0E7C61)
+                                isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                else -> Color.White.copy(alpha = 0.90f)
                             },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) Color(0xFF8EF5C7) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            ),
+                            shadowElevation = if (isSelected) 4.dp else 2.dp,
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
                                 .testTag("listener_topic_chip_${topic.hashCode()}")
-                        )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = emojiPart,
+                                    fontSize = 22.sp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = titlePart,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = Color(0xFF8EF5C7),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

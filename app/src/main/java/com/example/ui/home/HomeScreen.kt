@@ -929,88 +929,124 @@ fun HomeScreen(
             ) {
                 when (selectedTab) {
                 3 -> {
-                    // Tab 3: Centered Single Live Public Room ('GupShup Room')
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    // Tab 3: Centered Single Live Public Room ('GupShup Room') with Sukoon wallpaper & Banner Ad
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+                            contentDescription = "GupShup background",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = if (isDarkTheme) {
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.36f),
+                                                Color.Black.copy(alpha = 0.56f)
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color(0xFFF6FBF9).copy(alpha = 0.14f),
+                                                Color(0xFFF6FBF9).copy(alpha = 0.30f)
+                                            )
+                                        }
+                                    )
+                                )
+                        )
+
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            PUBLIC_CHAT_ROOMS.forEach { room ->
-                                Card(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 520.dp)
-                                        .testTag("room_card_${room.id}")
-                                        .clickable {
-                                            onOpenChatRoom(room.id, room.title)
-                                        },
-                                    shape = RoundedCornerShape(22.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-                                ) {
-                                    Column(modifier = Modifier.padding(18.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(60.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(room.emoji, fontSize = 28.sp)
-                                            }
-                                            Spacer(modifier = Modifier.width(14.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = room.title,
-                                                        style = MaterialTheme.typography.titleLarge,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Surface(
-                                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                                        shape = RoundedCornerShape(8.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = room.badge,
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                    }
-                                                }
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = room.subtitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.outline
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(14.dp))
-                                        Button(
-                                            onClick = {
+                            BannerAdView(modifier = Modifier.fillMaxWidth().testTag("gupshup_tab_banner_ad"))
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PUBLIC_CHAT_ROOMS.forEach { room ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = 520.dp)
+                                            .testTag("room_card_${room.id}")
+                                            .clickable {
                                                 onOpenChatRoom(room.id, room.title)
                                             },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("join_gupshup_room_button"),
-                                            shape = RoundedCornerShape(14.dp)
-                                        ) {
-                                            Text(strings.joinGupShupCta, fontWeight = FontWeight.Bold)
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surface.copy(
+                                                alpha = if (isDarkTheme) 0.88f else 0.94f
+                                            )
+                                        ),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                                    ) {
+                                        Column(modifier = Modifier.padding(20.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(60.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(room.emoji, fontSize = 28.sp)
+                                                }
+                                                Spacer(modifier = Modifier.width(14.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            text = room.title,
+                                                            style = MaterialTheme.typography.titleLarge,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Surface(
+                                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                                            shape = RoundedCornerShape(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = room.badge,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Text(
+                                                        text = room.subtitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.outline
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Button(
+                                                onClick = {
+                                                    onOpenChatRoom(room.id, room.title)
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("join_gupshup_room_button"),
+                                                shape = RoundedCornerShape(14.dp)
+                                            ) {
+                                                Text(strings.joinGupShupCta, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }

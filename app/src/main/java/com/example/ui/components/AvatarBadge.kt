@@ -21,6 +21,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -105,19 +114,24 @@ fun AvatarBadge(
 ) {
     val bitmap = remember(avatarBase64) { decodeBase64Bitmap(avatarBase64) }
     val preset = BUILT_IN_AVATARS.firstOrNull { it.index == avatarIndex }
-    val vipBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(Color(0xFFFFD54F), Color(0xFFFFA000), Color(0xFFFFECB3), Color(0xFFFF8F00))
-        )
-    }
+    val infiniteTransition = rememberInfiniteTransition(label = "vip_rotation")
+    val angle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "vip_ring_angle"
+    )
 
-    Box(modifier = modifier.size(size)) {
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        val innerPadding = if (isVip) (size.value * 0.055f).dp.coerceIn(2.dp, 3.5.dp) else 0.dp
         val imageModifier = Modifier
-            .size(size)
-            .then(
-                if (isVip) Modifier.border(2.5.dp, vipBrush, CircleShape)
-                else Modifier
-            )
+            .size(size - innerPadding * 2)
             .clip(CircleShape)
 
         if (bitmap != null) {
@@ -139,26 +153,58 @@ fun AvatarBadge(
             ) {
                 Text(
                     text = preset?.emoji ?: "😊",
-                    fontSize = (size.value * 0.45f).sp
+                    fontSize = ((size - innerPadding * 2).value * 0.45f).sp
                 )
             }
         }
 
         if (isVip) {
+            val vipSweepBrush = remember {
+                Brush.sweepGradient(
+                    listOf(
+                        Color(0xFFFFD54F),
+                        Color(0xFFFFA000),
+                        Color(0xFFFFF9C4),
+                        Color(0xFFFF8F00),
+                        Color(0xFFFFE082),
+                        Color(0xFFFFA000),
+                        Color(0xFFFFD54F)
+                    )
+                )
+            }
+            val ringStroke = (size.value * 0.055f).dp.coerceIn(2.dp, 3.5.dp)
+            val crownSize = (size.value * 0.32f).dp.coerceIn(14.dp, 28.dp)
+
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 2.dp, y = (-2).dp)
-                    .size((size.value * 0.34f).dp.coerceAtLeast(14.dp))
-                    .clip(CircleShape)
-                    .background(Color(0xFFFFB300))
-                    .border(1.2.dp, Color.White, CircleShape),
-                contentAlignment = Alignment.Center
+                    .size(size)
+                    .rotate(angle)
             ) {
-                Text(
-                    text = "👑",
-                    fontSize = (size.value * 0.18f).sp.let { if (it.value < 7f) 7.sp else it }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(ringStroke, vipSweepBrush, CircleShape)
                 )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-crownSize / 3f))
+                        .size(crownSize)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFFFFD54F), Color(0xFFFF8F00))
+                            )
+                        )
+                        .border(1.2.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "👑",
+                        fontSize = (crownSize.value * 0.55f).sp.let { if (it.value < 7f) 7.sp else it }
+                    )
+                }
             }
         }
 

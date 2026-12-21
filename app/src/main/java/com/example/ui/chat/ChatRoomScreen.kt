@@ -310,19 +310,9 @@ fun ChatRoomScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    if (modalSenderProfile?.isFoundingVip == true || modalSenderProfile?.isSundayVipWinner == true) {
+                    if (modalSenderProfile?.isSundayVipWinner == true) {
                         Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (modalSenderProfile.isFoundingVip) {
-                                FoundingVipBadge(vipNumber = modalSenderProfile.vipNumber, compact = true)
-                            }
-                            if (modalSenderProfile.isSundayVipWinner) {
-                                SundayVipWinnerBadge(compact = true)
-                            }
-                        }
+                        SundayVipWinnerBadge(compact = true)
                     }
                     Text(
                         text = msg.senderUniqueId,
