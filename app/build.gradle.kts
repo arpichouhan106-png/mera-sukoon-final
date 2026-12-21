@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.merasukoon.chatdost"
     minSdk = 24
     targetSdk = 36
-    val appVersionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10
+    val appVersionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 11
     versionCode = appVersionCode
     versionName = "1.0.${appVersionCode}"
 
@@ -45,6 +45,7 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
