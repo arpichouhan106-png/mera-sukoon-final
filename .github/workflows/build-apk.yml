@@ -32,15 +32,15 @@ jobs:
             exit 1
           fi
           printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep SHA1
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android
 
-      - name: Build Debug APK
+      - name: Build & Sign Debug APK
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
-          echo "Building Mera Sukoon APK with versionCode=${GITHUB_RUN_NUMBER:-10} (versionName=1.0.${GITHUB_RUN_NUMBER:-10})"
+          echo "Building Mera Sukoon APK with versionCode=${GITHUB_RUN_NUMBER:-10}"
           echo "GEMINI_API_KEY=$GEMINI_API_KEY" > .env
           echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
           find app/src/main/res/mipmap-* -name "ic_launcher*" -delete || true
@@ -48,11 +48,14 @@ jobs:
             sudo apt-get update && sudo apt-get install -y imagemagick
             mkdir -p app/src/main/res/drawable
             cp app_logo.png app/src/main/res/drawable/app_logo.png
-            for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do dir="app/src/main/res/mipmap-${d%:*}"; mkdir -p "$dir"; convert app_logo.png -resize "${d#*:}x${d#*:}" "$dir/ic_launcher.png"; cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"; done
+            for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do dir="app/src/main/res/mipmap-${d%:*}"; sz="${d#*:}"; mkdir -p "$dir"; convert app_logo.png -resize "${sz}x${sz}" "$dir/ic_launcher.png"; convert app_logo.png -resize "${sz}x${sz}" "$dir/ic_launcher_round.png"; done
           fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk Mera-Sukoon.apk
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 app/build/outputs/apk/debug/app-debug.apk aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" sign --ks debug.keystore --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out Mera-Sukoon.apk aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify -v Mera-Sukoon.apk
 
       - name: Publish Direct APK to Releases
         uses: softprops/action-gh-release@v2
