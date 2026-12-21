@@ -524,13 +524,34 @@ class MeraSukoonViewModel(
             initialValue = emptyList()
         )
 
-    val unreadNotificationCount: StateFlow<Int> = notificationsList
-        .map { state -> (state as? UiState.Success)?.data?.count { !it.isRead } ?: 0 }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = 0
-        )
+    val unreadNotificationCount: StateFlow<Int> = combine(
+        notificationsList,
+        chatRequests,
+        myPrivateInfo
+    ) { notifsState, chatReqsState, privState ->
+        val blockedIds = (privState as? UiState.Success)?.data?.blockedUserIds.orEmpty().toSet()
+        val pendingRequests = (chatReqsState as? UiState.Success)?.data.orEmpty().filter {
+            it.status == "PENDING" &&
+                it.receiverId == currentUserId &&
+                it.requesterId !in blockedIds
+        }
+        val pendingRequesterIds = pendingRequests.map { it.requesterId }.toSet()
+        val notifs = (notifsState as? UiState.Success)?.data.orEmpty()
+        val visibleUnreadNotifs = notifs.filter { notif ->
+            !notif.isRead && when (notif.type) {
+                "POST_LIKE" -> true
+                "FOLLOW_REQUEST", "CHAT_REQUEST" -> {
+                    notif.senderUid !in pendingRequesterIds && notif.senderUid !in blockedIds
+                }
+                else -> false
+            }
+        }
+        pendingRequests.size + visibleUnreadNotifs.size
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = 0
+    )
 
     val unreadChatIds: StateFlow<Set<String>> = combine(
         privateChats,
