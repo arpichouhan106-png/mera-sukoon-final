@@ -1809,16 +1809,6 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxSize()
                                 ) {
                                     item {
-                                        Text(
-                                            text = strings.meriChatsFriendsTitle,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        )
-                                    }
-
-                                    item {
                                         StoriesBar(
                                             myProfile = myProfile,
                                             storyGroups = storyGroups,
@@ -1826,6 +1816,16 @@ fun HomeScreen(
                                             onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },
                                             currentUserId = viewModel.currentUserId,
                                             onLoadMoreStories = { viewModel.loadMoreStories() }
+                                        )
+                                    }
+
+                                    item {
+                                        Text(
+                                            text = strings.meriChatsFriendsTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(top = 4.dp)
                                         )
                                     }
 

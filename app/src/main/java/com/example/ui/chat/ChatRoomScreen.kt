@@ -26,6 +26,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
+import com.example.ui.ads.BannerAdView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -850,12 +857,43 @@ fun ChatRoomScreen(
             }
         }
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
         ) {
+            val isDarkTheme = isSystemInDarkTheme()
+            Image(
+                painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+                contentDescription = "GupShup Room background",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = if (isDarkTheme) {
+                                listOf(
+                                    Color.Black.copy(alpha = 0.40f),
+                                    Color.Black.copy(alpha = 0.60f)
+                                )
+                            } else {
+                                listOf(
+                                    Color(0xFFF6FBF9).copy(alpha = 0.16f),
+                                    Color(0xFFF6FBF9).copy(alpha = 0.32f)
+                                )
+                            }
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // Real AdMob Banner at top of GupShup Room below header
+                BannerAdView(modifier = Modifier.fillMaxWidth().testTag("gupshup_top_banner_ad"))
             // 1-Tap Show My @ID vs Gupt (Anonymous) Mode Toggle Pill
             Column(
                 modifier = Modifier
@@ -960,47 +998,6 @@ fun ChatRoomScreen(
                 }
             }
 
-            // Clean Community Rules banner at top of GupShup Room
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .clickable { showRulesDialog = true }
-                    .testTag("gupshup_rules_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Suraksha Niyam: Gali-galoch aur personal number share karna mana hai.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    Text(
-                        text = "Rules",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-            }
 
             // Expandable Real-Time Multiplayer Live Games bar (Quiz, Antakshari + Voice Mic, Tambola)
             val liveSettings by viewModel.liveSettings.collectAsState()
@@ -1059,42 +1056,11 @@ fun ChatRoomScreen(
                             msgTimeMs >= expiryCutoffMs
                     }.takeLast(GUPSHUP_MESSAGE_MAX_COUNT)
 
-                    val hasOtherOnline = visibleMessages.any { it.senderId != viewModel.currentUserId }
                     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
 
                     LaunchedEffect(visibleMessages.size, imeBottom) {
                         if (visibleMessages.isNotEmpty()) {
                             listState.animateScrollToItem(visibleMessages.size - 1)
-                        }
-                    }
-
-                    if (!hasOtherOnline) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                                .testTag("empty_room_saathi_banner")
-                                .clickable(onClick = onOpenAiChat)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "Abhi koi user online nahi hai? Dil Se Sukoon se dil ki baat karein! ✨",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
                         }
                     }
 
@@ -1359,4 +1325,5 @@ fun ChatRoomScreen(
             }
         }
     }
+}
 }

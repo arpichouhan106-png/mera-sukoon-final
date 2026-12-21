@@ -575,6 +575,36 @@ private fun MeraSukoonProCameraContent(
         }
     }
 
+    val videoContentFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            lipSyncPlayer.stop()
+            capturedMedia = "VIDEO" to uri
+        }
+    }
+
+    val videoGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            lipSyncPlayer.stop()
+            capturedMedia = "VIDEO" to uri
+        }
+    }
+
+    fun launchVideoPicker() {
+        try {
+            videoGalleryLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        } catch (_: Exception) {
+            try {
+                videoContentFallbackLauncher.launch("video/*")
+            } catch (_: Exception) {}
+        }
+    }
+
     LaunchedEffect(isRecordingVideo) {
         if (isRecordingVideo) {
             recordingElapsedMs = 0L
@@ -1088,22 +1118,6 @@ private fun MeraSukoonProCameraContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Active Lens Title Pill
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.48f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
-            ) {
-                Text(
-                    text = "${selectedFilter.fullTitle}  •  Tap Photo • Hold Video",
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
 
             // 20 Real-Time Circular Lenses Around the Shutter Ring
             CircularLensOrbRow(
@@ -1228,28 +1242,24 @@ private fun MeraSukoonProCameraContent(
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(16.dp))
                         .clickable {
-                            if (isRecordingVideo) {
-                                stopVideoRecordingCapture()
-                            } else {
-                                startVideoRecordingCapture()
-                            }
+                            launchVideoPicker()
                         }
                         .padding(6.dp)
                         .testTag("camera_bottom_video_button")
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isRecordingVideo) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.16f),
+                        color = Color.White.copy(alpha = 0.16f),
                         border = BorderStroke(
                             1.5.dp,
-                            if (isRecordingVideo) Color.White else Color.White.copy(alpha = 0.45f)
+                            Color.White.copy(alpha = 0.45f)
                         ),
                         modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (isRecordingVideo) Icons.Default.Stop else Icons.Default.Videocam,
-                                contentDescription = if (isRecordingVideo) "Stop video recording" else "Record video",
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = "Select video from gallery",
                                 tint = Color.White,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -1257,8 +1267,8 @@ private fun MeraSukoonProCameraContent(
                     }
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = if (isRecordingVideo) "Stop" else "Video",
-                        color = if (isRecordingVideo) Color(0xFFFF8A80) else Color.White,
+                        text = "Video",
+                        color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
