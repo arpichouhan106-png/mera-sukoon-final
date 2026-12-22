@@ -3451,7 +3451,7 @@ class MeraSukoonRepository(
                 musicUrl = musicUrl?.take(500),
                 musicAudioBase64 = safeMusicAudio,
                 musicStartMs = musicStartMs.coerceIn(0L, 3_600_000L),
-                musicDurationMs = musicDurationMs.coerceIn(0L, 30_000L),
+                musicDurationMs = musicDurationMs.coerceIn(0L, 420_000L),
                 musicShowLyrics = musicShowLyrics,
                 musicLyricsText = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() },
                 musicFontStyle = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" },
@@ -3539,7 +3539,7 @@ class MeraSukoonRepository(
                 if (!musicUrl.isNullOrBlank()) payload["musicUrl"] = musicUrl.take(500)
                 if (!safeMusicAudio.isNullOrBlank()) payload["musicAudioBase64"] = safeMusicAudio
                 if (musicStartMs > 0L) payload["musicStartMs"] = musicStartMs.coerceIn(0L, 3_600_000L)
-                if (musicDurationMs > 0L) payload["musicDurationMs"] = musicDurationMs.coerceIn(0L, 30_000L)
+                if (musicDurationMs > 0L) payload["musicDurationMs"] = musicDurationMs.coerceIn(0L, 420_000L)
                 val cleanLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
                 payload["musicShowLyrics"] = musicShowLyrics && cleanLyrics != null
                 if (cleanLyrics != null) payload["musicLyricsText"] = cleanLyrics
@@ -3746,7 +3746,7 @@ class MeraSukoonRepository(
         val cleanMusicUrl = musicUrl?.trim()?.takeIf { it.isNotBlank() }?.take(500)
         val cleanMusicAudioBase64 = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 450_000 }
         val cleanMusicStart = musicStartMs.coerceIn(0L, 3_600_000L)
-        val cleanMusicDur = musicDurationMs.coerceIn(3_000L, 30_000L)
+        val cleanMusicDur = musicDurationMs.coerceIn(3_000L, 420_000L)
         val cleanMusicLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
         val cleanMusicShowLyrics = musicShowLyrics && cleanMusicLyrics != null
         val cleanMusicFont = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" }

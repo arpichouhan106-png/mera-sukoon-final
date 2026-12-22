@@ -243,17 +243,22 @@ fun formatMusicTime(ms: Long): String {
 
 private data class CachedItunesResult(
     val tracks: List<OnlineMusicTrack>,
-    val cachedAtMs: Long
+    val cachedAtMs: Long,
+    val isFallbackOnly: Boolean = false
 )
 
+const val MAX_FULL_SONG_DURATION_MS = 420_000L // 7 minutes full-song support
+
 private const val ITUNES_CACHE_TTL_MS = 10L * 60L * 1000L
+private const val ITUNES_FALLBACK_CACHE_TTL_MS = 60L * 1000L
 private const val ITUNES_DEFAULT_QUERY = "arijit singh hindi"
 private val itunesSearchCache = ConcurrentHashMap<String, CachedItunesResult>()
 
 fun getCachedItunesSongs(query: String): List<OnlineMusicTrack>? {
     val key = query.trim().lowercase().ifEmpty { ITUNES_DEFAULT_QUERY }
     val cached = itunesSearchCache[key] ?: return null
-    val isFresh = System.currentTimeMillis() - cached.cachedAtMs <= ITUNES_CACHE_TTL_MS
+    val ttl = if (cached.isFallbackOnly) ITUNES_FALLBACK_CACHE_TTL_MS else ITUNES_CACHE_TTL_MS
+    val isFresh = System.currentTimeMillis() - cached.cachedAtMs <= ttl
     return if (isFresh && cached.tracks.isNotEmpty()) cached.tracks else null
 }
 
@@ -298,16 +303,20 @@ private fun extractJioSaavnStreamUrl(item: JSONObject): String? {
         var bestUrl: String? = null
         var bestScore = -1
         for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val rawUrl = obj.optString("url", obj.optString("link", "")).trim()
+            val rawEntry = arr.opt(i)
+            val (rawUrl, quality) = when (rawEntry) {
+                is JSONObject -> rawEntry.optString("url", rawEntry.optString("link", "")).trim() to
+                    rawEntry.optString("quality", "").lowercase()
+                is String -> rawEntry.trim() to ""
+                else -> continue
+            }
             if (rawUrl.isEmpty()) continue
             val httpsUrl = if (rawUrl.startsWith("http://")) rawUrl.replaceFirst("http://", "https://") else rawUrl
-            val quality = obj.optString("quality", "").lowercase()
             val score = when {
-                "320" in quality -> 4
-                "160" in quality -> 3
-                "96" in quality -> 2
-                "48" in quality -> 1
+                "320" in quality || "_320" in httpsUrl -> 4
+                "160" in quality || "_160" in httpsUrl -> 3
+                "96" in quality || "_96" in httpsUrl -> 2
+                "48" in quality || "_48" in httpsUrl -> 1
                 else -> i
             }
             if (score >= bestScore) {
@@ -367,8 +376,8 @@ private fun queryJioSaavnFullSongs(endpointTemplate: String, encodedQuery: Strin
         val url = URL(endpointTemplate.replace("{query}", encodedQuery))
         connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 3500
-            readTimeout = 4500
+            connectTimeout = 5000
+            readTimeout = 6500
             useCaches = true
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "MeraSukoon/1.0 (Android)")
@@ -478,18 +487,23 @@ suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> {
     return withContext(Dispatchers.IO) {
         getCachedItunesSongs(cacheKey)?.let { return@withContext it }
         val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
-        val primaryResults = queryJioSaavnFullSongs(
-            endpointTemplate = "https://saavn.dev/api/search/songs?query={query}&limit=20",
-            encodedQuery = encoded
+        val jioSaavnEndpoints = listOf(
+            "https://saavn.dev/api/search/songs?query={query}&limit=20",
+            "https://saavn.sumit.co/api/search/songs?query={query}&limit=20",
+            "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query={query}&limit=20"
         )
-        val fullResults = if (primaryResults.isNotEmpty()) {
-            primaryResults
-        } else {
-            queryJioSaavnFullSongs(
-                endpointTemplate = "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query={query}&limit=20",
+        var fullResults: List<OnlineMusicTrack> = emptyList()
+        for (endpoint in jioSaavnEndpoints) {
+            val attempt = queryJioSaavnFullSongs(
+                endpointTemplate = endpoint,
                 encodedQuery = encoded
             )
+            if (attempt.isNotEmpty()) {
+                fullResults = attempt
+                break
+            }
         }
+        val isFallbackOnly = fullResults.isEmpty()
         val finalResults = if (fullResults.isNotEmpty()) {
             fullResults
         } else {
@@ -498,7 +512,8 @@ suspend fun searchItunesSongs(query: String): List<OnlineMusicTrack> {
         if (finalResults.isNotEmpty()) {
             itunesSearchCache[cacheKey] = CachedItunesResult(
                 tracks = finalResults,
-                cachedAtMs = System.currentTimeMillis()
+                cachedAtMs = System.currentTimeMillis(),
+                isFallbackOnly = isFallbackOnly
             )
         }
         finalResults
@@ -548,7 +563,7 @@ class StoryAudioPlayerController(private val context: Context) {
         _isSongBuffering.value = hasSource
 
         val cleanStart = startMs.coerceAtLeast(0L)
-        val cleanDur = durationMs.coerceIn(3_000L, 30_000L)
+        val cleanDur = durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS)
 
         loadJob = scope.launch {
             try {
@@ -591,7 +606,7 @@ class StoryAudioPlayerController(private val context: Context) {
      */
     fun updateTrimWindow(startMs: Long, durationMs: Long) {
         val cleanStart = startMs.coerceAtLeast(0L)
-        val cleanDur = durationMs.coerceIn(3_000L, 30_000L)
+        val cleanDur = durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS)
         activeSeekMs = cleanStart
         activeLoopEndMs = cleanStart + cleanDur
         val player = exoPlayer ?: return
@@ -1177,7 +1192,7 @@ fun StoryMusicPickerSheet(
                                                         streamUrl = track.streamUrl,
                                                         audioBase64 = null,
                                                         startMs = 0L,
-                                                        durationMs = 30_000L,
+                                                        durationMs = track.totalDurationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
                                                         synthPresetIndex = track.synthPresetIndex
                                                     )
                                                 }
@@ -1264,7 +1279,8 @@ fun StoryMusicPickerSheet(
             InstagramFullTrimmerOverlay(
                 target = target,
                 initialStartMs = matchingPrev?.startMs ?: 0L,
-                initialClipSec = if ((matchingPrev?.durationMs ?: 15_000L) >= 23_000L) 30 else 15,
+                initialClipSec = ((matchingPrev?.durationMs ?: 15_000L) / 1000L).toInt()
+                    .coerceIn(15, (MAX_FULL_SONG_DURATION_MS / 1000L).toInt()),
                 initialShowLyrics = matchingPrev?.showLyrics ?: false,
                 initialLyricsText = matchingPrev?.lyricsText,
                 initialFontStyle = matchingPrev?.fontStyle ?: "POETIC_ITALIC",
@@ -1343,7 +1359,7 @@ fun parseLrcSyncedLyrics(
     lrcRaw.lineSequence().forEach { line ->
         val matches = LRC_TIMESTAMP_REGEX.findAll(line).toList()
         if (matches.isEmpty()) return@forEach
-        val lyricText = line.replace(LRC_TIMESTAMP_REGEX, "").trim()
+        val lyricText = cleanMusicText(line.replace(LRC_TIMESTAMP_REGEX, ""))
         if (lyricText.isBlank()) return@forEach
         matches.forEach { m ->
             val mins = m.groupValues[1].toLongOrNull() ?: return@forEach
@@ -1859,7 +1875,8 @@ fun InstagramFullTrimmerOverlay(
     }
     var trimStartMs by remember(target.id) { mutableLongStateOf(initialStartMs.coerceAtLeast(0L)) }
     var currentPlaybackMs by remember(target.id) { mutableLongStateOf(initialStartMs.coerceAtLeast(0L)) }
-    var trimClipSec by remember(target.id) { mutableIntStateOf(initialClipSec.coerceIn(15, 30)) }
+    val maxClipSec = ((maxOf(resolvedTotalDurationMs, MAX_FULL_SONG_DURATION_MS)) / 1000L).toInt()
+    var trimClipSec by remember(target.id) { mutableIntStateOf(initialClipSec.coerceIn(15, (MAX_FULL_SONG_DURATION_MS / 1000L).toInt())) }
     var showLyrics by remember(target.id) { mutableStateOf(initialShowLyrics) }
     var selectedStyle by remember(target.id) {
         mutableStateOf(
@@ -1870,8 +1887,9 @@ fun InstagramFullTrimmerOverlay(
     var isConfirming by remember(target.id) { mutableStateOf(false) }
     val waveformListState = rememberLazyListState()
     val lyricListState = rememberLazyListState()
+    val isAudioReady by audioController.isSongReady.collectAsState()
 
-    val selectedClipMs = (trimClipSec * 1000L).coerceIn(15_000L, 30_000L)
+    val selectedClipMs = (trimClipSec * 1000L).coerceIn(15_000L, MAX_FULL_SONG_DURATION_MS)
     val effectivePlaybackClipMs = selectedClipMs.coerceAtMost(resolvedTotalDurationMs.coerceAtLeast(5_000L))
     val maxStartMs = (resolvedTotalDurationMs - effectivePlaybackClipMs).coerceAtLeast(0L)
     val safeStartMs = trimStartMs.coerceIn(0L, maxStartMs)
@@ -1924,6 +1942,7 @@ fun InstagramFullTrimmerOverlay(
     val effectivePlayheadInClip = (displayPlaybackMs - safeStartMs).coerceIn(0L, activeClipSpanMs)
     val absoluteLyricPositionMs = when {
         waveformListState.isScrollInProgress -> safeStartMs
+        isPlaying && isAudioReady -> displayPlaybackMs
         isPlaying && effectivePlayheadInClip > 0L -> displayPlaybackMs
         isPlaying -> safeStartMs + (synthClockMs % activeClipSpanMs)
         else -> displayPlaybackMs
@@ -1968,22 +1987,25 @@ fun InstagramFullTrimmerOverlay(
         }
     }
 
-    LaunchedEffect(target.id, isPlaying, waveformListState.isScrollInProgress, safeStartMs, endMs) {
+    LaunchedEffect(target.id, isPlaying, waveformListState.isScrollInProgress, safeStartMs, endMs, isAudioReady) {
         if (waveformListState.isScrollInProgress) {
             currentPlaybackMs = safeStartMs
             synthClockMs = 0L
         } else if (isPlaying) {
             val startedAtMs = System.currentTimeMillis()
             val baseSynthMs = synthClockMs
+            val maxTrackBound = maxOf(MAX_FULL_SONG_DURATION_MS, resolvedTotalDurationMs)
             while (isActive) {
                 val pos = audioController.getCurrentPositionMs()
-                currentPlaybackMs = if (pos in 0L..MAX_DYNAMIC_LYRICS_DURATION_MS && pos >= safeStartMs) {
+                currentPlaybackMs = if (pos in 0L..maxTrackBound && pos >= safeStartMs) {
                     pos.coerceAtMost(endMs.coerceAtLeast(safeStartMs))
                 } else {
                     safeStartMs
                 }
-                synthClockMs = baseSynthMs + (System.currentTimeMillis() - startedAtMs)
-                delay(65L)
+                if (!isAudioReady) {
+                    synthClockMs = baseSynthMs + (System.currentTimeMillis() - startedAtMs)
+                }
+                delay(150L)
             }
         }
     }
@@ -2371,15 +2393,28 @@ fun InstagramFullTrimmerOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val totalSongSec = (resolvedTotalDurationMs / 1000L).toInt().coerceAtLeast(15)
+                        val maxSelectableSec = maxOf(totalSongSec, 15).coerceAtMost(maxClipSec)
+                        val durationOptions = remember(maxSelectableSec) {
+                            buildList {
+                                add(15)
+                                if (maxSelectableSec >= 30) add(30)
+                                if (maxSelectableSec >= 60) add(60)
+                                if (maxSelectableSec >= 120) add(120)
+                                if (maxSelectableSec > 30 && !contains(maxSelectableSec)) add(maxSelectableSec)
+                            }.distinct().sorted()
+                        }
+                        val isFullSelected = maxSelectableSec > 30 && trimClipSec >= maxSelectableSec
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color(0xFF008069),
                             modifier = Modifier
                                 .clickable {
-                                    trimClipSec = when (trimClipSec) {
-                                        15 -> 20
-                                        20 -> 30
-                                        else -> 15
+                                    val curIdx = durationOptions.indexOfFirst { it >= trimClipSec }
+                                    trimClipSec = if (curIdx >= 0 && curIdx < durationOptions.lastIndex) {
+                                        durationOptions[curIdx + 1]
+                                    } else {
+                                        durationOptions.first()
                                     }
                                     val nextClipMs = (trimClipSec * 1000L).coerceAtMost(resolvedTotalDurationMs)
                                     val nextMaxStart = (resolvedTotalDurationMs - nextClipMs).coerceAtLeast(0L)
@@ -2392,7 +2427,7 @@ fun InstagramFullTrimmerOverlay(
                                 .testTag("reels_duration_pill")
                         ) {
                             Text(
-                                text = "${trimClipSec}s",
+                                text = if (isFullSelected) "Full (${formatMusicTime(resolvedTotalDurationMs)})" else "${trimClipSec}s",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,

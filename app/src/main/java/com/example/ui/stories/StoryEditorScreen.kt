@@ -177,8 +177,18 @@ fun StoryEditorDialog(
 
     // Background audio playback in editor when Music (🎵) is attached
     val musicPlayer = remember { StoryAudioPlayerController(context) }
-    DisposableEffect(Unit) {
-        onDispose { musicPlayer.stop() }
+    val editorLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(editorLifecycleOwner, musicPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                musicPlayer.stop()
+            }
+        }
+        editorLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            editorLifecycleOwner.lifecycle.removeObserver(observer)
+            musicPlayer.stop()
+        }
     }
     LaunchedEffect(Unit) {
         prefetchDefaultItunesSongs()
@@ -190,7 +200,7 @@ fun StoryEditorDialog(
                 streamUrl = m.streamUrl,
                 audioBase64 = m.audioBase64,
                 startMs = m.startMs,
-                durationMs = m.durationMs.coerceIn(3_000L, 30_000L),
+                durationMs = m.durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
                 synthPresetIndex = m.synthPresetIndex
             )
             if (initialMode == "VIDEO") {

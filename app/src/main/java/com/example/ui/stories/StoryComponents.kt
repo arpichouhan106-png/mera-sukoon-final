@@ -697,7 +697,7 @@ fun StoryViewerDialog(
         if (hasStreamableSong && isVideoReadyForAudio) {
             val matchingTrackIdx = SOOTHING_ONLINE_TRACKS.indexOfFirst { it.title == currentStory.musicTitle }
                 .takeIf { it >= 0 } ?: 0
-            val clipDurMs = currentStory.musicDurationMs.takeIf { it in 3_000L..30_000L } ?: 15_000L
+            val clipDurMs = currentStory.musicDurationMs.takeIf { it in 3_000L..MAX_FULL_SONG_DURATION_MS } ?: 15_000L
             audioPlayer.start(
                 streamUrl = currentStory.musicUrl,
                 audioBase64 = currentStory.musicAudioBase64,
@@ -763,21 +763,24 @@ fun StoryViewerDialog(
     var currentMusicPosMs by remember(currentStory.id) {
         mutableLongStateOf(currentStory.musicStartMs.coerceAtLeast(0L))
     }
-    LaunchedEffect(currentStory.id, shouldPauseProgress, hasMusic, currentStory.musicStartMs, currentStory.musicDurationMs) {
+    LaunchedEffect(currentStory.id, shouldPauseProgress, hasMusic, isSongReady, hasSongError, currentStory.musicStartMs, currentStory.musicDurationMs) {
         if (!currentStory.musicShowLyrics || storyTimedLyrics.isEmpty()) return@LaunchedEffect
         val baseStartMs = currentStory.musicStartMs.coerceAtLeast(0L)
         val clipSpanMs = currentStory.musicDurationMs.takeIf { it > 0L } ?: 15_000L
+        val maxLyricsBoundMs = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, baseStartMs + clipSpanMs)
         while (true) {
             if (!shouldPauseProgress) {
                 val playerPos = audioPlayer.getCurrentPositionMs()
-                currentMusicPosMs = if (playerPos > baseStartMs) {
-                    playerPos.coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+                currentMusicPosMs = if (hasStreamableSong && !hasSongError && isSongReady && playerPos >= baseStartMs) {
+                    playerPos.coerceIn(0L, maxLyricsBoundMs)
+                } else if (playerPos > baseStartMs) {
+                    playerPos.coerceIn(0L, maxLyricsBoundMs)
                 } else {
                     (baseStartMs + (progress * clipSpanMs).toLong())
-                        .coerceIn(0L, MAX_DYNAMIC_LYRICS_DURATION_MS)
+                        .coerceIn(0L, maxLyricsBoundMs)
                 }
             }
-            delay(120L)
+            delay(150L)
         }
     }
     val activeStoryLyricIdx = remember(storyTimedLyrics, currentMusicPosMs) {
@@ -935,7 +938,7 @@ fun StoryViewerDialog(
             }
         } else {
             val totalMs = if (!currentStory.musicTitle.isNullOrBlank()) {
-                currentStory.musicDurationMs.takeIf { it in 3_000L..30_000L } ?: 15_000L
+                currentStory.musicDurationMs.takeIf { it in 3_000L..MAX_FULL_SONG_DURATION_MS } ?: 15_000L
             } else {
                 5_000L
             }

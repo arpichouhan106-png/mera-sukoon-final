@@ -614,7 +614,7 @@ private fun MeraSukoonProCameraContent(
                     streamUrl = music.streamUrl,
                     audioBase64 = music.audioBase64,
                     startMs = music.startMs,
-                    durationMs = music.durationMs.coerceIn(3_000L, 30_000L),
+                    durationMs = music.durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
                     synthPresetIndex = music.synthPresetIndex
                 )
             }
@@ -1416,7 +1416,7 @@ fun ProCameraPreviewEditor(
                 streamUrl = m.streamUrl,
                 audioBase64 = m.audioBase64,
                 startMs = m.startMs,
-                durationMs = m.durationMs.coerceIn(3_000L, 30_000L),
+                durationMs = m.durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
                 synthPresetIndex = m.synthPresetIndex
             )
         } else {

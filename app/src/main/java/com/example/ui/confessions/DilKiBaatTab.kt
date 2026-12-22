@@ -42,8 +42,15 @@ import com.example.ui.ads.AdMobConfig
 import com.example.ui.ads.BannerAdView
 import com.example.ui.ads.InterstitialAdDialog
 import com.example.ui.ads.RewardedVideoAdDialog
+import com.example.ui.stories.MAX_DYNAMIC_LYRICS_DURATION_MS
+import com.example.ui.stories.MAX_FULL_SONG_DURATION_MS
 import com.example.ui.stories.MusicLyricFontStyle
 import com.example.ui.stories.StoryAudioPlayerController
+import com.example.ui.stories.TimedLyricLine
+import com.example.ui.stories.buildTimedLyricLines
+import com.example.ui.stories.fetchSyncedLyricsFromLrcLib
+import com.example.ui.stories.findTimedLyricIndex
+import kotlinx.coroutines.delay
 
 @Composable
 fun DilKiBaatTab(
@@ -134,10 +141,80 @@ fun DilKiBaatTab(
                 streamUrl = activePost.musicUrl,
                 audioBase64 = activePost.musicAudioBase64,
                 startMs = activePost.musicStartMs,
-                durationMs = activePost.musicDurationMs.coerceIn(3_000L, 30_000L),
+                durationMs = activePost.musicDurationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
                 muted = false
             )
         }
+    }
+
+    val isWallSongReady by wallAudioPlayer.isSongReady.collectAsState()
+    var activePostSyncedLyrics by remember(activePost?.id, activePost?.musicTitle, activePost?.musicArtist) {
+        mutableStateOf<List<TimedLyricLine>?>(null)
+    }
+    LaunchedEffect(activePost?.id, activePost?.musicTitle, activePost?.musicArtist, activePost?.musicShowLyrics) {
+        val post = activePost
+        if (post != null && post.hasMusic() && post.musicShowLyrics && !post.musicTitle.isNullOrBlank()) {
+            val fetched = fetchSyncedLyricsFromLrcLib(
+                title = post.musicTitle.orEmpty(),
+                artist = post.musicArtist.orEmpty(),
+                totalDurationMs = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, post.musicStartMs + post.musicDurationMs)
+            )
+            if (!fetched.isNullOrEmpty()) {
+                activePostSyncedLyrics = fetched
+            }
+        }
+    }
+    val activePostTimedLyrics = remember(
+        activePostSyncedLyrics,
+        activePost?.id,
+        activePost?.musicTitle,
+        activePost?.musicArtist,
+        activePost?.musicStartMs,
+        activePost?.musicDurationMs
+    ) {
+        val post = activePost
+        if (post != null && post.hasMusic() && post.musicShowLyrics && !post.musicTitle.isNullOrBlank()) {
+            activePostSyncedLyrics ?: buildTimedLyricLines(
+                title = post.musicTitle.orEmpty(),
+                artist = post.musicArtist.orEmpty(),
+                totalDurationMs = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, post.musicStartMs + post.musicDurationMs)
+            )
+        } else {
+            emptyList()
+        }
+    }
+    var activeMusicPositionMs by remember(activePost?.id) {
+        mutableLongStateOf(activePost?.musicStartMs?.coerceAtLeast(0L) ?: 0L)
+    }
+    LaunchedEffect(
+        activePost?.id,
+        activePostTimedLyrics,
+        isLifecycleActive,
+        isWallMuted,
+        isWallSongReady,
+        showComposer,
+        pendingRewardAction,
+        showFeedInterstitial
+    ) {
+        val post = activePost ?: return@LaunchedEffect
+        if (!post.hasMusic() || !post.musicShowLyrics || activePostTimedLyrics.isEmpty()) return@LaunchedEffect
+        val baseStartMs = post.musicStartMs.coerceAtLeast(0L)
+        val maxBoundMs = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, baseStartMs + post.musicDurationMs)
+        while (true) {
+            if (isLifecycleActive && !showComposer && pendingRewardAction == null && !showFeedInterstitial && !isWallMuted && isWallSongReady) {
+                val pos = wallAudioPlayer.getCurrentPositionMs()
+                if (pos in baseStartMs..maxBoundMs) {
+                    activeMusicPositionMs = pos
+                }
+            }
+            delay(150L)
+        }
+    }
+    val activeSyncedLyricLine = if (activePostTimedLyrics.isNotEmpty()) {
+        val idx = findTimedLyricIndex(activePostTimedLyrics, activeMusicPositionMs)
+        activePostTimedLyrics.getOrNull(idx)?.text.orEmpty()
+    } else {
+        activePost?.musicLyricsText.orEmpty()
     }
 
     if (showComposer) {
@@ -364,6 +441,7 @@ fun DilKiBaatTab(
                                     post = post,
                                     currentUid = viewModel.currentUserId,
                                     isWallMuted = isWallMuted,
+                                    syncedLyricLine = if (activePost?.id == post.id && post.musicShowLyrics) activeSyncedLyricLine else null,
                                     onToggleMute = { isWallMuted = !isWallMuted },
                                     onToggleReaction = { type -> viewModel.toggleConfessionReaction(post, type) },
                                     onShareClick = { showShareSheetForPost = post },
@@ -515,6 +593,7 @@ private fun ConfessionCard(
     post: DilKiBaatPost,
     currentUid: String,
     isWallMuted: Boolean,
+    syncedLyricLine: String? = null,
     onToggleMute: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onShareClick: () -> Unit = {},
@@ -690,11 +769,31 @@ private fun ConfessionCard(
                     )
                 }
 
-                // Bottom Footer: Reactions, Share & Gold Pin
+                // Bottom Footer: Optional Synced Lyric Line, Reactions, Share & Gold Pin
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (post.hasMusic() && post.musicShowLyrics && !syncedLyricLine.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Black.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("confession_synced_lyric_${post.id}")
+                        ) {
+                            Text(
+                                text = "♪ $syncedLyricLine",
+                                color = Color(0xFFFFE082),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
