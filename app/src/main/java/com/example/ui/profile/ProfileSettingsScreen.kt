@@ -83,6 +83,7 @@ import com.example.data.LISTENER_MOOD_TOPICS
 import com.example.data.PrivateChat
 import com.example.data.RewardClaim
 import com.example.data.ReelItem
+import com.example.data.DilKiBaatPost
 import com.example.data.SavedAccount
 import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
@@ -161,6 +162,7 @@ fun ProfileSettingsScreen(
     onOpenEarningsWallet: () -> Unit = {},
     onOpenHelpCenter: () -> Unit = {},
     myLiveReels: List<ReelItem> = emptyList(),
+    myMediaPosts: List<DilKiBaatPost> = emptyList(),
     onOpenReelUpload: () -> Unit = {},
     onOpenReelPlayer: (ReelItem) -> Unit = {}
 ) {
@@ -690,6 +692,7 @@ fun ProfileSettingsScreen(
                 // Creator Reels Section (strictly `status == "live"` counts & 3-column grid; excluded from ₹51 rewards)
                 CreatorReelsProfileSection(
                     reels = myLiveReels,
+                    mediaPosts = myMediaPosts,
                     showUploadCta = !isGuestMode,
                     onOpenUpload = {
                         if (isGuestMode) showGuestGoogleDialog = true else onOpenReelUpload()

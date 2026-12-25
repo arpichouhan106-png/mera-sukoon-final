@@ -546,6 +546,10 @@ data class DilKiBaatPost(
     fun isMediaPost(): Boolean = postType.equals("media_post", ignoreCase = true)
     fun isWrittenDilKiBaat(): Boolean = !isMediaPost()
     fun isPrivateVisibility(): Boolean = visibility.equals("private", ignoreCase = true)
+    fun isLive(): Boolean = true
+    val caption: String get() = text
+    val imageBase64: String? get() = customImageBase64
+    val likesCount: Long get() = heartUserIds.size.toLong()
 }
 
 fun canViewDilKiBaatFeedPost(
@@ -664,6 +668,22 @@ data class ChatRoomInfo(
 
 const val GUPSHUP_ROOM_ID = "room_gupshup"
 const val GUPSHUP_ROOM_TITLE = "GupShup Room"
+
+@Keep
+@IgnoreExtraProperties
+data class CallSession(
+    @DocumentId val id: String = "",
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerAvatarIndex: Long = 0L,
+    val receiverId: String = "",
+    val receiverName: String = "",
+    val receiverAvatarIndex: Long = 0L,
+    val callType: String = "audio", // "audio" or "video"
+    val status: String = "ringing", // "ringing", "accepted", "rejected", "ended"
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
 
 val PUBLIC_CHAT_ROOMS = listOf(
     ChatRoomInfo(

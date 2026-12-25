@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatHelper
 import com.example.notifications.SukoonNotificationHelper
+import com.example.data.CallSession
 import com.example.data.ChatGestureOption
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
@@ -522,6 +523,19 @@ class MeraSukoonViewModel(
                 // Strictly exclude photo/video media_post entries from ₹51 Dil Ki Baat reward calculations
                 ?.filter { it.authorId == currentUserId && !it.isMediaPost() }
                 ?.sortedByDescending { it.heartUserIds.size }
+                .orEmpty()
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val myMediaPosts: StateFlow<List<DilKiBaatPost>> = confessions
+        .map { state ->
+            (state as? UiState.Success)?.data
+                ?.filter { it.authorId == currentUserId && it.isMediaPost() && it.isLive() }
+                ?.sortedByDescending { it.createdAtMs }
                 .orEmpty()
         }
         .stateIn(
@@ -3762,6 +3776,9 @@ class MeraSukoonViewModel(
         caption: String,
         durationSeconds: Long,
         fileHash: String,
+        hashtags: List<String> = emptyList(),
+        category: String = "Sukoon",
+        audience: String = "Sabhi ke liye",
         isAiGenerated: Boolean,
         copyrightConfirmed: Boolean,
         onResult: (Result<String>) -> Unit
@@ -3774,6 +3791,9 @@ class MeraSukoonViewModel(
                 caption = caption,
                 durationSeconds = durationSeconds,
                 fileHash = fileHash,
+                hashtags = hashtags,
+                category = category,
+                audience = audience,
                 isAiGenerated = isAiGenerated,
                 copyrightConfirmed = copyrightConfirmed
             )
@@ -3863,6 +3883,45 @@ class MeraSukoonViewModel(
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Reel delete nahi ho saki."
                 }
+        }
+    }
+
+    private val _activeCallSession = MutableStateFlow<CallSession?>(null)
+    val activeCallSession: StateFlow<CallSession?> = _activeCallSession.asStateFlow()
+
+    fun startCall(chatId: String, receiverId: String, receiverName: String, receiverAvatarIndex: Long, callType: String) {
+        viewModelScope.launch {
+            val firestore = firestoreForMedia() ?: return@launch
+            val callId = UUID.randomUUID().toString()
+            val profile = (myPublicProfile.value as? UiState.Success)?.data
+            val session = CallSession(
+                id = callId,
+                callerId = currentUserId,
+                callerName = profile?.publicDisplayName() ?: "Dost",
+                callerAvatarIndex = profile?.avatarIndex ?: 0L,
+                receiverId = receiverId,
+                receiverName = receiverName,
+                receiverAvatarIndex = receiverAvatarIndex,
+                callType = callType,
+                status = "ringing",
+                createdAtMs = System.currentTimeMillis()
+            )
+            runCatching {
+                firestore.collection("call_sessions").document(callId).set(session).await()
+                _activeCallSession.value = session
+            }
+        }
+    }
+
+    fun endCall(callId: String) {
+        viewModelScope.launch {
+            val firestore = firestoreForMedia()
+            if (firestore != null && callId.isNotBlank()) {
+                runCatching {
+                    firestore.collection("call_sessions").document(callId).update("status", "ended").await()
+                }
+            }
+            _activeCallSession.value = null
         }
     }
 }

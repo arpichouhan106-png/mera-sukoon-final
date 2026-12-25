@@ -40,6 +40,9 @@ data class ReelItem(
     val caption: String = "",
     val durationSeconds: Long = 30L,
     val fileHash: String = "",
+    val hashtags: List<String> = emptyList(),
+    val category: String = "Sukoon",
+    val audience: String = "Sabhi ke liye",
     @get:PropertyName("isAiGenerated")
     @PropertyName("isAiGenerated")
     val isAiGenerated: Boolean = false,

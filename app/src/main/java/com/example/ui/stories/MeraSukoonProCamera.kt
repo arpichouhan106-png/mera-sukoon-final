@@ -139,6 +139,7 @@ fun MeraSukoonProCamera(
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenLiveMode: (() -> Unit)? = null,
+    initialCameraMode: ProCameraMode = ProCameraMode.STORY,
     reelUploadsUsedToday: Int = 0,
     onCheckDuplicateReelHash: (suspend (String) -> Boolean)? = null,
     onPublishReel: (
@@ -148,6 +149,9 @@ fun MeraSukoonProCamera(
             caption: String,
             durationSeconds: Long,
             fileHash: String,
+            hashtags: List<String>,
+            category: String,
+            audience: String,
             isAiGenerated: Boolean,
             copyrightConfirmed: Boolean,
             onResult: (Result<String>) -> Unit
@@ -214,6 +218,7 @@ fun MeraSukoonProCamera(
             onShowMessage = onShowMessage,
             onDismiss = onDismiss,
             onOpenLiveMode = onOpenLiveMode,
+            initialCameraMode = initialCameraMode,
             reelUploadsUsedToday = reelUploadsUsedToday,
             onCheckDuplicateReelHash = onCheckDuplicateReelHash,
             onPublishReel = onPublishReel,
@@ -298,6 +303,7 @@ private fun MeraSukoonProCameraContent(
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenLiveMode: (() -> Unit)?,
+    initialCameraMode: ProCameraMode = ProCameraMode.STORY,
     reelUploadsUsedToday: Int,
     onCheckDuplicateReelHash: (suspend (String) -> Boolean)?,
     onPublishReel: (
@@ -307,6 +313,9 @@ private fun MeraSukoonProCameraContent(
             caption: String,
             durationSeconds: Long,
             fileHash: String,
+            hashtags: List<String>,
+            category: String,
+            audience: String,
             isAiGenerated: Boolean,
             copyrightConfirmed: Boolean,
             onResult: (Result<String>) -> Unit
@@ -340,7 +349,7 @@ private fun MeraSukoonProCameraContent(
         mutableStateOf<Pair<String, Uri>?>(initialEditorMedia)
     }
 
-    var cameraMode by remember { mutableStateOf(ProCameraMode.STORY) }
+    var cameraMode by remember(initialCameraMode) { mutableStateOf(initialCameraMode) }
     var selectedFilter by remember { mutableStateOf(CameraLensFilter.ORIGINAL) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }

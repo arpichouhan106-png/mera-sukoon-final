@@ -115,6 +115,9 @@ fun ProCameraPreviewEditor(
             caption: String,
             durationSeconds: Long,
             fileHash: String,
+            hashtags: List<String>,
+            category: String,
+            audience: String,
             isAiGenerated: Boolean,
             copyrightConfirmed: Boolean,
             onResult: (Result<String>) -> Unit

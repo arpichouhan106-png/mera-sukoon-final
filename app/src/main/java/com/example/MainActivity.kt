@@ -1034,6 +1034,7 @@ private fun AuthenticatedApp(
                     navController.navigate("help_center")
                 },
                 myLiveReels = viewModel.myLiveReels.collectAsStateWithLifecycle().value,
+                myMediaPosts = viewModel.myMediaPosts.collectAsStateWithLifecycle().value,
                 onOpenReelUpload = {
                     navController.navigate("reel_upload") { launchSingleTop = true }
                 },

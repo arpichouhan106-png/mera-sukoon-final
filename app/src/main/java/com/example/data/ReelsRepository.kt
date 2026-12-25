@@ -233,6 +233,9 @@ class ReelsRepository(
         caption: String,
         durationSeconds: Long,
         fileHash: String,
+        hashtags: List<String> = emptyList(),
+        category: String = "Sukoon",
+        audience: String = "Sabhi ke liye",
         isAiGenerated: Boolean,
         copyrightConfirmed: Boolean
     ): Result<String> {
@@ -290,6 +293,9 @@ class ReelsRepository(
             "caption" to cleanCaption,
             "durationSeconds" to durationSeconds,
             "fileHash" to cleanHash,
+            "hashtags" to hashtags.filter { it.isNotBlank() }.take(10),
+            "category" to category.ifBlank { "Sukoon" },
+            "audience" to audience.ifBlank { "Sabhi ke liye" },
             "isAiGenerated" to isAiGenerated,
             "copyrightConfirmed" to true,
             "status" to REEL_STATUS_LIVE,

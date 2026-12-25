@@ -27,26 +27,34 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.REEL_STATUS_LIVE
 import com.example.data.ReelItem
+import com.example.data.DilKiBaatPost
 import com.example.data.UserPublicProfile
 import com.example.ui.components.AvatarBadge
 
 /**
- * Reusable Creator Reels Profile section showing strictly `status == "live"` stats:
- * - Total Reels (posts) count
- * - Total Reel Likes count
- * - 3-column thumbnail grid (tap opens that reel in the full-screen player)
+ * Reusable Creator Reels Profile section with 2 clean sub-tabs:
+ * 1. Reels (3-column thumbnail grid of status == "live" reels)
+ * 2. Posts (3-column grid of media_post entries respecting privacy)
  */
 @Composable
 fun CreatorReelsProfileSection(
     reels: List<ReelItem>,
+    mediaPosts: List<DilKiBaatPost> = emptyList(),
     showUploadCta: Boolean = false,
     onOpenUpload: () -> Unit = {},
     onReelClick: (ReelItem) -> Unit,
+    onPostClick: (DilKiBaatPost) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var selectedSubTab by remember { mutableIntStateOf(0) } // 0: Reels, 1: Posts
+
     val liveReels = remember(reels) {
         reels.filter { it.status == REEL_STATUS_LIVE }.sortedByDescending { it.createdAtMs }
     }
+    val filteredPosts = remember(mediaPosts) {
+        mediaPosts.filter { it.isMediaPost() && it.isLive() }.sortedByDescending { it.createdAtMs }
+    }
+
     val totalReelsCount = liveReels.size
     val totalReelLikesCount = remember(liveReels) {
         liveReels.sumOf { it.likesCount.coerceAtLeast(0L) }
@@ -85,7 +93,7 @@ fun CreatorReelsProfileSection(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Reels",
+                        text = "Reels & Posts",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -106,92 +114,173 @@ fun CreatorReelsProfileSection(
                 }
             }
 
-            // Live Stats Row (Strictly calculated from status == "live" reels; excluded from ₹51 rewards!)
+            // 2 Clean Sub-Tabs: Reels vs Posts
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    onClick = { selectedSubTab = 0 },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selectedSubTab == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("profile_total_reels_stat")
+                        .height(40.dp)
+                        .testTag("profile_subtab_reels")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = formatCompactReelCount(totalReelsCount.toLong()),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Total Reels",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Reels (${liveReels.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (selectedSubTab == 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    onClick = { selectedSubTab = 1 },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selectedSubTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("profile_total_reel_likes_stat")
+                        .height(40.dp)
+                        .testTag("profile_subtab_posts")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = formatCompactReelCount(totalReelLikesCount),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFE91E63)
-                        )
-                        Text(
-                            text = "Reel Likes",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Posts (${filteredPosts.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (selectedSubTab == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            if (liveReels.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp),
-                    contentAlignment = Alignment.Center
+            if (selectedSubTab == 0) {
+                // Reels Stats & Grid
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Abhi koi live Reel nahi hai.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_total_reels_stat")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = formatCompactReelCount(totalReelsCount.toLong()),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Total Reels",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_total_reel_likes_stat")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = formatCompactReelCount(totalReelLikesCount),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFE91E63)
+                            )
+                            Text(
+                                text = "Reel Likes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (liveReels.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Abhi koi live Reel nahi hai.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    val rows = remember(liveReels) { liveReels.chunked(3) }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                rowItems.forEach { reel ->
+                                    ReelGridThumbnailTile(
+                                        reel = reel,
+                                        onClick = { onReelClick(reel) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
-                // 3-Column Thumbnail Grid (Non-scrollable inside parent scroll view)
-                val rows = remember(liveReels) { liveReels.chunked(3) }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            rowItems.forEach { reel ->
-                                ReelGridThumbnailTile(
-                                    reel = reel,
-                                    onClick = { onReelClick(reel) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            repeat(3 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                // Posts 3-Column Grid
+                if (filteredPosts.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Abhi koi media post nahi hai.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    val rows = remember(filteredPosts) { filteredPosts.chunked(3) }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                rowItems.forEach { post ->
+                                    PostGridThumbnailTile(
+                                        post = post,
+                                        onClick = { onPostClick(post) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -286,12 +375,85 @@ private fun ReelGridThumbnailTile(
     }
 }
 
+@Composable
+private fun PostGridThumbnailTile(
+    post: DilKiBaatPost,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF202A35), Color(0xFF101418)))
+            )
+            .clickable(onClick = onClick)
+            .testTag("post_grid_thumb_${post.id}")
+    ) {
+        if (!post.imageBase64.isNullOrBlank()) {
+            AsyncImage(
+                model = "data:image/jpeg;base64,${post.imageBase64}",
+                contentDescription = post.caption.ifBlank { "Media Post" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = post.caption.ifBlank { "Media Post" },
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))
+                )
+        )
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF5E7E),
+                modifier = Modifier.size(10.dp)
+            )
+            Text(
+                text = formatCompactReelCount(post.likesCount),
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreatorProfileScreen(
     creatorId: String,
     creatorProfile: UserPublicProfile?,
     creatorLiveReels: List<ReelItem>,
+    creatorMediaPosts: List<DilKiBaatPost> = emptyList(),
     isSelf: Boolean,
     onOpenReelPlayer: (ReelItem) -> Unit,
     onOpenUpload: () -> Unit,
@@ -379,6 +541,7 @@ fun CreatorProfileScreen(
 
             CreatorReelsProfileSection(
                 reels = creatorLiveReels,
+                mediaPosts = creatorMediaPosts,
                 showUploadCta = isSelf,
                 onOpenUpload = onOpenUpload,
                 onReelClick = onOpenReelPlayer

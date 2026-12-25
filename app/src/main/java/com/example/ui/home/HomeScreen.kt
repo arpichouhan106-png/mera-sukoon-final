@@ -242,6 +242,7 @@ fun HomeScreen(
 
     val activeStoriesState by viewModel.activeStories.collectAsState()
     var showProCamera by remember { mutableStateOf(false) }
+    var cameraInitialMode by remember { mutableStateOf(com.example.ui.stories.ProCameraMode.STORY) }
     var pendingIncomingMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var viewerInitialGroupIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -355,6 +356,7 @@ fun HomeScreen(
 
     if (showProCamera) {
         MeraSukoonProCamera(
+            initialCameraMode = cameraInitialMode,
             remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
             acceptedChats = acceptedChats,
             currentUserId = viewModel.currentUserId,
@@ -416,13 +418,16 @@ fun HomeScreen(
             },
             reelUploadsUsedToday = myReelUploadsUsed,
             onCheckDuplicateReelHash = { hash -> viewModel.checkDuplicateReelHash(hash) },
-            onPublishReel = { videoUrl, thumbUrl, cap, durSec, hash, isAi, copyOk, onRes ->
+            onPublishReel = { videoUrl, thumbUrl, cap, durSec, hash, hashtags, cat, aud, isAi, copyOk, onRes ->
                 viewModel.publishReel(
                     videoUrl = videoUrl,
                     thumbnailUrl = thumbUrl,
                     caption = cap,
                     durationSeconds = durSec,
                     fileHash = hash,
+                    hashtags = hashtags,
+                    category = cat,
+                    audience = aud,
                     isAiGenerated = isAi,
                     copyrightConfirmed = copyOk,
                     onResult = onRes
@@ -997,8 +1002,13 @@ fun HomeScreen(
                     if (viewModel.isGuestMode) {
                         showGuestGoogleDialog = true
                     } else {
-                        onOpenReelUpload()
+                        cameraInitialMode = com.example.ui.stories.ProCameraMode.REEL
+                        showProCamera = true
                     }
+                },
+                onOpenStoryCamera = {
+                    cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
+                    showProCamera = true
                 },
                 onOpenCreatorProfile = onOpenCreatorProfile,
                 onOpenAdminReview = onOpenHostPanel,
@@ -1656,83 +1666,10 @@ fun HomeScreen(
                     if (viewModel.isGuestMode) {
                         GuestGoogleCenteredGate()
                     } else {
-                    var storySwipeDragPx by remember { mutableFloatStateOf(0f) }
-                    val animatedSwipeOffset by animateFloatAsState(
-                        targetValue = storySwipeDragPx,
-                        label = "meriChatsStorySwipeOffset"
-                    )
-                    val storySwipeNestedScroll = remember {
-                        object : NestedScrollConnection {
-                            override fun onPostScroll(
-                                consumed: Offset,
-                                available: Offset,
-                                source: NestedScrollSource
-                            ): Offset {
-                                if (source == NestedScrollSource.UserInput && !showProCamera) {
-                                    if (available.x > 0f || storySwipeDragPx > 0f) {
-                                        val next = (storySwipeDragPx + available.x).coerceIn(0f, 320f)
-                                        if (next > 0f) {
-                                            storySwipeDragPx = next
-                                            return Offset(x = available.x, y = 0f)
-                                        }
-                                    }
-                                }
-                                return Offset.Zero
-                            }
-
-                            override suspend fun onPreFling(available: Velocity): Velocity {
-                                if (storySwipeDragPx > 0f) {
-                                    if (storySwipeDragPx >= 110f || available.x > 700f) {
-                                        storySwipeDragPx = 0f
-                                        showProCamera = true
-                                    } else {
-                                        storySwipeDragPx = 0f
-                                    }
-                                }
-                                return Velocity.Zero
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("meri_chats_swipe_container")
-                            .nestedScroll(storySwipeNestedScroll)
-                            .pointerInput(showProCamera) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        storySwipeDragPx = 0f
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        if (!showProCamera && (dragAmount > 0f || storySwipeDragPx > 0f)) {
-                                            val next = (storySwipeDragPx + dragAmount).coerceIn(0f, 320f)
-                                            if (next > 0f) {
-                                                change.consume()
-                                                storySwipeDragPx = next
-                                            }
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        if (storySwipeDragPx >= 110f) {
-                                            storySwipeDragPx = 0f
-                                            showProCamera = true
-                                        } else {
-                                            storySwipeDragPx = 0f
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        storySwipeDragPx = 0f
-                                    }
-                                )
-                            }
-                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = animatedSwipeOffset * 0.45f
-                            }
+                            .testTag("meri_chats_container")
                     ) {
                         Column(
                             modifier = Modifier
@@ -2052,37 +1989,6 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        }
-                    }
-                    if (animatedSwipeOffset > 8f) {
-                        val progress = (animatedSwipeOffset / 110f).coerceIn(0f, 1f)
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = CircleShape,
-                            shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(start = 12.dp)
-                                .graphicsLayer {
-                                    alpha = progress
-                                    scaleX = 0.7f + 0.3f * progress
-                                    scaleY = 0.7f + 0.3f * progress
-                                    translationX = (animatedSwipeOffset * 0.25f) - 16f
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CameraAlt,
-                                    contentDescription = "Open Story Camera",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-                    }
                     }
                     }
                 }
@@ -2091,6 +1997,7 @@ fun HomeScreen(
         }
         }
     }
+}
 }
 
 @Composable

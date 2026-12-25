@@ -18,6 +18,8 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -72,6 +74,7 @@ fun ReelsFeedView(
     showBackButton: Boolean = false,
     onBack: (() -> Unit)? = null,
     onOpenUpload: () -> Unit,
+    onOpenStoryCamera: () -> Unit = {},
     onOpenCreatorProfile: (String) -> Unit,
     onOpenAdminReview: () -> Unit = {},
     onToggleLike: (ReelItem) -> Unit,
@@ -88,6 +91,19 @@ fun ReelsFeedView(
 
     var activeCommentReel by remember { mutableStateOf<ReelItem?>(null) }
     var activeReportReel by remember { mutableStateOf<ReelItem?>(null) }
+    var activeHashtagFilter by remember { mutableStateOf<String?>(null) }
+
+    val displayedReels = remember(reels, activeHashtagFilter) {
+        if (activeHashtagFilter.isNullOrBlank()) {
+            reels
+        } else {
+            val tag = activeHashtagFilter!!.trim().lowercase()
+            reels.filter { r ->
+                r.hashtags.any { it.trim().lowercase() == tag } ||
+                    r.caption.contains(tag, ignoreCase = true)
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -101,20 +117,45 @@ fun ReelsFeedView(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val initialPage = remember(reels, initialReelId) {
+    val initialPage = remember(displayedReels, initialReelId) {
         if (initialReelId.isNullOrBlank()) 0
-        else reels.indexOfFirst { it.id == initialReelId }.coerceAtLeast(0)
+        else displayedReels.indexOfFirst { it.id == initialReelId }.coerceAtLeast(0)
     }
 
     val pagerState = rememberPagerState(
         initialPage = initialPage,
-        pageCount = { reels.size }
+        pageCount = { displayedReels.size }
     )
+
+    var swipeDragX by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(isGuestMode) {
+                detectHorizontalDragGestures(
+                    onDragStart = { swipeDragX = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (dragAmount > 0f || swipeDragX > 0f) {
+                            val next = (swipeDragX + dragAmount).coerceIn(0f, 320f)
+                            if (next > 0f) {
+                                change.consume()
+                                swipeDragX = next
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (swipeDragX >= 80f) {
+                            swipeDragX = 0f
+                            if (isGuestMode) onRequireGoogleLogin() else onOpenStoryCamera()
+                        } else {
+                            swipeDragX = 0f
+                        }
+                    },
+                    onDragCancel = { swipeDragX = 0f }
+                )
+            }
             .testTag("reels_feed_root")
     ) {
         if (reels.isEmpty()) {
@@ -148,7 +189,7 @@ fun ReelsFeedView(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Pehli 30–60 second ki original Reel share karke community ko inspire karein!",
+                    text = "Pehli 1–60 second ki original Reel share karke community ko inspire karein!",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center
@@ -176,7 +217,7 @@ fun ReelsFeedView(
                     .fillMaxSize()
                     .testTag("reels_vertical_pager")
             ) { page ->
-                val reel = reels[page]
+                val reel = displayedReels[page]
                 val isSettledActive = pagerState.settledPage == page &&
                     isLifecycleResumed &&
                     activeCommentReel == null &&
@@ -194,6 +235,7 @@ fun ReelsFeedView(
                         if (isGuestMode) onRequireGoogleLogin() else onToggleLike(reel)
                     },
                     onOpenComments = { activeCommentReel = reel },
+                    onFilterHashtag = { tag -> activeHashtagFilter = tag },
                     onShare = {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -205,6 +247,40 @@ fun ReelsFeedView(
                         if (isGuestMode) onRequireGoogleLogin() else activeReportReel = reel
                     }
                 )
+            }
+        }
+
+        // Active Hashtag Filter Pill
+        activeHashtagFilter?.let { filterTag ->
+            Surface(
+                onClick = { activeHashtagFilter = null },
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF0E7C61).copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, Color(0xFF8EF5C7)),
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(top = 56.dp)
+                    .align(Alignment.TopCenter)
+                    .testTag("reels_active_hashtag_filter_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Tag: $filterTag",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear tag filter",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
 
@@ -277,6 +353,36 @@ fun ReelsFeedView(
                 }
                 Surface(
                     onClick = {
+                        if (isGuestMode) onRequireGoogleLogin() else onOpenStoryCamera()
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("reels_top_story_camera_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CameraAlt,
+                            contentDescription = "Story Camera",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Story",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
                         if (isGuestMode) onRequireGoogleLogin() else onOpenUpload()
                     },
                     shape = RoundedCornerShape(18.dp),
@@ -345,6 +451,7 @@ private fun ReelVideoPage(
     onOpenCreatorProfile: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
+    onFilterHashtag: (String) -> Unit = {},
     onShare: () -> Unit,
     onOpenReport: () -> Unit
 ) {
@@ -538,30 +645,69 @@ private fun ReelVideoPage(
                 .padding(start = 14.dp, bottom = 18.dp, end = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (reel.isAiGenerated) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF4A148C).copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, Color(0xFFEA80FC)),
-                    modifier = Modifier.testTag("reel_ai_badge_${reel.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (reel.category.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF0E7C61).copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, Color(0xFF8EF5C7).copy(alpha = 0.6f)),
+                        modifier = Modifier.testTag("reel_category_chip_${reel.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "AI-Generated Content",
-                            tint = Color(0xFFEA80FC),
-                            modifier = Modifier.size(13.dp)
-                        )
                         Text(
-                            text = "AI-Generated",
+                            text = reel.category,
                             color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                    }
+                }
+
+                if (reel.audience.contains("18+")) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFFD32F2F).copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, Color(0xFFFF8A80)),
+                        modifier = Modifier.testTag("reel_18plus_badge_${reel.id}")
+                    ) {
+                        Text(
+                            text = "18+",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                if (reel.isAiGenerated) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF4A148C).copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, Color(0xFFEA80FC)),
+                        modifier = Modifier.testTag("reel_ai_badge_${reel.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "AI-Generated Content",
+                                tint = Color(0xFFEA80FC),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "AI-Generated",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
                 }
             }
@@ -616,6 +762,34 @@ private fun ReelVideoPage(
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            val reelTags = remember(reel) {
+                if (reel.hashtags.isNotEmpty()) reel.hashtags
+                else Regex("#[\\w]+").findAll(reel.caption).map { it.value }.distinct().toList()
+            }
+            if (reelTags.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    reelTags.take(4).forEach { tag ->
+                        Surface(
+                            onClick = { onFilterHashtag(tag) },
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier.testTag("reel_tag_${tag.removePrefix("#")}")
+                        ) {
+                            Text(
+                                text = tag,
+                                color = Color(0xFF8EF5C7),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
