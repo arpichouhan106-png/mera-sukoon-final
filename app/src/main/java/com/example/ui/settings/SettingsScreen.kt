@@ -36,10 +36,12 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SupportAgent
@@ -146,6 +148,8 @@ fun SettingsScreen(
     onUnlockVipFrame: () -> Unit = {},
     onlineVisibilityEnabled: Boolean = true,
     onToggleOnlineVisibility: (Boolean) -> Unit = {},
+    isPrivateAccount: Boolean = false,
+    onTogglePrivateAccount: (Boolean) -> Unit = {},
     blockedUserIds: List<String> = emptyList(),
     onLoadBlockedUserProfile: (String, (UserPublicProfile?) -> Unit) -> Unit = { _, cb -> cb(null) },
     onUnblockUser: (targetUid: String, displayName: String) -> Unit = { _, _ -> },
@@ -757,6 +761,47 @@ fun SettingsScreen(
                                 checked = onlineVisibilityEnabled,
                                 onCheckedChange = { onToggleOnlineVisibility(it) },
                                 modifier = Modifier.testTag("settings_online_visibility_switch")
+                            )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp))
+
+                        // Account Privacy Toggle ("Private Account")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_private_account_row")
+                                .clickable { onTogglePrivateAccount(!isPrivateAccount) }
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isPrivateAccount) Icons.Default.Lock else Icons.Default.Public,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Private Account",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (isPrivateAccount) {
+                                        "Private: Media POST sirf accepted followers ko dikhenge. Likhi hui Dil Ki Baat sabko Anjaan Dost ke roop me dikhegi."
+                                    } else {
+                                        "Public: Media POST sabhi signed-in users ko dikhenge."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            Switch(
+                                checked = isPrivateAccount,
+                                onCheckedChange = { onTogglePrivateAccount(it) },
+                                modifier = Modifier.testTag("settings_private_account_switch")
                             )
                         }
 

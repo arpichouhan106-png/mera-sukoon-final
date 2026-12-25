@@ -759,6 +759,32 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun updatePrivateAccount(isPrivateAccount: Boolean): Result<Unit> {
+        if (isGuestMode || db == null) {
+            guestPublicProfile.value = guestPublicProfile.value?.copy(
+                isPrivateAccount = isPrivateAccount,
+                updatedAt = Timestamp.now()
+            )
+            return Result.success(Unit)
+        }
+        val uid = effectiveUidOrNull() ?: return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            requireDb().collection("users").document(uid).update(
+                mapOf(
+                    "isPrivateAccount" to isPrivateAccount,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateProfile(
         uniqueId: String,
         nickname: String,
@@ -3778,6 +3804,8 @@ class MeraSukoonRepository(
                 musicLyricsText = cleanMusicLyrics,
                 musicFontStyle = cleanMusicFont,
                 goldHighlightUntilMs = 0L,
+                postType = "dil_ki_baat",
+                visibility = "public",
                 createdAtMs = nowMs,
                 createdAt = Timestamp.now()
             )
@@ -3787,7 +3815,7 @@ class MeraSukoonRepository(
 
         val path = "confessions/$confessionId"
         return try {
-            val payload = hashMapOf<String, Any>(
+            val basePayload = hashMapOf<String, Any>(
                 "authorId" to uid,
                 "displayAlias" to "Ek Anjaan Saathi",
                 "text" to trimmed,
@@ -3804,7 +3832,168 @@ class MeraSukoonRepository(
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (cleanImage != null) payload["customImageBase64"] = cleanImage
+            if (cleanImage != null) basePayload["customImageBase64"] = cleanImage
+            if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {
+                basePayload["musicTitle"] = cleanMusicTitle
+                if (cleanMusicArtist != null) basePayload["musicArtist"] = cleanMusicArtist
+                if (cleanMusicCover != null) basePayload["musicCoverUrl"] = cleanMusicCover
+                if (cleanMusicUrl != null) basePayload["musicUrl"] = cleanMusicUrl
+                if (cleanMusicAudioBase64 != null) basePayload["musicAudioBase64"] = cleanMusicAudioBase64
+                basePayload["musicStartMs"] = cleanMusicStart
+                basePayload["musicDurationMs"] = cleanMusicDur
+                basePayload["musicShowLyrics"] = cleanMusicShowLyrics
+                if (cleanMusicLyrics != null) basePayload["musicLyricsText"] = cleanMusicLyrics
+                basePayload["musicFontStyle"] = cleanMusicFont
+            }
+            val fullPayload = HashMap(basePayload).apply {
+                put("postType", "dil_ki_baat")
+                put("visibility", "public")
+            }
+            try {
+                requireDb().collection("confessions").document(confessionId).set(fullPayload).await()
+            } catch (permErr: FirebaseFirestoreException) {
+                if (permErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    // Fallback strictly for public written Dil Ki Baat if live Console rules haven't added optional postType/visibility keys yet
+                    requireDb().collection("confessions").document(confessionId).set(basePayload).await()
+                } else {
+                    throw permErr
+                }
+            }
+            Result.success(confessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createMediaPost(
+        myProfile: UserPublicProfile,
+        isPrivateAccount: Boolean,
+        mediaType: String,
+        caption: String,
+        imageBase64: String? = null,
+        videoBase64: String? = null,
+        videoDurationMs: Long = 0L,
+        musicTitle: String? = null,
+        musicArtist: String? = null,
+        musicCoverUrl: String? = null,
+        musicUrl: String? = null,
+        musicAudioBase64: String? = null,
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 0L,
+        musicShowLyrics: Boolean = false,
+        musicLyricsText: String? = null,
+        musicFontStyle: String = "POETIC_ITALIC"
+    ): Result<String> {
+        val cleanMediaType = mediaType.trim().uppercase().takeIf { it == "PHOTO" || it == "VIDEO" }
+            ?: return Result.failure(IllegalArgumentException("Invalid media type."))
+        val cleanImage = imageBase64?.takeIf { it.isNotBlank() && it.length <= 320_000 }
+        val cleanVideo = videoBase64?.takeIf { it.isNotBlank() && it.length <= 760_000 }
+        if (cleanMediaType == "PHOTO" && cleanImage == null) {
+            return Result.failure(IllegalArgumentException("Photo size bahut bada hai ya load nahi hui."))
+        }
+        if (cleanMediaType == "VIDEO" && cleanVideo == null) {
+            return Result.failure(IllegalArgumentException("Video compress nahi ho saki. Chhoti clip try karein."))
+        }
+        val cleanCaption = caption.trim().take(600).ifBlank {
+            if (cleanMediaType == "VIDEO") "Shared a video" else "Shared a photo"
+        }
+        if (ProfanityFilter.containsProfanity(cleanCaption)) {
+            return Result.failure(IllegalArgumentException("Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."))
+        }
+        val visibilityValue = if (isPrivateAccount) "private" else "public"
+        val cleanDisplayName = myProfile.publicDisplayName().trim().take(40).ifBlank { "Dost" }
+        val cleanUsername = myProfile.uniqueId.trim().take(40)
+        val cleanAvatarBase64 = myProfile.avatarBase64?.takeIf { it.isNotBlank() && it.length <= 360_000 }
+        val cleanMusicTitle = musicTitle?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+        val cleanMusicArtist = musicArtist?.trim()?.takeIf { it.isNotBlank() }?.take(100)
+        val cleanMusicCover = musicCoverUrl?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanMusicUrl = musicUrl?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanMusicAudioBase64 = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 450_000 }
+        val cleanMusicStart = musicStartMs.coerceIn(0L, 3_600_000L)
+        val cleanMusicDur = musicDurationMs.coerceIn(0L, 30_000L)
+        val cleanMusicLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
+        val cleanMusicShowLyrics = musicShowLyrics && cleanMusicLyrics != null
+        val cleanMusicFont = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" }
+
+        val nowMs = System.currentTimeMillis()
+        val postId = UUID.randomUUID().toString()
+        val uid = requireUserId()
+
+        if (isGuestMode || db == null) {
+            val post = DilKiBaatPost(
+                id = postId,
+                authorId = uid,
+                displayAlias = "Ek Anjaan Saathi",
+                text = cleanCaption,
+                category = "Media Post",
+                moodTag = if (isPrivateAccount) "Private Post" else "Public Post",
+                bgThemeId = "SHAAM_CHAI_MOON",
+                customImageBase64 = if (cleanMediaType == "PHOTO") cleanImage else null,
+                particleEffect = "NONE",
+                fontStyle = "MODERN_BOLD",
+                musicTitle = cleanMusicTitle,
+                musicArtist = cleanMusicArtist,
+                musicCoverUrl = cleanMusicCover,
+                musicUrl = cleanMusicUrl,
+                musicAudioBase64 = cleanMusicAudioBase64,
+                musicStartMs = cleanMusicStart,
+                musicDurationMs = cleanMusicDur,
+                musicShowLyrics = cleanMusicShowLyrics,
+                musicLyricsText = cleanMusicLyrics,
+                musicFontStyle = cleanMusicFont,
+                goldHighlightUntilMs = 0L,
+                postType = "media_post",
+                visibility = visibilityValue,
+                mediaType = cleanMediaType,
+                videoBase64 = if (cleanMediaType == "VIDEO") cleanVideo else null,
+                videoDurationMs = if (cleanMediaType == "VIDEO") videoDurationMs.coerceIn(0L, 30_000L) else 0L,
+                authorDisplayName = cleanDisplayName,
+                authorUsername = cleanUsername,
+                authorAvatarIndex = myProfile.avatarIndex,
+                authorAvatarBase64 = cleanAvatarBase64,
+                createdAtMs = nowMs,
+                createdAt = Timestamp.now()
+            )
+            guestConfessions.value = listOf(post) + guestConfessions.value
+            return Result.success(postId)
+        }
+
+        val path = "confessions/$postId"
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "authorId" to uid,
+                "displayAlias" to "Ek Anjaan Saathi",
+                "postType" to "media_post",
+                "visibility" to visibilityValue,
+                "mediaType" to cleanMediaType,
+                "text" to cleanCaption,
+                "category" to "Media Post",
+                "moodTag" to if (isPrivateAccount) "Private Post" else "Public Post",
+                "bgThemeId" to "SHAAM_CHAI_MOON",
+                "particleEffect" to "NONE",
+                "fontStyle" to "MODERN_BOLD",
+                "authorDisplayName" to cleanDisplayName,
+                "authorUsername" to cleanUsername,
+                "authorAvatarIndex" to myProfile.avatarIndex,
+                "heartUserIds" to emptyList<String>(),
+                "hugUserIds" to emptyList<String>(),
+                "sparkleUserIds" to emptyList<String>(),
+                "shareCount" to 0L,
+                "goldHighlightUntilMs" to 0L,
+                "rewardClaimed" to false,
+                "createdAtMs" to nowMs,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanAvatarBase64 != null) payload["authorAvatarBase64"] = cleanAvatarBase64
+            if (cleanMediaType == "PHOTO" && cleanImage != null) {
+                payload["customImageBase64"] = cleanImage
+            } else if (cleanMediaType == "VIDEO" && cleanVideo != null) {
+                payload["videoBase64"] = cleanVideo
+                payload["videoDurationMs"] = videoDurationMs.coerceIn(0L, 30_000L)
+            }
             if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {
                 payload["musicTitle"] = cleanMusicTitle
                 if (cleanMusicArtist != null) payload["musicArtist"] = cleanMusicArtist
@@ -3817,8 +4006,9 @@ class MeraSukoonRepository(
                 if (cleanMusicLyrics != null) payload["musicLyricsText"] = cleanMusicLyrics
                 payload["musicFontStyle"] = cleanMusicFont
             }
-            requireDb().collection("confessions").document(confessionId).set(payload).await()
-            Result.success(confessionId)
+            // NEVER strip postType or visibility on media_post so privacy & reward exclusion are strictly enforced.
+            requireDb().collection("confessions").document(postId).set(payload).await()
+            Result.success(postId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

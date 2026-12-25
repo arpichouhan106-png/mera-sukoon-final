@@ -2,15 +2,15 @@ package com.example.ui.stories
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
-import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
-import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -19,7 +19,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -49,87 +48,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AlternateEmail
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FilterVintage
-import androidx.compose.material.icons.filled.FlashAuto
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Title
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -140,17 +70,16 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -164,21 +93,25 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import com.example.R
 import com.example.data.PrivateChat
-import com.example.ui.ads.RewardedVideoAdDialog
-import com.example.ui.components.AvatarBadge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
-import kotlin.math.roundToInt
 
-private const val PRO_CAMERA_MAX_VIDEO_MS = 30_000L
+private const val STORY_CAMERA_MAX_VIDEO_MS = 30_000L
+private const val REEL_CAMERA_MAX_VIDEO_MS = 60_000L
+private const val FILTER_PREFS_NAME = "mera_sukoon_camera_prefs"
+private const val SAVED_FILTERS_KEY = "saved_filter_ids"
+
+enum class ProCameraMode(val label: String) {
+    POST("POST"),
+    STORY("STORY"),
+    REEL("REEL"),
+    LIVE("LIVE")
+}
 
 @Composable
 fun MeraSukoonProCamera(
@@ -204,7 +137,36 @@ fun MeraSukoonProCamera(
         onResult: (Boolean, String) -> Unit
     ) -> Unit = { _, _, _, _, _, onRes -> onRes(false, "Unavailable") },
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenLiveMode: (() -> Unit)? = null,
+    reelUploadsUsedToday: Int = 0,
+    onCheckDuplicateReelHash: (suspend (String) -> Boolean)? = null,
+    onPublishReel: (
+        (
+            videoUrl: String,
+            thumbnailUrl: String,
+            caption: String,
+            durationSeconds: Long,
+            fileHash: String,
+            isAiGenerated: Boolean,
+            copyrightConfirmed: Boolean,
+            onResult: (Result<String>) -> Unit
+        ) -> Unit
+    )? = null,
+    onReelPublished: (() -> Unit)? = null,
+    isPrivateAccount: Boolean = false,
+    onPublishMediaPost: (
+        (
+            mediaType: String,
+            caption: String,
+            imageBase64: String?,
+            videoBase64: String?,
+            videoDurationMs: Long,
+            music: StoryMusicSelection?,
+            onResult: (Result<String>) -> Unit
+        ) -> Unit
+    )? = null,
+    onMediaPostPublished: (() -> Unit)? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -250,221 +212,62 @@ fun MeraSukoonProCamera(
             onPostRichStory = onPostRichStory,
             onSendToFriend = onSendToFriend,
             onShowMessage = onShowMessage,
-            onDismiss = onDismiss
+            onDismiss = onDismiss,
+            onOpenLiveMode = onOpenLiveMode,
+            reelUploadsUsedToday = reelUploadsUsedToday,
+            onCheckDuplicateReelHash = onCheckDuplicateReelHash,
+            onPublishReel = onPublishReel,
+            onReelPublished = onReelPublished,
+            isPrivateAccount = isPrivateAccount,
+            onPublishMediaPost = onPublishMediaPost,
+            onMediaPostPublished = onMediaPostPublished
         )
     }
 }
 
-private fun applyRenderEffectToPreview(previewView: PreviewView, filter: CameraLensFilter) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val effect = if (filter == CameraLensFilter.ORIGINAL) {
-        null
-    } else {
-        AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(buildAndroidColorMatrix(filter)))
-    }
+internal fun applyFilterToPreviewView(previewView: PreviewView, filter: CameraLensFilter) {
     val texture = (0 until previewView.childCount)
         .map { previewView.getChildAt(it) }
-        .firstOrNull { it is TextureView }
+        .firstOrNull { it is TextureView } as? TextureView
     if (texture != null) {
-        previewView.setRenderEffect(null)
-        texture.setRenderEffect(effect)
-    } else {
-        previewView.setRenderEffect(effect)
-    }
-}
-
-private fun applyRenderEffectToTextureView(textureView: TextureView, filter: CameraLensFilter) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val effect = if (filter == CameraLensFilter.ORIGINAL) {
-        null
-    } else {
-        AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(buildAndroidColorMatrix(filter)))
-    }
-    textureView.setRenderEffect(effect)
-}
-
-@Composable
-private fun CircularLensOrbRow(
-    selectedCategory: CameraFilterCategory,
-    selectedFilter: CameraLensFilter,
-    onSelectFilter: (CameraLensFilter) -> Unit,
-    orbSize: Dp = 54.dp,
-    modifier: Modifier = Modifier
-) {
-    val lenses = remember(selectedCategory) { CameraLensFilter.forCategory(selectedCategory) }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(selectedCategory) {
-        val activeIdx = lenses.indexOf(selectedFilter)
-        if (activeIdx >= 0) {
-            listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            previewView.setRenderEffect(null)
         } else {
-            listState.scrollToItem(0)
+            previewView.setLayerType(View.LAYER_TYPE_NONE, null)
         }
-    }
-
-    LaunchedEffect(selectedFilter) {
-        val idx = lenses.indexOf(selectedFilter)
-        if (idx >= 0) {
-            listState.animateScrollToItem((idx - 1).coerceAtLeast(0))
-        }
-    }
-
-    LazyRow(
-        state = listState,
-        contentPadding = PaddingValues(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("camera_circular_lens_carousel")
-    ) {
-        itemsIndexed(lenses, key = { _, lens -> lens.id }) { _, lens ->
-            val isSelected = selectedFilter == lens
-            val orbScale by animateFloatAsState(
-                targetValue = if (isSelected) 1.12f else 0.94f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                label = "lens_orb_scale_${lens.id}"
-            )
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .width(66.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelectFilter(lens) }
-                    .padding(vertical = 2.dp)
-                    .testTag("camera_lens_orb_${lens.id}")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(orbSize)
-                        .scale(orbScale)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(lens.swatchStartColor),
-                                    Color(lens.swatchEndColor)
-                                )
-                            )
-                        )
-                        .border(
-                            width = if (isSelected) 2.8.dp else 1.2.dp,
-                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.45f),
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    when (lens) {
-                        CameraLensFilter.FOUR_GRID_COLLAGE -> {
-                            Canvas(modifier = Modifier.size(orbSize * 0.46f)) {
-                                drawLine(
-                                    color = Color.White,
-                                    start = androidx.compose.ui.geometry.Offset(size.width / 2f, 0f),
-                                    end = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height),
-                                    strokeWidth = 2.dp.toPx()
-                                )
-                                drawLine(
-                                    color = Color.White,
-                                    start = androidx.compose.ui.geometry.Offset(0f, size.height / 2f),
-                                    end = androidx.compose.ui.geometry.Offset(size.width, size.height / 2f),
-                                    strokeWidth = 2.dp.toPx()
-                                )
-                                drawRect(
-                                    color = Color.White,
-                                    style = Stroke(width = 2.dp.toPx())
-                                )
-                            }
-                        }
-                        CameraLensFilter.SUNDAY_LIVE_TIME -> {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = lens.shortBadge,
-                                color = if (lens == CameraLensFilter.DAZZLING ||
-                                    lens == CameraLensFilter.KOREAN_GLASS_SKIN ||
-                                    lens == CameraLensFilter.SOFT_BLUSH ||
-                                    lens == CameraLensFilter.PEACH_CREAM ||
-                                    lens == CameraLensFilter.GLOSSIER ||
-                                    lens == CameraLensFilter.SPARKLE_BOKEH ||
-                                    lens == CameraLensFilter.NATURAL_GLOW
-                                ) {
-                                    Color(0xFF1E293B)
-                                } else {
-                                    Color.White
-                                },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.5.sp
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = lens.label,
-                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
-                    fontSize = 10.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
+        applyFilterToTextureView(texture, filter)
+    } else {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val effect = if (filter == CameraLensFilter.ORIGINAL) null
+            else AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(buildAndroidColorMatrix(filter)))
+            previewView.setRenderEffect(effect)
+        } else if (filter == CameraLensFilter.ORIGINAL) {
+            previewView.setLayerType(View.LAYER_TYPE_NONE, null)
+        } else {
+            val paint = Paint().apply {
+                colorFilter = ColorMatrixColorFilter(buildAndroidColorMatrix(filter))
             }
+            previewView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
         }
     }
 }
 
-@Composable
-private fun LensCategoryTabsBar(
-    selectedCategory: CameraFilterCategory,
-    onSelectCategory: (CameraFilterCategory) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.54f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-        modifier = modifier
-            .padding(horizontal = 14.dp)
-            .testTag("camera_category_tabs_bar")
-    ) {
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CameraFilterCategory.entries.forEach { cat ->
-                val active = selectedCategory == cat
-                Surface(
-                    shape = CircleShape,
-                    color = if (active) Color.White else Color.Transparent,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable { onSelectCategory(cat) }
-                        .testTag("camera_cat_tab_${cat.id}")
-                ) {
-                    Text(
-                        text = cat.label,
-                        color = if (active) Color(0xFF0A1412) else Color.White.copy(alpha = 0.85f),
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
+internal fun applyFilterToTextureView(textureView: TextureView, filter: CameraLensFilter) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val effect = if (filter == CameraLensFilter.ORIGINAL) {
+            null
+        } else {
+            AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(buildAndroidColorMatrix(filter)))
+        }
+        textureView.setRenderEffect(effect)
+    } else {
+        if (filter == CameraLensFilter.ORIGINAL) {
+            textureView.setLayerType(View.LAYER_TYPE_NONE, null)
+        } else {
+            val paint = Paint().apply {
+                colorFilter = ColorMatrixColorFilter(buildAndroidColorMatrix(filter))
             }
+            textureView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
         }
     }
 }
@@ -493,19 +296,59 @@ private fun MeraSukoonProCameraContent(
         onResult: (Boolean, String) -> Unit
     ) -> Unit,
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenLiveMode: (() -> Unit)?,
+    reelUploadsUsedToday: Int,
+    onCheckDuplicateReelHash: (suspend (String) -> Boolean)?,
+    onPublishReel: (
+        (
+            videoUrl: String,
+            thumbnailUrl: String,
+            caption: String,
+            durationSeconds: Long,
+            fileHash: String,
+            isAiGenerated: Boolean,
+            copyrightConfirmed: Boolean,
+            onResult: (Result<String>) -> Unit
+        ) -> Unit
+    )?,
+    onReelPublished: (() -> Unit)?,
+    isPrivateAccount: Boolean,
+    onPublishMediaPost: (
+        (
+            mediaType: String,
+            caption: String,
+            imageBase64: String?,
+            videoBase64: String?,
+            videoDurationMs: Long,
+            music: StoryMusicSelection?,
+            onResult: (Result<String>) -> Unit
+        ) -> Unit
+    )?,
+    onMediaPostPublished: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    val prefs = remember { context.getSharedPreferences(FILTER_PREFS_NAME, Context.MODE_PRIVATE) }
+    var savedFilterIds by remember {
+        mutableStateOf(prefs.getStringSet(SAVED_FILTERS_KEY, emptySet())?.toSet().orEmpty())
+    }
 
     var capturedMedia by remember(initialEditorMedia) {
         mutableStateOf<Pair<String, Uri>?>(initialEditorMedia)
     }
 
-    var selectedCategory by remember { mutableStateOf(CameraFilterCategory.FOR_YOU) }
-    var selectedFilter by remember { mutableStateOf(CameraLensFilter.IPHONE_15_PRO_HDR) }
+    var cameraMode by remember { mutableStateOf(ProCameraMode.STORY) }
+    var selectedFilter by remember { mutableStateOf(CameraLensFilter.ORIGINAL) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showCreateTextDialog by remember { mutableStateOf(false) }
+    var draftOverlayText by remember { mutableStateOf("") }
+    var isLoopMode by remember { mutableStateOf(false) }
+    var showMoreLeftTools by remember { mutableStateOf(false) }
 
     var isFrontCamera by remember { mutableStateOf(true) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
@@ -514,6 +357,13 @@ private fun MeraSukoonProCameraContent(
     var isRecordingVideo by remember { mutableStateOf(false) }
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     var cameraErrorText by remember { mutableStateOf<String?>(null) }
+    var liveFilterThumbBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    val maxVideoDurationMs = if (cameraMode == ProCameraMode.REEL) {
+        REEL_CAMERA_MAX_VIDEO_MS
+    } else {
+        STORY_CAMERA_MAX_VIDEO_MS
+    }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -550,7 +400,6 @@ private fun MeraSukoonProCameraContent(
 
     val lipSyncPlayer = remember { StoryAudioPlayerController(context) }
 
-    // Immediately stop/release playback on minimize, pause, stop, back, or dialog close
     DisposableEffect(lifecycleOwner, lipSyncPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
@@ -569,39 +418,9 @@ private fun MeraSukoonProCameraContent(
     ) { uri ->
         if (uri != null) {
             val mime = context.contentResolver.getType(uri).orEmpty()
-            val mediaType = if (mime.startsWith("video/")) "VIDEO" else "PHOTO"
+            val mediaType = if (mime.startsWith("video/") || cameraMode == ProCameraMode.REEL) "VIDEO" else "PHOTO"
             lipSyncPlayer.stop()
             capturedMedia = mediaType to uri
-        }
-    }
-
-    val videoContentFallbackLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            lipSyncPlayer.stop()
-            capturedMedia = "VIDEO" to uri
-        }
-    }
-
-    val videoGalleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            lipSyncPlayer.stop()
-            capturedMedia = "VIDEO" to uri
-        }
-    }
-
-    fun launchVideoPicker() {
-        try {
-            videoGalleryLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-            )
-        } catch (_: Exception) {
-            try {
-                videoContentFallbackLauncher.launch("video/*")
-            } catch (_: Exception) {}
         }
     }
 
@@ -618,7 +437,7 @@ private fun MeraSukoonProCameraContent(
                     synthPresetIndex = music.synthPresetIndex
                 )
             }
-            while (isRecordingVideo && recordingElapsedMs < PRO_CAMERA_MAX_VIDEO_MS) {
+            while (isRecordingVideo && recordingElapsedMs < maxVideoDurationMs) {
                 delay(100L)
                 recordingElapsedMs += 100L
             }
@@ -651,7 +470,17 @@ private fun MeraSukoonProCameraContent(
                     capturedMedia = null
                 }
             },
-            onCloseAll = onDismiss
+            onCloseAll = onDismiss,
+            cameraMode = cameraMode,
+            initialOverlayText = draftOverlayText,
+            isLoopMode = isLoopMode,
+            reelUploadsUsedToday = reelUploadsUsedToday,
+            onCheckDuplicateReelHash = onCheckDuplicateReelHash,
+            onPublishReel = onPublishReel,
+            onReelPublished = onReelPublished,
+            isPrivateAccount = isPrivateAccount,
+            onPublishMediaPost = onPublishMediaPost,
+            onMediaPostPublished = onMediaPostPublished
         )
         return
     }
@@ -669,6 +498,131 @@ private fun MeraSukoonProCameraContent(
         )
     }
 
+    if (showCreateTextDialog) {
+        var input by remember(draftOverlayText) { mutableStateOf(draftOverlayText) }
+        AlertDialog(
+            onDismissRequest = { showCreateTextDialog = false },
+            title = { Text("Create / Text Overlay", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { if (it.length <= 120) input = it },
+                    placeholder = { Text("Add text for your Story or Reel...") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    draftOverlayText = input.trim()
+                    showCreateTextDialog = false
+                }) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    draftOverlayText = ""
+                    showCreateTextDialog = false
+                }) {
+                    Text("Clear")
+                }
+            }
+        )
+    }
+
+    if (showSettingsSheet) {
+        @OptIn(ExperimentalMaterial3Api::class)
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            containerColor = Color(0xFF14181E),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Camera Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showSettingsSheet = false
+                            showMusicSheet = true
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Music Shortcut", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = selectedMusic?.title ?: "Tap to browse songs",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.68f)
+                            )
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.Cameraswitch, contentDescription = null, tint = Color.White)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Live Filters", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = "TextureView (COMPATIBLE) • Real ColorMatrix active",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.68f)
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = null, tint = Color.White)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Recording Limits", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = "STORY: Photo / up to 30s • REEL: 1–60s video",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.68f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     val currentFilterState by rememberUpdatedState(selectedFilter)
     val previewView = remember {
         PreviewView(context).apply {
@@ -680,7 +634,7 @@ private fun MeraSukoonProCameraContent(
             )
             setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
                 override fun onChildViewAdded(parent: View?, child: View?) {
-                    post { applyRenderEffectToPreview(this@apply, currentFilterState) }
+                    post { applyFilterToPreviewView(this@apply, currentFilterState) }
                 }
 
                 override fun onChildViewRemoved(parent: View?, child: View?) = Unit
@@ -693,8 +647,27 @@ private fun MeraSukoonProCameraContent(
     val activeRecordingState = remember { mutableStateOf<Recording?>(null) }
 
     LaunchedEffect(selectedFilter, hasCameraPermission) {
-        applyRenderEffectToPreview(previewView, selectedFilter)
-        previewView.post { applyRenderEffectToPreview(previewView, selectedFilter) }
+        applyFilterToPreviewView(previewView, selectedFilter)
+        previewView.post { applyFilterToPreviewView(previewView, selectedFilter) }
+    }
+
+    // Grab a lightweight preview frame periodically for the circular 52.dp photo-preview filter thumbnails
+    LaunchedEffect(hasCameraPermission, cameraErrorText, isFrontCamera) {
+        if (!hasCameraPermission || cameraErrorText != null) return@LaunchedEffect
+        delay(900L)
+        repeat(4) {
+            val frame = runCatching {
+                previewView.bitmap?.let { raw ->
+                    val scaled = Bitmap.createScaledBitmap(raw, 128, 128, true)
+                    if (scaled != raw) runCatching { raw.recycle() }
+                    scaled
+                }
+            }.getOrNull()
+            if (frame != null) {
+                liveFilterThumbBitmap = frame
+            }
+            delay(2_200L)
+        }
     }
 
     DisposableEffect(hasCameraPermission, isFrontCamera, flashMode, lifecycleOwner) {
@@ -765,7 +738,7 @@ private fun MeraSukoonProCameraContent(
                     }
                     imageCaptureState.value = imgCapture
                     cameraErrorText = null
-                    previewView.post { applyRenderEffectToPreview(previewView, currentFilterState) }
+                    previewView.post { applyFilterToPreviewView(previewView, currentFilterState) }
                 } catch (_: Exception) {
                     cameraErrorText = "Camera preview is device par unavailable hai — Gallery se photo ya video chunein!"
                 }
@@ -856,7 +829,7 @@ private fun MeraSukoonProCameraContent(
                         capturedMedia = "VIDEO" to outUri
                     } else {
                         runCatching { videoFile.delete() }
-                        onShowMessage("Video record nahi ho saki. Thodi lambi hold karke try karein.")
+                        onShowMessage("Video record nahi ho saki. Thodi der hold karke try karein.")
                     }
                 }
             }
@@ -871,26 +844,64 @@ private fun MeraSukoonProCameraContent(
         }
     }
 
-    LaunchedEffect(isRecordingVideo, recordingElapsedMs) {
-        if (isRecordingVideo && recordingElapsedMs >= PRO_CAMERA_MAX_VIDEO_MS) {
+    LaunchedEffect(isRecordingVideo, recordingElapsedMs, maxVideoDurationMs) {
+        if (isRecordingVideo && recordingElapsedMs >= maxVideoDurationMs) {
             stopVideoRecordingCapture()
         }
     }
 
-    Box(
+    val filterListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = PRO_CAMERA_CORE_FILTERS.indexOf(selectedFilter).coerceAtLeast(0)
+    )
+
+    // Keep selectedFilter in sync with whichever 52.dp thumbnail sits centered in the 74.dp ring
+    val centeredFilterIndex by remember {
+        derivedStateOf {
+            val layoutInfo = filterListState.layoutInfo
+            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            layoutInfo.visibleItemsInfo.minByOrNull { item ->
+                kotlin.math.abs((item.offset + item.size / 2) - viewportCenter)
+            }?.index ?: 0
+        }
+    }
+    LaunchedEffect(centeredFilterIndex) {
+        if (!isRecordingVideo) {
+            val f = PRO_CAMERA_CORE_FILTERS.getOrNull(centeredFilterIndex)
+            if (f != null && f != selectedFilter) {
+                selectedFilter = f
+            }
+        }
+    }
+
+    fun selectAndCenterFilter(filter: CameraLensFilter) {
+        selectedFilter = filter
+        val idx = PRO_CAMERA_CORE_FILTERS.indexOf(filter)
+        if (idx >= 0) {
+            scope.launch { filterListState.animateScrollToItem(idx) }
+        }
+    }
+
+    val isCurrentFilterSaved = selectedFilter.id in savedFilterIds
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .testTag("mera_sukoon_pro_camera")
     ) {
-        // 1. Live CameraX Viewfinder + Real-Time Filter Grading + Live Overlay
-        if (hasCameraPermission && cameraErrorText == null) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Live Camera Preview Container with Rounded Bottom Corners (24.dp) above Solid Black Bottom Bar
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .background(Color(0xFF0A0C0F))
+        ) {
+            if (hasCameraPermission && cameraErrorText == null) {
                 AndroidView(
                     factory = { previewView },
                     modifier = Modifier.fillMaxSize()
                 )
-
                 if (selectedFilter.previewOverlayAlpha > 0f) {
                     Box(
                         modifier = Modifier
@@ -901,1465 +912,695 @@ private fun MeraSukoonProCameraContent(
                             )
                     )
                 }
-
                 LiveEffectOverlay(filter = selectedFilter)
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Videocam,
-                    contentDescription = null,
-                    tint = Color(0xFF26A69A),
-                    modifier = Modifier.size(56.dp)
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = cameraErrorText ?: "Camera kholne ke liye Camera permission dein",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!hasCameraPermission) {
-                        Button(
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = null,
+                        tint = Color(0xFF26A69A),
+                        modifier = Modifier.size(56.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = cameraErrorText ?: "Camera kholne ke liye Camera permission dein",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!hasCameraPermission) {
+                            Button(
+                                onClick = {
+                                    permissionLauncher.launch(
+                                        arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069))
+                            ) {
+                                Text("Allow Camera")
+                            }
+                        }
+                        OutlinedButton(
                             onClick = {
-                                permissionLauncher.launch(
-                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(
+                                        if (cameraMode == ProCameraMode.REEL) {
+                                            ActivityResultContracts.PickVisualMedia.VideoOnly
+                                        } else {
+                                            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                        }
+                                    )
                                 )
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069))
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                         ) {
-                            Text("Allow Camera")
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open Gallery")
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            galleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        },
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                    ) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open Gallery")
-                    }
                 }
             }
-        }
 
-        // Front-Camera Screen Flash Overlay
-        AnimatedVisibility(
-            visible = showScreenFlash,
-            enter = fadeIn(tween(60)),
-            exit = fadeOut(tween(180))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.White.copy(alpha = 0.85f))
-            )
-        }
-
-        // 2. Top Controls: Close | Add Music Pill | Flash + Flip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(
-                onClick = {
-                    lipSyncPlayer.stop()
-                    if (isRecordingVideo) stopVideoRecordingCapture()
-                    onDismiss()
-                },
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                    .testTag("camera_close_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close camera",
-                    tint = Color.White
-                )
-            }
-
-            if (isRecordingVideo) {
-                val sec = (recordingElapsedMs / 1000L).toInt()
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xFFD32F2F),
-                    modifier = Modifier.testTag("camera_recording_timer")
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "REC 00:%02d / 00:30", sec),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
-                }
-            } else {
-                Surface(
-                    shape = CircleShape,
-                    color = if (selectedMusic != null) Color(0xFF008069).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.50f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+            // LIVE Mode overlay prompt
+            if (cameraMode == ProCameraMode.LIVE) {
+                Box(
                     modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(horizontal = 8.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable { showMusicSheet = true }
-                        .testTag("camera_add_music_pill")
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xCC14181E),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                        modifier = Modifier.padding(horizontal = 28.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.MusicNote,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = selectedMusic?.title ?: "Add Music",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (selectedMusic != null) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove music",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { selectedMusic = null }
+                                imageVector = Icons.Default.WifiTethering,
+                                contentDescription = null,
+                                tint = Color(0xFFFF5252),
+                                modifier = Modifier.size(36.dp)
                             )
+                            Text(
+                                text = "Go Live on Mera Sukoon",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "Apne existing Live Listeners & Dil Se Sukoon flow se turant judein.",
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = {
+                                    lipSyncPlayer.stop()
+                                    if (onOpenLiveMode != null) {
+                                        onOpenLiveMode()
+                                    } else {
+                                        onShowMessage("Home screen se Dil Se Sukoon Live tab kholein!")
+                                        onDismiss()
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("camera_go_live_button")
+                            ) {
+                                Text("Open Live Flow", fontWeight = FontWeight.Bold, color = Color.White)
+                            }
                         }
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IconButton(
-                    onClick = {
-                        flashMode = when (flashMode) {
-                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                            else -> ImageCapture.FLASH_MODE_OFF
-                        }
-                    },
+            // Front-Camera Screen Flash Overlay
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScreenFlash,
+                enter = fadeIn(tween(60)),
+                exit = fadeOut(tween(180))
+            ) {
+                Box(
                     modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                        .testTag("camera_flash_button")
-                ) {
-                    val flashIcon = when (flashMode) {
-                        ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                        ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                        else -> Icons.Default.FlashOff
-                    }
-                    Icon(
-                        imageVector = flashIcon,
-                        contentDescription = "Toggle flash",
-                        tint = if (flashMode == ImageCapture.FLASH_MODE_ON) Color(0xFFFFD54F) else Color.White
-                    )
-                }
-
-                IconButton(
-                    onClick = { if (!isRecordingVideo) isFrontCamera = !isFrontCamera },
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                        .testTag("camera_flip_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cameraswitch,
-                        contentDescription = "Flip camera",
-                        tint = Color.White
-                    )
-                }
-            }
-        }
-
-        // 3. Bottom Snapchat-Style Circular Lens Carousel + Refined Shutter Ring + Category Filter Tabs
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.94f))
-                    )
+                        .fillMaxSize()
+                        .background(Color.White.copy(alpha = 0.85f))
                 )
-                .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+            }
 
-            // 20 Real-Time Circular Lenses Around the Shutter Ring
-            CircularLensOrbRow(
-                selectedCategory = selectedCategory,
-                selectedFilter = selectedFilter,
-                onSelectFilter = { lens -> selectedFilter = lens },
-                orbSize = 50.dp
-            )
-
-            // Shutter Row: Gallery | Refined Central Shutter Ring | Direct Video Button
+            // Transparent Top Bar: Left Close (X) | Center Flash Toggle (or REC Timer) | Right Music + Settings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            galleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        }
-                        .padding(6.dp)
-                        .testTag("camera_gallery_button")
+                IconButton(
+                    onClick = {
+                        lipSyncPlayer.stop()
+                        if (isRecordingVideo) stopVideoRecordingCapture()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("camera_close_button")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White.copy(alpha = 0.16f),
-                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.55f)),
-                        modifier = Modifier.size(46.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.PhotoLibrary,
-                                contentDescription = "Open Gallery",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "Gallery",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close camera",
+                        tint = Color.White
                     )
                 }
 
-                val shutterScale by animateFloatAsState(
-                    targetValue = if (isRecordingVideo) 1.16f else 1f,
-                    animationSpec = tween(180),
-                    label = "pro_shutter_scale"
-                )
-                val recordingFraction = (recordingElapsedMs.toFloat() / PRO_CAMERA_MAX_VIDEO_MS.toFloat()).coerceIn(0f, 1f)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .scale(shutterScale)
-                        .pointerInput(hasCameraPermission, isFrontCamera, flashMode, cameraErrorText, isRecordingVideo) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                down.consume()
-                                if (isRecordingVideo) {
-                                    waitForUpOrCancellation()
-                                    stopVideoRecordingCapture()
-                                    return@awaitEachGesture
-                                }
-                                val liftedEarly = withTimeoutOrNull(260L) {
-                                    waitForUpOrCancellation()
-                                }
-                                if (liftedEarly != null) {
-                                    takePhotoCapture()
-                                } else {
-                                    startVideoRecordingCapture()
-                                    do {
-                                        val event = awaitPointerEvent()
-                                    } while (event.changes.any { it.pressed })
-                                    stopVideoRecordingCapture()
-                                }
-                            }
-                        }
-                        .testTag("camera_shutter_button")
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.40f),
-                            style = Stroke(width = 4.dp.toPx())
-                        )
-                        if (isRecordingVideo) {
-                            drawArc(
-                                color = Color(0xFFFF3B30),
-                                startAngle = -90f,
-                                sweepAngle = 360f * recordingFraction,
-                                useCenter = false,
-                                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(if (isRecordingVideo) 34.dp else 52.dp)
-                            .clip(if (isRecordingVideo) RoundedCornerShape(10.dp) else CircleShape)
-                            .background(if (isRecordingVideo) Color(0xFFFF3B30) else Color.White)
-                            .border(
-                                1.5.dp,
-                                Color.Black.copy(alpha = 0.15f),
-                                if (isRecordingVideo) RoundedCornerShape(10.dp) else CircleShape
-                            )
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            launchVideoPicker()
-                        }
-                        .padding(6.dp)
-                        .testTag("camera_bottom_video_button")
-                ) {
+                if (isRecordingVideo) {
+                    val sec = (recordingElapsedMs / 1000L).toInt()
+                    val maxSec = (maxVideoDurationMs / 1000L).toInt()
                     Surface(
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.16f),
-                        border = BorderStroke(
-                            1.5.dp,
-                            Color.White.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier.size(46.dp)
+                        color = Color(0xFFD32F2F),
+                        modifier = Modifier.testTag("camera_recording_timer")
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "REC 00:%02d / %02d:%02d", sec, maxSec / 60, maxSec % 60),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            flashMode = when (flashMode) {
+                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                                else -> ImageCapture.FLASH_MODE_OFF
+                            }
+                        },
+                        modifier = Modifier.testTag("camera_flash_button")
+                    ) {
+                        val flashIcon = when (flashMode) {
+                            ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
+                            ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
+                            else -> Icons.Default.FlashOff
+                        }
+                        Icon(
+                            imageVector = flashIcon,
+                            contentDescription = "Toggle flash",
+                            tint = if (flashMode == ImageCapture.FLASH_MODE_ON) Color(0xFFFFD54F) else Color.White
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showMusicSheet = true },
+                        modifier = Modifier.testTag("camera_music_shortcut_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.Videocam,
-                                contentDescription = "Select video from gallery",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = "Add Music",
+                                tint = if (selectedMusic != null) Color(0xFF4ADE80) else Color.White
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "Video",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.testTag("camera_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Camera Settings",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
 
-            // Bottom Category Filter Tabs: For You | Beauty | Aesthetic | Frames
-            LensCategoryTabsBar(
-                selectedCategory = selectedCategory,
-                onSelectCategory = { cat -> selectedCategory = cat }
-            )
+            // Left Vertical Side Tools: Aa (Create/Text) | Infinity (Boomerang/Loop) | Sparkle Wand (Effects) | Down Chevron
+            if (!isRecordingVideo && cameraMode != ProCameraMode.LIVE) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CameraSideToolButton(
+                        label = "Aa",
+                        contentDesc = "Create Text",
+                        active = draftOverlayText.isNotBlank(),
+                        onClick = { showCreateTextDialog = true },
+                        testTag = "camera_side_tool_aa"
+                    )
+                    CameraSideToolButton(
+                        icon = Icons.Default.AllInclusive,
+                        contentDesc = "Boomerang / Loop",
+                        active = isLoopMode,
+                        onClick = {
+                            isLoopMode = !isLoopMode
+                            onShowMessage(if (isLoopMode) "∞ Loop / Boomerang mode ON" else "Loop mode OFF")
+                        },
+                        testTag = "camera_side_tool_loop"
+                    )
+                    CameraSideToolButton(
+                        icon = Icons.Default.AutoFixHigh,
+                        contentDesc = "Effects",
+                        active = selectedFilter != CameraLensFilter.ORIGINAL,
+                        onClick = {
+                            val curIdx = PRO_CAMERA_CORE_FILTERS.indexOf(selectedFilter)
+                            val next = PRO_CAMERA_CORE_FILTERS[(curIdx + 1) % PRO_CAMERA_CORE_FILTERS.size]
+                            selectAndCenterFilter(next)
+                        },
+                        testTag = "camera_side_tool_effects"
+                    )
+                    AnimatedVisibility(visible = showMoreLeftTools) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CameraSideToolButton(
+                                icon = Icons.Default.MusicNote,
+                                contentDesc = "Music",
+                                active = selectedMusic != null,
+                                onClick = { showMusicSheet = true },
+                                testTag = "camera_side_tool_music"
+                            )
+                            CameraSideToolButton(
+                                icon = Icons.Default.PhotoLibrary,
+                                contentDesc = "Gallery",
+                                active = false,
+                                onClick = {
+                                    galleryLauncher.launch(
+                                        PickVisualMediaRequest(
+                                            if (cameraMode == ProCameraMode.REEL) {
+                                                ActivityResultContracts.PickVisualMedia.VideoOnly
+                                            } else {
+                                                ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                            }
+                                        )
+                                    )
+                                },
+                                testTag = "camera_side_tool_gallery"
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showMoreLeftTools = !showMoreLeftTools },
+                        modifier = Modifier.testTag("camera_side_tool_chevron")
+                    ) {
+                        Icon(
+                            imageVector = if (showMoreLeftTools) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = "More tools",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            // Bottom Overlay Inside Rounded Preview: Single Horizontal Filter Carousel Around 74.dp White Capture Ring + Selected Filter Pill
+            if (cameraMode != ProCameraMode.LIVE) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                            )
+                        )
+                        .padding(bottom = 14.dp, top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(84.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val sidePad = ((maxWidth - 52.dp) / 2).coerceAtLeast(0.dp)
+                        val snapFling = rememberSnapFlingBehavior(lazyListState = filterListState)
+
+                        // Circular 52.dp Photo-Preview Filter Thumbnails scrolling left/right of the center ring
+                        if (!isRecordingVideo) {
+                            LazyRow(
+                                state = filterListState,
+                                flingBehavior = snapFling,
+                                contentPadding = PaddingValues(horizontal = sidePad),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("camera_circular_lens_carousel")
+                            ) {
+                                itemsIndexed(PRO_CAMERA_CORE_FILTERS, key = { _, f -> f.id }) { _, lens ->
+                                    val isSelected = selectedFilter == lens
+                                    val thumbScale by animateFloatAsState(
+                                        targetValue = if (isSelected) 1.04f else 0.92f,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                        label = "thumb_scale_${lens.id}"
+                                    )
+                                    val cf = remember(lens) {
+                                        if (lens == CameraLensFilter.ORIGINAL) null
+                                        else ColorFilter.colorMatrix(buildComposeColorMatrix(lens))
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .scale(thumbScale)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = if (isSelected) 0.dp else 1.5.dp,
+                                                color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.55f),
+                                                shape = CircleShape
+                                            )
+                                            .clickable { selectAndCenterFilter(lens) }
+                                            .testTag("camera_lens_orb_${lens.id}")
+                                    ) {
+                                        val frameBmp = liveFilterThumbBitmap
+                                        if (frameBmp != null) {
+                                            Image(
+                                                bitmap = frameBmp.asImageBitmap(),
+                                                contentDescription = proFilterDisplayName(lens),
+                                                contentScale = ContentScale.Crop,
+                                                colorFilter = cf,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+                                                contentDescription = proFilterDisplayName(lens),
+                                                contentScale = ContentScale.Crop,
+                                                colorFilter = cf,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Center 74.dp White Capture / Record Ring (Fixed center in the exact same row!)
+                        val recordingFraction = (recordingElapsedMs.toFloat() / maxVideoDurationMs.toFloat()).coerceIn(0f, 1f)
+                        val ringScale by animateFloatAsState(
+                            targetValue = if (isRecordingVideo) 1.08f else 1f,
+                            animationSpec = tween(160),
+                            label = "capture_ring_scale"
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(74.dp)
+                                .scale(ringScale)
+                                .pointerInput(cameraMode, hasCameraPermission, isFrontCamera, flashMode, cameraErrorText, isRecordingVideo) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        if (isRecordingVideo) {
+                                            waitForUpOrCancellation()
+                                            stopVideoRecordingCapture()
+                                            return@awaitEachGesture
+                                        }
+                                        val liftedEarly = withTimeoutOrNull(260L) {
+                                            waitForUpOrCancellation()
+                                        }
+                                        if (cameraMode == ProCameraMode.REEL) {
+                                            if (liftedEarly != null) {
+                                                // Tap starts hands-free Reel recording (1–60s); tap again stops
+                                                startVideoRecordingCapture()
+                                            } else {
+                                                // Hold records until release or 60s
+                                                startVideoRecordingCapture()
+                                                do {
+                                                    val ev = awaitPointerEvent()
+                                                } while (ev.changes.any { it.pressed })
+                                                stopVideoRecordingCapture()
+                                            }
+                                        } else {
+                                            // STORY mode: tap photo, hold video (max 30s)
+                                            if (liftedEarly != null) {
+                                                takePhotoCapture()
+                                            } else {
+                                                startVideoRecordingCapture()
+                                                do {
+                                                    val ev = awaitPointerEvent()
+                                                } while (ev.changes.any { it.pressed })
+                                                stopVideoRecordingCapture()
+                                            }
+                                        }
+                                    }
+                                }
+                                .testTag("camera_shutter_button")
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    color = if (isRecordingVideo) Color.White.copy(alpha = 0.45f) else Color.White,
+                                    style = Stroke(width = 4.dp.toPx())
+                                )
+                                if (isRecordingVideo) {
+                                    drawArc(
+                                        color = Color(0xFFFF3B30),
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * recordingFraction,
+                                        useCenter = false,
+                                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+                            }
+                            if (isRecordingVideo) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFFFF3B30))
+                                )
+                            } else if (cameraMode == ProCameraMode.REEL) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF3B30).copy(alpha = 0.9f))
+                                )
+                            }
+                        }
+                    }
+
+                    // Selected Filter Name Pill with Save Bookmark & X (Reset to Normal)
+                    if (!isRecordingVideo) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.56f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                            modifier = Modifier.testTag("camera_selected_filter_pill")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                            ) {
+                                Text(
+                                    text = proFilterDisplayName(selectedFilter),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val next = if (isCurrentFilterSaved) {
+                                                savedFilterIds - selectedFilter.id
+                                            } else {
+                                                savedFilterIds + selectedFilter.id
+                                            }
+                                            savedFilterIds = next
+                                            prefs.edit().putStringSet(SAVED_FILTERS_KEY, next).apply()
+                                            onShowMessage(
+                                                if (selectedFilter.id in next) {
+                                                    "Saved ${proFilterDisplayName(selectedFilter)} filter"
+                                                } else {
+                                                    "Removed from saved filters"
+                                                }
+                                            )
+                                        }
+                                        .testTag("camera_filter_save_bookmark")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCurrentFilterSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = "Save filter",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                if (selectedFilter != CameraLensFilter.ORIGINAL) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable { selectAndCenterFilter(CameraLensFilter.ORIGINAL) }
+                                            .testTag("camera_filter_reset_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Reset filter to Normal",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Solid Black Bottom Bar: ONE Slim Row — Gallery (38.dp) | STORY  REEL  LIVE | Flip (32.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Black)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left: Rounded square Gallery thumbnail button (38.dp visual, 48.dp touch target)
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(
+                                if (cameraMode == ProCameraMode.REEL) {
+                                    ActivityResultContracts.PickVisualMedia.VideoOnly
+                                } else {
+                                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                }
+                            )
+                        )
+                    }
+                    .testTag("camera_gallery_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1F2329))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.72f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val thumb = liveFilterThumbBitmap
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb.asImageBitmap(),
+                            contentDescription = "Open Gallery",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = "Open Gallery",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Center: Record-First Mode Tabs (POST | STORY | REEL | LIVE) — never auto-opens Gallery on tap
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProCameraMode.entries.forEach { mode ->
+                    val selected = cameraMode == mode
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (!isRecordingVideo) {
+                                    cameraMode = mode
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .testTag("camera_mode_tab_${mode.name.lowercase(Locale.US)}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.52f),
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Right: Camera Flip icon (32.dp visual, 48.dp touch target)
+            IconButton(
+                onClick = { if (!isRecordingVideo) isFrontCamera = !isFrontCamera },
+                modifier = Modifier.testTag("camera_flip_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Cameraswitch,
+                    contentDescription = "Flip camera",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
         }
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
-fun ProCameraPreviewEditor(
-    mediaType: String,
-    mediaUri: Uri,
-    initialFilter: CameraLensFilter,
-    initialMusic: StoryMusicSelection?,
-    remainingPostsToday: Int,
-    acceptedChats: List<PrivateChat>,
-    targetFriendChat: PrivateChat? = null,
-    currentUserId: String,
-    availableFriends: List<Pair<String, String>>,
-    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)?,
-    onPostRichStory: (
-        request: StoryPublishRequest,
-        bypassDailyQuota: Boolean,
-        onNeedAd: () -> Unit,
-        onDone: () -> Unit
-    ) -> Unit,
-    onSendToFriend: (
-        chat: PrivateChat,
-        thumbnailBase64: String,
-        caption: String,
-        isVideo: Boolean,
-        musicTitle: String?,
-        onResult: (Boolean, String) -> Unit
-    ) -> Unit,
-    onShowMessage: (String) -> Unit,
-    onRetake: () -> Unit,
-    onCloseAll: () -> Unit
+private fun CameraSideToolButton(
+    icon: ImageVector? = null,
+    label: String? = null,
+    contentDesc: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String
 ) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-
-    var selectedCategory by remember { mutableStateOf(CameraFilterCategory.FOR_YOU) }
-    var selectedFilter by remember { mutableStateOf(initialFilter) }
-    var selectedMusic by remember { mutableStateOf(initialMusic) }
-    var stickers by remember { mutableStateOf<List<CameraStickerOverlay>>(emptyList()) }
-    var sukoonMoodIdx by remember { mutableIntStateOf(0) }
-
-    var caption by remember { mutableStateOf("") }
-    var showCaptionBar by remember { mutableStateOf(false) }
-    var showInlineFilterCarousel by remember { mutableStateOf(false) }
-    var visibility by remember { mutableStateOf("EVERYONE") }
-
-    var selectedMentionUids by remember { mutableStateOf<List<String>>(emptyList()) }
-    val mentionLabelsByUid = remember { mutableStateMapOf<String, String>() }
-    LaunchedEffect(availableFriends) {
-        availableFriends.forEach { (uid, label) ->
-            if (uid.isNotBlank() && label.isNotBlank()) mentionLabelsByUid[uid] = label
-        }
-    }
-
-    var showMusicSheet by remember { mutableStateOf(false) }
-    var showMentionDialog by remember { mutableStateOf(false) }
-    var showFriendPickerDialog by remember { mutableStateOf(false) }
-    var pendingQuotaAdAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    var isBusy by remember { mutableStateOf(false) }
-    var busyLabel by remember { mutableStateOf("") }
-
-    var loadedPhoto by remember(mediaUri) { mutableStateOf<Bitmap?>(null) }
-    var videoMeta by remember(mediaUri) { mutableStateOf<VideoMetaInfo?>(null) }
-
-    LaunchedEffect(mediaType, mediaUri) {
-        if (mediaType == "PHOTO") {
-            val bmp = loadFullHdStoryBitmap(context, mediaUri)
-            loadedPhoto = bmp
-            if (bmp == null) {
-                onShowMessage("Photo load nahi ho saki. Dobara try karein.")
-                onRetake()
-            }
-        } else {
-            videoMeta = inspectVideoMetadata(context, mediaUri)
-        }
-    }
-
-    val musicPlayer = remember { StoryAudioPlayerController(context) }
-    val exoPlayer = remember(mediaType, mediaUri) {
-        if (mediaType == "VIDEO") {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(mediaUri))
-                repeatMode = Player.REPEAT_MODE_ONE
-                playWhenReady = true
-                prepare()
-            }
-        } else null
-    }
-
-    var inlinePreviewToast by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(inlinePreviewToast) {
-        if (inlinePreviewToast != null) {
-            delay(2_600L)
-            inlinePreviewToast = null
-        }
-    }
-
-    // Stop/release audio and video immediately on minimize, pause, stop, back, or screen dispose
-    DisposableEffect(lifecycleOwner, musicPlayer, exoPlayer) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
-                    musicPlayer.stop()
-                    exoPlayer?.playWhenReady = false
-                    exoPlayer?.pause()
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (mediaType == "VIDEO" && !isBusy) {
-                        exoPlayer?.playWhenReady = true
-                        exoPlayer?.play()
-                    }
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            musicPlayer.stop()
-            exoPlayer?.stop()
-            exoPlayer?.release()
-        }
-    }
-
-    LaunchedEffect(selectedMusic, showMusicSheet) {
-        val m = selectedMusic
-        if (m != null && !showMusicSheet) {
-            musicPlayer.start(
-                streamUrl = m.streamUrl,
-                audioBase64 = m.audioBase64,
-                startMs = m.startMs,
-                durationMs = m.durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
-                synthPresetIndex = m.synthPresetIndex
-            )
-        } else {
-            musicPlayer.stop()
-        }
-    }
-
-    LaunchedEffect(exoPlayer, selectedMusic) {
-        exoPlayer?.volume = if (selectedMusic != null) 0f else 1f
-    }
-
-    BackHandler {
-        musicPlayer.stop()
-        exoPlayer?.playWhenReady = false
-        exoPlayer?.pause()
-        onRetake()
-    }
-
-    if (showMusicSheet) {
-        StoryMusicPickerSheet(
-            currentSelection = selectedMusic,
-            onSelectMusic = { chosen -> selectedMusic = chosen },
-            onDismiss = { showMusicSheet = false }
-        )
-    }
-
-    if (pendingQuotaAdAction != null) {
-        RewardedVideoAdDialog(
-            rewardTitle = "Posting your Story",
-            autoCompleteFallback = true,
-            onRewardEarned = {
-                val action = pendingQuotaAdAction
-                pendingQuotaAdAction = null
-                action?.invoke()
-            },
-            onDismiss = {
-                pendingQuotaAdAction = null
-                isBusy = false
-            }
-        )
-    }
-
-    fun togglePillSticker(id: String, text: String, x: Float, y: Float) {
-        val exists = stickers.any { it.id == id }
-        stickers = if (exists) {
-            stickers.filterNot { it.id == id }
-        } else {
-            stickers + CameraStickerOverlay(
-                id = id,
-                text = text,
-                xNorm = x,
-                yNorm = y
-            )
-        }
-    }
-
-    fun buildMentionUsernames(): List<String> = selectedMentionUids.mapNotNull { uid ->
-        val lbl = mentionLabelsByUid[uid].orEmpty()
-        val inParens = lbl.substringAfter("(@", "").substringBefore(")", "")
-        inParens.ifBlank { lbl.substringBefore(" (").removePrefix("@").trim() }.takeIf { it.isNotBlank() }
-    }.distinct()
-
-    fun publishToStory() {
-        if (isBusy) return
-        isBusy = true
-        busyLabel = if (mediaType == "VIDEO") "Preparing Video..." else "Posting Story..."
-        scope.launch {
-            val request = if (mediaType == "PHOTO") {
-                val filteredBmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
-                val b64 = filteredBmp?.let {
-                    encodeBitmapForStoryBase64(it).also { runCatching { filteredBmp.recycle() } }
-                }
-                if (b64 == null) {
-                    isBusy = false
-                    onShowMessage("Photo export nahi ho saki (< 180 KB compression error). Dobara try karein.")
-                    return@launch
-                }
-                StoryPublishRequest(
-                    storyType = "PHOTO",
-                    imageBase64 = b64,
-                    musicTitle = selectedMusic?.title,
-                    musicArtist = selectedMusic?.artist,
-                    musicCoverUrl = selectedMusic?.coverUrl,
-                    musicUrl = selectedMusic?.streamUrl,
-                    musicAudioBase64 = selectedMusic?.audioBase64,
-                    musicStartMs = selectedMusic?.startMs ?: 0L,
-                    musicDurationMs = selectedMusic?.durationMs ?: 0L,
-                    musicShowLyrics = selectedMusic?.showLyrics ?: false,
-                    musicLyricsText = selectedMusic?.lyricsText,
-                    musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
-                    caption = caption.trim(),
-                    visibility = visibility,
-                    mentionedUserIds = selectedMentionUids,
-                    mentionedUsernames = buildMentionUsernames()
-                )
-            } else {
-                exoPlayer?.pause()
-                val dur = (videoMeta?.durationMs ?: 15_000L).coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
-                val trimmed = trimAndCompressStoryVideo(
-                    context = context,
-                    sourceUri = mediaUri,
-                    startMs = 0L,
-                    endMs = dur,
-                    muteOriginalAudio = selectedMusic != null
-                )
-                if (trimmed == null) {
-                    isBusy = false
-                    onShowMessage("Video compress nahi ho saki (max 30s). Chhoti clip try karein.")
-                    return@launch
-                }
-                StoryPublishRequest(
-                    storyType = "VIDEO",
-                    videoBase64 = trimmed.inlineBase64,
-                    videoChunks = trimmed.chunks,
-                    videoDurationMs = trimmed.durationMs,
-                    musicTitle = selectedMusic?.title,
-                    musicArtist = selectedMusic?.artist,
-                    musicCoverUrl = selectedMusic?.coverUrl,
-                    musicUrl = selectedMusic?.streamUrl,
-                    musicAudioBase64 = selectedMusic?.audioBase64,
-                    musicStartMs = selectedMusic?.startMs ?: 0L,
-                    musicDurationMs = selectedMusic?.durationMs ?: 0L,
-                    musicShowLyrics = selectedMusic?.showLyrics ?: false,
-                    musicLyricsText = selectedMusic?.lyricsText,
-                    musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
-                    caption = caption.trim(),
-                    visibility = visibility,
-                    mentionedUserIds = selectedMentionUids,
-                    mentionedUsernames = buildMentionUsernames()
-                )
-            }
-
-            fun invokePost(bypassQuota: Boolean) {
-                musicPlayer.stop()
-                exoPlayer?.pause()
-                onPostRichStory(
-                    request,
-                    bypassQuota,
-                    {
-                        isBusy = false
-                        pendingQuotaAdAction = {
-                            isBusy = true
-                            busyLabel = "Publishing..."
-                            invokePost(true)
-                        }
-                    },
-                    {
-                        isBusy = false
-                        onCloseAll()
-                    }
-                )
-            }
-
-            if (remainingPostsToday <= 0) {
-                isBusy = false
-                pendingQuotaAdAction = {
-                    isBusy = true
-                    busyLabel = "Publishing..."
-                    invokePost(true)
-                }
-            } else {
-                invokePost(false)
-            }
-        }
-    }
-
-    fun saveToGallery() {
-        if (isBusy) return
-        isBusy = true
-        busyLabel = "Saving..."
-        scope.launch {
-            val res = if (mediaType == "PHOTO") {
-                val bmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
-                if (bmp == null) {
-                    Result.failure(IllegalStateException("Photo save nahi ho saki."))
-                } else {
-                    savePhotoToDeviceGallery(context, bmp).also { runCatching { bmp.recycle() } }
-                }
-            } else {
-                saveVideoToDeviceGallery(context, mediaUri)
-            }
-            isBusy = false
-            res.onSuccess { msg ->
-                inlinePreviewToast = msg
-                onShowMessage(msg)
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Gallery mein save nahi ho saka."
-                inlinePreviewToast = msg
-                onShowMessage(msg)
-            }
-        }
-    }
-
-    fun sendToFriend(chat: PrivateChat) {
-        if (isBusy) return
-        showFriendPickerDialog = false
-        isBusy = true
-        busyLabel = "Sending Snap..."
-        scope.launch {
-            val thumbB64 = if (mediaType == "PHOTO") {
-                val bmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
-                bmp?.let { encodeBitmapForChatThumbBase64(it).also { runCatching { bmp.recycle() } } }
-            } else {
-                extractFilteredVideoThumbBase64(context, mediaUri, selectedFilter, stickers)
-            }
-            if (thumbB64 == null) {
-                isBusy = false
-                val msg = "Snap prepare nahi ho saka. Dobara try karein."
-                inlinePreviewToast = msg
-                onShowMessage(msg)
-                return@launch
-            }
-            musicPlayer.stop()
-            exoPlayer?.pause()
-            onSendToFriend(
-                chat,
-                thumbB64,
-                caption.trim(),
-                mediaType == "VIDEO",
-                selectedMusic?.title
-            ) { ok, errMsg ->
-                isBusy = false
-                if (ok) {
-                    onCloseAll()
-                } else {
-                    inlinePreviewToast = errMsg.ifBlank { "Snap send nahi ho saka." }
-                }
-            }
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .testTag("pro_camera_preview_editor")
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag(testTag)
     ) {
-        // 1. Live Filtered Preview Canvas
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black),
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(if (active) Color.White.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.25f)),
             contentAlignment = Alignment.Center
         ) {
-            val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-            val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val density = LocalDensity.current
-
-            if (mediaType == "PHOTO") {
-                val bmp = loadedPhoto
-                if (bmp != null) {
-                    val colorFilter = remember(selectedFilter) {
-                        if (selectedFilter == CameraLensFilter.ORIGINAL) null
-                        else ColorFilter.colorMatrix(buildComposeColorMatrix(selectedFilter))
-                    }
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Captured snap preview",
-                        contentScale = ContentScale.Crop,
-                        colorFilter = colorFilter,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    CircularProgressIndicator(color = Color.White)
-                }
-            } else {
-                val player = exoPlayer
-                if (player != null) {
-                    val videoTextureView = remember {
-                        TextureView(context).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    }
-                    var latestVideoSize by remember { mutableStateOf<VideoSize?>(null) }
-
-                    fun updateVideoCropTransform(tv: TextureView, vs: VideoSize?) {
-                        val size = vs ?: return
-                        if (size.width <= 0 || size.height <= 0 || tv.width <= 0 || tv.height <= 0) return
-                        val viewW = tv.width.toFloat()
-                        val viewH = tv.height.toFloat()
-                        val videoAspect = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
-                        val viewAspect = viewW / viewH
-                        val sx = if (videoAspect > viewAspect) videoAspect / viewAspect else 1f
-                        val sy = if (videoAspect < viewAspect) viewAspect / videoAspect else 1f
-                        val matrix = Matrix().apply {
-                            setScale(sx, sy, viewW / 2f, viewH / 2f)
-                        }
-                        tv.setTransform(matrix)
-                    }
-
-                    DisposableEffect(player, videoTextureView) {
-                        val listener = object : Player.Listener {
-                            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                                latestVideoSize = videoSize
-                                updateVideoCropTransform(videoTextureView, videoSize)
-                            }
-                        }
-                        player.addListener(listener)
-                        player.setVideoTextureView(videoTextureView)
-                        onDispose {
-                            player.removeListener(listener)
-                            player.clearVideoTextureView(videoTextureView)
-                        }
-                    }
-
-                    LaunchedEffect(selectedFilter, videoTextureView) {
-                        applyRenderEffectToTextureView(videoTextureView, selectedFilter)
-                    }
-
-                    AndroidView(
-                        factory = {
-                            videoTextureView.apply {
-                                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                                    updateVideoCropTransform(this, latestVideoSize)
-                                }
-                                setOnTouchListener { _, ev ->
-                                    if (ev.action == MotionEvent.ACTION_UP) {
-                                        if (player.isPlaying) player.pause() else player.play()
-                                    }
-                                    true
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (selectedFilter.previewOverlayAlpha > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Color(selectedFilter.previewOverlayColor)
-                                        .copy(alpha = selectedFilter.previewOverlayAlpha)
-                                )
-                        )
-                    }
-                }
-            }
-
-            LiveEffectOverlay(filter = selectedFilter)
-
-            stickers.forEach { sticker ->
-                val centerX = sticker.xNorm * canvasW
-                val centerY = sticker.yNorm * canvasH
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                (centerX - with(density) { 48.dp.toPx() }).roundToInt(),
-                                (centerY - with(density) { 24.dp.toPx() }).roundToInt()
-                            )
-                        }
-                        .pointerInput(sticker.id) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                stickers = stickers.map { item ->
-                                    if (item.id == sticker.id) {
-                                        item.copy(
-                                            xNorm = (item.xNorm + dragAmount.x / canvasW).coerceIn(0.10f, 0.90f),
-                                            yNorm = (item.yNorm + dragAmount.y / canvasH).coerceIn(0.12f, 0.86f)
-                                        )
-                                    } else item
-                                }
-                            }
-                        }
-                        .clickable {
-                            if (sticker.id == "mood_sticker") {
-                                sukoonMoodIdx = (sukoonMoodIdx + 1) % SUKOON_MOOD_STICKERS.size
-                                val nextMood = SUKOON_MOOD_STICKERS[sukoonMoodIdx]
-                                stickers = stickers.map {
-                                    if (it.id == "mood_sticker") it.copy(text = nextMood) else it
-                                }
-                            }
-                        }
-                        .testTag("preview_sticker_${sticker.id}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xAA101820),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f))
-                    ) {
-                        Text(
-                            text = sticker.text,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(
-                onClick = {
-                    musicPlayer.stop()
-                    exoPlayer?.playWhenReady = false
-                    exoPlayer?.pause()
-                    if (!isBusy) onRetake()
-                },
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                    .testTag("camera_preview_retake_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Retake",
-                    tint = Color.White
-                )
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = if (selectedMusic != null) Color(0xFF008069).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.52f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(horizontal = 8.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .clickable { showMusicSheet = true }
-                    .testTag("camera_preview_music_pill")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = selectedMusic?.title ?: "Add Music",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (selectedMusic != null) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Remove music",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable { selectedMusic = null }
-                        )
-                    }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(
-                    onClick = { showInlineFilterCarousel = !showInlineFilterCarousel },
-                    modifier = Modifier
-                        .background(
-                            if (showInlineFilterCarousel) Color(0xFF008069).copy(alpha = 0.85f)
-                            else Color.Black.copy(alpha = 0.45f),
-                            CircleShape
-                        )
-                        .testTag("camera_preview_lenses_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FilterVintage,
-                        contentDescription = "Toggle circular lens filters",
-                        tint = Color.White
-                    )
-                }
-                IconButton(
-                    onClick = { showMentionDialog = !showMentionDialog },
-                    modifier = Modifier
-                        .background(
-                            if (showMentionDialog || selectedMentionUids.isNotEmpty()) Color(0xFF008069).copy(alpha = 0.85f)
-                            else Color.Black.copy(alpha = 0.45f),
-                            CircleShape
-                        )
-                        .testTag("camera_preview_mention_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AlternateEmail,
-                        contentDescription = "Mention friends",
-                        tint = Color.White
-                    )
-                }
-                IconButton(
-                    onClick = { showCaptionBar = !showCaptionBar },
-                    modifier = Modifier
-                        .background(
-                            if (showCaptionBar || caption.isNotBlank()) Color(0xFF008069).copy(alpha = 0.85f)
-                            else Color.Black.copy(alpha = 0.45f),
-                            CircleShape
-                        )
-                        .testTag("camera_preview_caption_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Title,
-                        contentDescription = "Add caption",
-                        tint = Color.White
-                    )
-                }
-            }
-        }
-
-        // Inline Preview Feedback Pill (visible above black camera overlay)
-        AnimatedVisibility(
-            visible = inlinePreviewToast != null,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 64.dp, start = 20.dp, end = 20.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = Color(0xFF0E7C61),
-                shadowElevation = 6.dp
-            ) {
+            if (label != null) {
                 Text(
-                    text = inlinePreviewToast.orEmpty(),
+                    text = label,
                     color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDesc,
+                    tint = if (active) Color(0xFFFFE082) else Color.White,
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
-
-        // Bottom Controls Dock — wrapped in .navigationBarsPadding().imePadding() + 24.dp bottom spacing
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.96f))
-                    )
-                )
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Compact Floating @username Search Bar
-            AnimatedVisibility(visible = showMentionDialog) {
-                var mentionQuery by remember { mutableStateOf("") }
-                var remoteUsers by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-                var isSearching by remember { mutableStateOf(false) }
-
-                LaunchedEffect(mentionQuery, onSearchUsers) {
-                    val q = mentionQuery.trim()
-                    if (q.isEmpty() || onSearchUsers == null) {
-                        remoteUsers = emptyList()
-                        isSearching = false
-                        return@LaunchedEffect
-                    }
-                    delay(220L)
-                    isSearching = true
-                    val found = runCatching { onSearchUsers(q) }.getOrDefault(emptyList())
-                    found.forEach { (uid, lbl) ->
-                        if (uid.isNotBlank() && lbl.isNotBlank()) mentionLabelsByUid[uid] = lbl
-                    }
-                    remoteUsers = found
-                    isSearching = false
-                }
-
-                val combined = remember(availableFriends, remoteUsers, mentionQuery) {
-                    val q = mentionQuery.trim().lowercase()
-                    val local = if (q.isEmpty()) availableFriends else availableFriends.filter {
-                        it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
-                    }
-                    (local + remoteUsers).distinctBy { it.first }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xE6101820),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("compact_mention_search_bar")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = mentionQuery,
-                                onValueChange = { mentionQuery = it },
-                                placeholder = {
-                                    Text("@username search...", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = Color(0xFF80CBC4), modifier = Modifier.size(18.dp))
-                                },
-                                trailingIcon = {
-                                    if (isSearching) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                                    }
-                                },
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = Color(0xFF26A69A),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.30f),
-                                    focusedContainerColor = Color.Black.copy(alpha = 0.35f),
-                                    unfocusedContainerColor = Color.Black.copy(alpha = 0.35f)
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("compact_mention_input")
-                            )
-                            IconButton(
-                                onClick = { showMentionDialog = false },
-                                modifier = Modifier.testTag("compact_mention_close")
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close mention search", tint = Color.White)
-                            }
-                        }
-                        if (combined.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                items(combined.take(15), key = { it.first }) { (uid, label) ->
-                                    val isChecked = uid in selectedMentionUids
-                                    FilterChip(
-                                        selected = isChecked,
-                                        onClick = {
-                                            mentionLabelsByUid[uid] = label
-                                            selectedMentionUids = if (isChecked) selectedMentionUids - uid else selectedMentionUids + uid
-                                        },
-                                        leadingIcon = if (isChecked) {
-                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                                        } else null,
-                                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showInlineFilterCarousel) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CircularLensOrbRow(
-                        selectedCategory = selectedCategory,
-                        selectedFilter = selectedFilter,
-                        onSelectFilter = { lens -> selectedFilter = lens },
-                        orbSize = 48.dp
-                    )
-                    LensCategoryTabsBar(
-                        selectedCategory = selectedCategory,
-                        onSelectCategory = { cat -> selectedCategory = cat }
-                    )
-                }
-            }
-
-            if (showCaptionBar) {
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { if (it.length <= 180) caption = it },
-                    placeholder = { Text("Caption likhein...", color = Color.White.copy(alpha = 0.65f)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF26A69A),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
-                        focusedContainerColor = Color.Black.copy(alpha = 0.45f),
-                        unfocusedContainerColor = Color.Black.copy(alpha = 0.45f)
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("camera_preview_caption_input")
-                )
-            }
-
-            // Stickers & Visibility Quick Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = visibility == "EVERYONE",
-                    onClick = { visibility = "EVERYONE" },
-                    leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Everyone", fontSize = 11.sp) },
-                    modifier = Modifier.testTag("camera_visibility_everyone")
-                )
-                FilterChip(
-                    selected = visibility == "FOLLOWERS",
-                    onClick = { visibility = "FOLLOWERS" },
-                    leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Followers", fontSize = 11.sp) },
-                    modifier = Modifier.testTag("camera_visibility_followers")
-                )
-                val hasTimeSticker = stickers.any { it.id == "time_sticker" }
-                FilterChip(
-                    selected = hasTimeSticker,
-                    onClick = {
-                        togglePillSticker(
-                            id = "time_sticker",
-                            text = currentFormattedClockSticker(),
-                            x = 0.5f,
-                            y = 0.25f
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Time", fontSize = 11.sp) },
-                    modifier = Modifier.testTag("camera_sticker_time")
-                )
-                val hasMoodSticker = stickers.any { it.id == "mood_sticker" }
-                FilterChip(
-                    selected = hasMoodSticker,
-                    onClick = {
-                        togglePillSticker(
-                            id = "mood_sticker",
-                            text = SUKOON_MOOD_STICKERS[sukoonMoodIdx],
-                            x = 0.5f,
-                            y = 0.34f
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Mood", fontSize = 11.sp) },
-                    modifier = Modifier.testTag("camera_sticker_mood")
-                )
-                if (selectedMentionUids.isNotEmpty()) {
-                    AssistChip(
-                        onClick = { showMentionDialog = true },
-                        label = { Text("@${selectedMentionUids.size} tagged", fontSize = 11.sp, color = Color(0xFF80CBC4)) }
-                    )
-                }
-            }
-
-            // 3 Instant Post-Capture Actions: Save | Friend | Story
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = { saveToGallery() },
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("camera_action_save_button")
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = "Save to gallery", modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Save", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-
-                val targetFriendName = targetFriendChat?.let { chat ->
-                    val isU1 = chat.user1Id == currentUserId
-                    (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Friend" }.substringBefore(" ")
-                }
-                Button(
-                    onClick = {
-                        if (targetFriendChat != null) {
-                            sendToFriend(targetFriendChat)
-                        } else {
-                            showFriendPickerDialog = true
-                        }
-                    },
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF2563EB),
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("camera_action_send_friend_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = targetFriendName ?: "Friend",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Button(
-                    onClick = { publishToStory() },
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF008069),
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .height(48.dp)
-                        .testTag("camera_action_post_story_button")
-                ) {
-                    Text("Story", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            }
-        }
-
-        if (isBusy) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF141B22)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = Color(0xFF26A69A)
-                        )
-                        Text(
-                            text = busyLabel.ifBlank { "Processing..." },
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showFriendPickerDialog) {
-        AlertDialog(
-            onDismissRequest = { showFriendPickerDialog = false },
-            title = { Text("Send to Friend", fontWeight = FontWeight.Bold) },
-            text = {
-                if (acceptedChats.isEmpty()) {
-                    Text(
-                        text = "Abhi koi connected friend nahi mila. Pehle kisi dost ko Follow Request bhejein ya accept karein, phir Snap seedha unki chat mein jayega!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(acceptedChats, key = { it.id }) { chat ->
-                            val isU1 = chat.user1Id == currentUserId
-                            val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
-                            val avatarIdx = if (isU1) chat.user2AvatarIndex else chat.user1AvatarIndex
-                            val handle = (if (isU1) chat.user2UniqueId else chat.user1UniqueId).trim()
-                            Surface(
-                                onClick = { sendToFriend(chat) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("send_snap_friend_${chat.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AvatarBadge(avatarIndex = avatarIdx, size = 38.dp)
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(friendName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (handle.isNotBlank()) {
-                                            Text(handle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                        }
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send to $friendName",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showFriendPickerDialog = false }) {
-                    Text(if (acceptedChats.isEmpty()) "OK" else "Cancel")
-                }
-            }
-        )
     }
 }

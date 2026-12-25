@@ -11,10 +11,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import android.view.TextureView
+import android.view.ViewGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VolumeOff
@@ -35,6 +42,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.example.ui.components.AvatarBadge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,7 +78,7 @@ fun DilKiBaatTab(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val confessionsState by viewModel.confessions.collectAsState()
+    val confessionsState by viewModel.visibleConfessionsFeed.collectAsState()
     val privateChatsState by viewModel.privateChats.collectAsState()
     val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
 
@@ -443,6 +459,7 @@ fun DilKiBaatTab(
                                 ConfessionCard(
                                     post = post,
                                     currentUid = viewModel.currentUserId,
+                                    isActivePage = isLifecycleActive && activePost?.id == post.id && !showComposer && pendingRewardAction == null && !showFeedInterstitial,
                                     isWallMuted = isWallMuted,
                                     syncedLyricLine = if (activePost?.id == post.id && post.musicShowLyrics) activeSyncedLyricLine else null,
                                     onToggleMute = { isWallMuted = !isWallMuted },
@@ -470,8 +487,13 @@ fun DilKiBaatTab(
     }
 
     showShareSheetForPost?.let { post ->
+        val shareAuthorLabel = if (post.isMediaPost()) {
+            post.authorDisplayName.ifBlank { "Dost" }
+        } else {
+            "Anjaan Dost"
+        }
         val shareText = buildString {
-            append("✨ Dil Ki Baat (${post.displayAlias.ifBlank { "Ek Anjaan Saathi" }}):\n")
+            append("✨ Dil Ki Baat ($shareAuthorLabel):\n")
             append("\"${post.text}\"\n\n")
             append("Mera Sukoon par aur dil ki baatein padhein 👇\n")
             append("https://github.com/arpichouhan106-png/mera-sukoon-final/releases/latest/download/Mera-Sukoon.apk")
@@ -597,6 +619,7 @@ fun DilKiBaatTab(
 private fun ConfessionCard(
     post: DilKiBaatPost,
     currentUid: String,
+    isActivePage: Boolean = false,
     isWallMuted: Boolean,
     syncedLyricLine: String? = null,
     onToggleMute: () -> Unit,
@@ -605,9 +628,12 @@ private fun ConfessionCard(
     onGoldHighlightClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
-    val isGold = post.isGoldHighlighted()
+    val isMediaPost = post.isMediaPost()
+    val isVideoMediaPost = isMediaPost && post.mediaType.equals("VIDEO", ignoreCase = true) && !post.videoBase64.isNullOrBlank()
+    val isGold = !isMediaPost && post.isGoldHighlighted()
     val isAuthor = post.authorId.isNotBlank() && post.authorId == currentUid
-    val isFeaturedWinner = post.rewardClaimed
+    // Media posts are strictly excluded from ₹51 reward winner badge
+    val isFeaturedWinner = !isMediaPost && post.rewardClaimed
     val canDelete = isAuthor && !isFeaturedWinner
 
     val theme = remember(post.bgThemeId, post.customImageBase64) {
@@ -639,15 +665,54 @@ private fun ConfessionCard(
             .testTag("confession_card_${post.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            SukoonCardBackgroundLayer(
-                theme = theme,
-                customImageBase64 = post.customImageBase64,
-                modifier = Modifier.matchParentSize()
-            )
-            SukoonLiveParticleCanvas(
-                effect = effect,
-                modifier = Modifier.matchParentSize()
-            )
+            if (isVideoMediaPost) {
+                MediaPostVideoBackground(
+                    postId = post.id,
+                    videoBase64 = post.videoBase64.orEmpty(),
+                    isActive = isActivePage,
+                    muted = isWallMuted || post.hasMusic(),
+                    modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.48f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.62f)
+                                )
+                            )
+                        )
+                )
+            } else {
+                SukoonCardBackgroundLayer(
+                    theme = theme,
+                    customImageBase64 = post.customImageBase64,
+                    modifier = Modifier.matchParentSize()
+                )
+                if (!isMediaPost) {
+                    SukoonLiveParticleCanvas(
+                        effect = effect,
+                        modifier = Modifier.matchParentSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.48f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.62f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -655,7 +720,9 @@ private fun ConfessionCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Header: Alias, Mood, Mute/Unmute icon & Delete
+                // Top Header:
+                // - Written Dil Ki Baat (postType = "dil_ki_baat"): ALWAYS "Anjaan Dost" + neutral anonymous avatar
+                // - Media POST (postType = "media_post"): Author name, @username, DP, and Public/Private indicator
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -664,31 +731,91 @@ private fun ConfessionCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isGold) Color(0xFFFFB300).copy(alpha = 0.35f)
-                                    else Color.White.copy(alpha = 0.18f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(if (isGold) "🌟" else "🕊️", fontSize = 17.sp)
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = post.displayAlias.ifBlank { "Ek Anjaan Saathi" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isGold) Color(0xFFFFE082) else Color.White
+                        if (isMediaPost) {
+                            AvatarBadge(
+                                avatarIndex = post.authorAvatarIndex,
+                                avatarBase64 = post.authorAvatarBase64,
+                                size = 38.dp
                             )
-                            Text(
-                                text = post.moodTag.ifBlank { post.category },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.80f)
-                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = post.authorDisplayName.ifBlank { "Dost" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (post.authorUsername.isNotBlank()) {
+                                        Text(
+                                            text = post.authorUsername,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.80f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (post.isPrivateVisibility()) Color.Black.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (post.isPrivateVisibility()) Icons.Default.Lock else Icons.Default.Public,
+                                                contentDescription = if (post.isPrivateVisibility()) "Private Post" else "Public Post",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Text(
+                                                text = if (post.isPrivateVisibility()) "Private" else "Public",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // Strictly anonymous neutral avatar + "Anjaan Dost" for all written Dil Ki Baat posts
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isGold) Color(0xFFFFB300).copy(alpha = 0.35f)
+                                        else Color.White.copy(alpha = 0.18f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = "Anjaan Dost",
+                                    tint = if (isGold) Color(0xFFFFE082) else Color.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Anjaan Dost",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isGold) Color(0xFFFFE082) else Color.White
+                                )
+                                Text(
+                                    text = post.moodTag.ifBlank { post.category },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.80f)
+                                )
+                            }
                         }
                     }
 
@@ -696,7 +823,7 @@ private fun ConfessionCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (post.hasMusic()) {
+                        if (post.hasMusic() || isVideoMediaPost) {
                             IconButton(
                                 onClick = onToggleMute,
                                 modifier = Modifier
@@ -758,20 +885,36 @@ private fun ConfessionCard(
                     }
                 }
 
-                 // Center Content: Confession Text Only
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = post.text,
-                        style = fontStyle.toTextStyle(17f),
-                        color = Color.White,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                // Center Content: Full text for written Dil Ki Baat; subtle bottom caption for media_post
+                if (!isMediaPost) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .padding(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = post.text,
+                            style = fontStyle.toTextStyle(17f),
+                            color = Color.White,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (post.text.isNotBlank()) {
+                        Text(
+                            text = post.text,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        )
+                    }
                 }
 
                 // Bottom Footer: Optional Synced Lyric Line, Reactions, Share & Gold Pin
@@ -905,3 +1048,74 @@ private fun ConfessionCard(
         }
     }
 }
+
+@Composable
+private fun MediaPostVideoBackground(
+    postId: String,
+    videoBase64: String,
+    isActive: Boolean,
+    muted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var cachedVideoFile by remember(postId, videoBase64) { mutableStateOf<File?>(null) }
+
+    LaunchedEffect(postId, videoBase64) {
+        cachedVideoFile = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(context.cacheDir, "media_post_video_cache").apply { mkdirs() }
+                val file = File(dir, "$postId.mp4")
+                if (!file.exists() || file.length() < 256L) {
+                    val bytes = Base64.decode(videoBase64, Base64.DEFAULT)
+                    if (bytes.isEmpty()) return@runCatching null
+                    FileOutputStream(file).use { it.write(bytes) }
+                }
+                file
+            }.getOrNull()
+        }
+    }
+
+    val file = cachedVideoFile
+    if (file == null) {
+        Box(modifier = modifier.background(Color.Black))
+        return
+    }
+
+    val exoPlayer = remember(file.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            repeatMode = Player.REPEAT_MODE_ONE
+            volume = if (muted) 0f else 1f
+            prepare()
+        }
+    }
+
+    LaunchedEffect(exoPlayer, isActive) {
+        exoPlayer.playWhenReady = isActive
+    }
+
+    LaunchedEffect(exoPlayer, muted) {
+        exoPlayer.volume = if (muted) 0f else 1f
+    }
+
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                exoPlayer.setVideoTextureView(this)
+            }
+        },
+        update = { tv ->
+            exoPlayer.setVideoTextureView(tv)
+        },
+        modifier = modifier.background(Color.Black)
+    )
+}
+

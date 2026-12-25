@@ -1,0 +1,1498 @@
+package com.example.ui.stories
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.net.Uri
+import android.view.MotionEvent
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.PrivateChat
+import com.example.ui.ads.RewardedVideoAdDialog
+import com.example.ui.components.AvatarBadge
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProCameraPreviewEditor(
+    mediaType: String,
+    mediaUri: Uri,
+    initialFilter: CameraLensFilter,
+    initialMusic: StoryMusicSelection?,
+    remainingPostsToday: Int,
+    acceptedChats: List<PrivateChat>,
+    targetFriendChat: PrivateChat? = null,
+    currentUserId: String,
+    availableFriends: List<Pair<String, String>>,
+    onSearchUsers: (suspend (String) -> List<Pair<String, String>>)?,
+    onPostRichStory: (
+        request: StoryPublishRequest,
+        bypassDailyQuota: Boolean,
+        onNeedAd: () -> Unit,
+        onDone: () -> Unit
+    ) -> Unit,
+    onSendToFriend: (
+        chat: PrivateChat,
+        thumbnailBase64: String,
+        caption: String,
+        isVideo: Boolean,
+        musicTitle: String?,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onRetake: () -> Unit,
+    onCloseAll: () -> Unit,
+    cameraMode: ProCameraMode = ProCameraMode.STORY,
+    initialOverlayText: String = "",
+    isLoopMode: Boolean = false,
+    reelUploadsUsedToday: Int = 0,
+    onCheckDuplicateReelHash: (suspend (String) -> Boolean)? = null,
+    onPublishReel: (
+        (
+            videoUrl: String,
+            thumbnailUrl: String,
+            caption: String,
+            durationSeconds: Long,
+            fileHash: String,
+            isAiGenerated: Boolean,
+            copyrightConfirmed: Boolean,
+            onResult: (Result<String>) -> Unit
+        ) -> Unit
+    )? = null,
+    onReelPublished: (() -> Unit)? = null,
+    isPrivateAccount: Boolean = false,
+    onPublishMediaPost: (
+        (
+            mediaType: String,
+            caption: String,
+            imageBase64: String?,
+            videoBase64: String?,
+            videoDurationMs: Long,
+            music: StoryMusicSelection?,
+            onResult: (Result<String>) -> Unit
+        ) -> Unit
+    )? = null,
+    onMediaPostPublished: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    var selectedFilter by remember { mutableStateOf(initialFilter) }
+    var selectedMusic by remember { mutableStateOf(initialMusic) }
+    var stickers by remember {
+        mutableStateOf(
+            if (isLoopMode) {
+                listOf(CameraStickerOverlay(id = "loop_badge", text = "∞ Loop", xNorm = 0.5f, yNorm = 0.22f))
+            } else {
+                emptyList()
+            }
+        )
+    }
+    var sukoonMoodIdx by remember { mutableIntStateOf(0) }
+
+    var overlayText by remember { mutableStateOf(initialOverlayText) }
+    var overlayXNorm by remember { mutableFloatStateOf(0.5f) }
+    var overlayYNorm by remember { mutableFloatStateOf(0.46f) }
+
+    var caption by remember { mutableStateOf("") }
+    var muteOriginalAudio by remember { mutableStateOf(false) }
+    var visibility by remember { mutableStateOf("EVERYONE") }
+
+    var selectedMentionUids by remember { mutableStateOf<List<String>>(emptyList()) }
+    val mentionLabelsByUid = remember { mutableStateMapOf<String, String>() }
+    LaunchedEffect(availableFriends) {
+        availableFriends.forEach { (uid, label) ->
+            if (uid.isNotBlank() && label.isNotBlank()) mentionLabelsByUid[uid] = label
+        }
+    }
+
+    var showMusicSheet by remember { mutableStateOf(false) }
+    var showTextDialog by remember { mutableStateOf(false) }
+    var showCaptionBar by remember { mutableStateOf(false) }
+    var showStickersRow by remember { mutableStateOf(false) }
+    var showEditVideoSheet by remember { mutableStateOf(false) }
+    var showFriendPickerDialog by remember { mutableStateOf(false) }
+    var showPublishReelSheet by remember { mutableStateOf(false) }
+    var pendingQuotaAdAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    var isBusy by remember { mutableStateOf(false) }
+    var busyLabel by remember { mutableStateOf("") }
+
+    var loadedPhoto by remember(mediaUri) { mutableStateOf<Bitmap?>(null) }
+    var videoMeta by remember(mediaUri) { mutableStateOf<VideoMetaInfo?>(null) }
+
+    LaunchedEffect(mediaType, mediaUri) {
+        if (mediaType == "PHOTO") {
+            val bmp = loadFullHdStoryBitmap(context, mediaUri)
+            loadedPhoto = bmp
+            if (bmp == null) {
+                onShowMessage("Photo load nahi ho saki. Dobara try karein.")
+                onRetake()
+            }
+        } else {
+            videoMeta = inspectVideoMetadata(context, mediaUri)
+        }
+    }
+
+    val musicPlayer = remember { StoryAudioPlayerController(context) }
+    val exoPlayer = remember(mediaType, mediaUri) {
+        if (mediaType == "VIDEO") {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(mediaUri))
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = true
+                prepare()
+            }
+        } else null
+    }
+
+    var inlinePreviewToast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(inlinePreviewToast) {
+        if (inlinePreviewToast != null) {
+            delay(2_400L)
+            inlinePreviewToast = null
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, musicPlayer, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
+                    musicPlayer.stop()
+                    exoPlayer?.playWhenReady = false
+                    exoPlayer?.pause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (mediaType == "VIDEO" && !isBusy && !showPublishReelSheet) {
+                        exoPlayer?.playWhenReady = true
+                        exoPlayer?.play()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            musicPlayer.stop()
+            exoPlayer?.stop()
+            exoPlayer?.release()
+        }
+    }
+
+    LaunchedEffect(selectedMusic, showMusicSheet, showPublishReelSheet) {
+        val m = selectedMusic
+        if (m != null && !showMusicSheet && !showPublishReelSheet) {
+            musicPlayer.start(
+                streamUrl = m.streamUrl,
+                audioBase64 = m.audioBase64,
+                startMs = m.startMs,
+                durationMs = m.durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS),
+                synthPresetIndex = m.synthPresetIndex
+            )
+        } else {
+            musicPlayer.stop()
+        }
+    }
+
+    LaunchedEffect(exoPlayer, selectedMusic, muteOriginalAudio) {
+        exoPlayer?.volume = if (selectedMusic != null || muteOriginalAudio) 0f else 1f
+    }
+
+    BackHandler {
+        musicPlayer.stop()
+        exoPlayer?.playWhenReady = false
+        exoPlayer?.pause()
+        onRetake()
+    }
+
+    if (showMusicSheet) {
+        StoryMusicPickerSheet(
+            currentSelection = selectedMusic,
+            onSelectMusic = { chosen -> selectedMusic = chosen },
+            onDismiss = { showMusicSheet = false }
+        )
+    }
+
+    if (showTextDialog) {
+        var draftText by remember(overlayText) { mutableStateOf(overlayText) }
+        AlertDialog(
+            onDismissRequest = { showTextDialog = false },
+            title = { Text("Add Text", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { if (it.length <= 120) draftText = it },
+                    placeholder = { Text("Type text overlay...") },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("preview_overlay_text_input")
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    overlayText = draftText.trim()
+                    showTextDialog = false
+                }) {
+                    Text("Done")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    overlayText = ""
+                    showTextDialog = false
+                }) {
+                    Text("Clear")
+                }
+            }
+        )
+    }
+
+    if (showPublishReelSheet && onPublishReel != null) {
+        ProCameraPublishReelSheet(
+            mediaUri = mediaUri,
+            initialCaption = caption,
+            uploadsUsedToday = reelUploadsUsedToday,
+            onCheckDuplicateHash = { hash -> onCheckDuplicateReelHash?.invoke(hash) ?: false },
+            onPublishReel = onPublishReel,
+            onPublished = {
+                showPublishReelSheet = false
+                musicPlayer.stop()
+                exoPlayer?.pause()
+                onReelPublished?.invoke()
+                onCloseAll()
+            },
+            onDismiss = { showPublishReelSheet = false }
+        )
+    }
+
+    if (pendingQuotaAdAction != null) {
+        RewardedVideoAdDialog(
+            rewardTitle = "Posting your Story",
+            autoCompleteFallback = true,
+            onRewardEarned = {
+                val action = pendingQuotaAdAction
+                pendingQuotaAdAction = null
+                action?.invoke()
+            },
+            onDismiss = {
+                pendingQuotaAdAction = null
+                isBusy = false
+            }
+        )
+    }
+
+    fun togglePillSticker(id: String, text: String, x: Float, y: Float) {
+        val exists = stickers.any { it.id == id }
+        stickers = if (exists) {
+            stickers.filterNot { it.id == id }
+        } else {
+            stickers + CameraStickerOverlay(id = id, text = text, xNorm = x, yNorm = y)
+        }
+    }
+
+    fun buildMentionUsernames(): List<String> = selectedMentionUids.mapNotNull { uid ->
+        val lbl = mentionLabelsByUid[uid].orEmpty()
+        val inParens = lbl.substringAfter("(@", "").substringBefore(")", "")
+        inParens.ifBlank { lbl.substringBefore(" (").removePrefix("@").trim() }.takeIf { it.isNotBlank() }
+    }.distinct()
+
+    fun publishToStory() {
+        if (isBusy) return
+        isBusy = true
+        busyLabel = if (mediaType == "VIDEO") "Preparing Video..." else "Posting Story..."
+        scope.launch {
+            val request = if (mediaType == "PHOTO") {
+                val filteredBmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
+                val b64 = filteredBmp?.let {
+                    encodeBitmapForStoryBase64(it).also { runCatching { filteredBmp.recycle() } }
+                }
+                if (b64 == null) {
+                    isBusy = false
+                    onShowMessage("Photo export nahi ho saki (< 180 KB compression error). Dobara try karein.")
+                    return@launch
+                }
+                StoryPublishRequest(
+                    storyType = "PHOTO",
+                    imageBase64 = b64,
+                    musicTitle = selectedMusic?.title,
+                    musicArtist = selectedMusic?.artist,
+                    musicCoverUrl = selectedMusic?.coverUrl,
+                    musicUrl = selectedMusic?.streamUrl,
+                    musicAudioBase64 = selectedMusic?.audioBase64,
+                    musicStartMs = selectedMusic?.startMs ?: 0L,
+                    musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                    musicShowLyrics = selectedMusic?.showLyrics ?: false,
+                    musicLyricsText = selectedMusic?.lyricsText,
+                    musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
+                    overlayText = overlayText.takeIf { it.isNotBlank() },
+                    overlayTextX = overlayXNorm.toDouble(),
+                    overlayTextY = overlayYNorm.toDouble(),
+                    caption = caption.trim(),
+                    visibility = visibility,
+                    mentionedUserIds = selectedMentionUids,
+                    mentionedUsernames = buildMentionUsernames()
+                )
+            } else {
+                exoPlayer?.pause()
+                val dur = (videoMeta?.durationMs ?: 15_000L).coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
+                val trimmed = trimAndCompressStoryVideo(
+                    context = context,
+                    sourceUri = mediaUri,
+                    startMs = 0L,
+                    endMs = dur,
+                    muteOriginalAudio = selectedMusic != null || muteOriginalAudio
+                )
+                if (trimmed == null) {
+                    isBusy = false
+                    onShowMessage("Video compress nahi ho saki (max 30s). Chhoti clip try karein.")
+                    return@launch
+                }
+                StoryPublishRequest(
+                    storyType = "VIDEO",
+                    videoBase64 = trimmed.inlineBase64,
+                    videoChunks = trimmed.chunks,
+                    videoDurationMs = trimmed.durationMs,
+                    musicTitle = selectedMusic?.title,
+                    musicArtist = selectedMusic?.artist,
+                    musicCoverUrl = selectedMusic?.coverUrl,
+                    musicUrl = selectedMusic?.streamUrl,
+                    musicAudioBase64 = selectedMusic?.audioBase64,
+                    musicStartMs = selectedMusic?.startMs ?: 0L,
+                    musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                    musicShowLyrics = selectedMusic?.showLyrics ?: false,
+                    musicLyricsText = selectedMusic?.lyricsText,
+                    musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
+                    overlayText = overlayText.takeIf { it.isNotBlank() },
+                    overlayTextX = overlayXNorm.toDouble(),
+                    overlayTextY = overlayYNorm.toDouble(),
+                    caption = caption.trim(),
+                    visibility = visibility,
+                    mentionedUserIds = selectedMentionUids,
+                    mentionedUsernames = buildMentionUsernames()
+                )
+            }
+
+            fun invokePost(bypassQuota: Boolean) {
+                musicPlayer.stop()
+                exoPlayer?.pause()
+                onPostRichStory(
+                    request,
+                    bypassQuota,
+                    {
+                        isBusy = false
+                        pendingQuotaAdAction = {
+                            isBusy = true
+                            busyLabel = "Publishing..."
+                            invokePost(true)
+                        }
+                    },
+                    {
+                        isBusy = false
+                        onCloseAll()
+                    }
+                )
+            }
+
+            if (remainingPostsToday <= 0) {
+                isBusy = false
+                pendingQuotaAdAction = {
+                    isBusy = true
+                    busyLabel = "Publishing..."
+                    invokePost(true)
+                }
+            } else {
+                invokePost(false)
+            }
+        }
+    }
+
+    fun publishMediaPost() {
+        val publisher = onPublishMediaPost ?: return
+        if (isBusy) return
+        isBusy = true
+        busyLabel = if (isPrivateAccount) "Publishing Private Post..." else "Publishing Public Post..."
+        scope.launch {
+            var imgB64: String? = null
+            var vidB64: String? = null
+            var vidDur = 0L
+            if (mediaType == "PHOTO") {
+                val filteredBmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
+                imgB64 = filteredBmp?.let {
+                    encodeBitmapForStoryBase64(it).also { runCatching { filteredBmp.recycle() } }
+                }
+                if (imgB64 == null) {
+                    isBusy = false
+                    onShowMessage("Photo export nahi ho saki. Dobara try karein.")
+                    return@launch
+                }
+            } else {
+                exoPlayer?.pause()
+                val dur = (videoMeta?.durationMs ?: 15_000L).coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
+                val trimmed = trimAndCompressStoryVideo(
+                    context = context,
+                    sourceUri = mediaUri,
+                    startMs = 0L,
+                    endMs = dur,
+                    muteOriginalAudio = selectedMusic != null || muteOriginalAudio
+                )
+                if (trimmed == null || trimmed.inlineBase64.isNullOrBlank()) {
+                    isBusy = false
+                    onShowMessage("Video compress nahi ho saki (max 30s). Chhoti clip try karein.")
+                    return@launch
+                }
+                vidB64 = trimmed.inlineBase64
+                vidDur = trimmed.durationMs
+            }
+            musicPlayer.stop()
+            exoPlayer?.pause()
+            publisher(
+                mediaType,
+                caption.trim().ifBlank { overlayText.trim() },
+                imgB64,
+                vidB64,
+                vidDur,
+                selectedMusic
+            ) { result ->
+                isBusy = false
+                result.onSuccess {
+                    if (onMediaPostPublished != null) {
+                        onMediaPostPublished()
+                    } else {
+                        onCloseAll()
+                    }
+                }.onFailure { err ->
+                    inlinePreviewToast = err.localizedMessage ?: "Post publish nahi ho saki."
+                }
+            }
+        }
+    }
+
+    fun saveToGallery() {
+        if (isBusy) return
+        isBusy = true
+        busyLabel = "Saving..."
+        scope.launch {
+            val res = if (mediaType == "PHOTO") {
+                val bmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
+                if (bmp == null) {
+                    Result.failure(IllegalStateException("Photo save nahi ho saki."))
+                } else {
+                    savePhotoToDeviceGallery(context, bmp).also { runCatching { bmp.recycle() } }
+                }
+            } else {
+                saveVideoToDeviceGallery(context, mediaUri)
+            }
+            isBusy = false
+            res.onSuccess { msg ->
+                inlinePreviewToast = msg
+                onShowMessage(msg)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gallery mein save nahi ho saka."
+                inlinePreviewToast = msg
+                onShowMessage(msg)
+            }
+        }
+    }
+
+    fun sendToFriend(chat: PrivateChat) {
+        if (isBusy) return
+        showFriendPickerDialog = false
+        showEditVideoSheet = false
+        isBusy = true
+        busyLabel = "Sending Snap..."
+        scope.launch {
+            val thumbB64 = if (mediaType == "PHOTO") {
+                val bmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
+                bmp?.let { encodeBitmapForChatThumbBase64(it).also { runCatching { bmp.recycle() } } }
+            } else {
+                extractFilteredVideoThumbBase64(context, mediaUri, selectedFilter, stickers)
+            }
+            if (thumbB64 == null) {
+                isBusy = false
+                val msg = "Snap prepare nahi ho saka. Dobara try karein."
+                inlinePreviewToast = msg
+                onShowMessage(msg)
+                return@launch
+            }
+            musicPlayer.stop()
+            exoPlayer?.pause()
+            onSendToFriend(
+                chat,
+                thumbB64,
+                caption.trim(),
+                mediaType == "VIDEO",
+                selectedMusic?.title
+            ) { ok, errMsg ->
+                isBusy = false
+                if (ok) {
+                    onCloseAll()
+                } else {
+                    inlinePreviewToast = errMsg.ifBlank { "Snap send nahi ho saka." }
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .testTag("pro_camera_preview_editor")
+    ) {
+        // 1. Rounded (24.dp) Live Looping Media Preview with Top Overlay Bar
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF0D0F12))
+                .pointerInput(Unit) {
+                    var totalDrag = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onDragEnd = {
+                            if (totalDrag < -72f) showEditVideoSheet = true
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            totalDrag += dragAmount
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val density = LocalDensity.current
+
+            if (mediaType == "PHOTO") {
+                val bmp = loadedPhoto
+                if (bmp != null) {
+                    val colorFilter = remember(selectedFilter) {
+                        if (selectedFilter == CameraLensFilter.ORIGINAL) null
+                        else ColorFilter.colorMatrix(buildComposeColorMatrix(selectedFilter))
+                    }
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Captured snap preview",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = colorFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            } else {
+                val player = exoPlayer
+                if (player != null) {
+                    val videoTextureView = remember {
+                        TextureView(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    }
+                    var latestVideoSize by remember { mutableStateOf<VideoSize?>(null) }
+
+                    fun updateVideoCropTransform(tv: TextureView, vs: VideoSize?) {
+                        val size = vs ?: return
+                        if (size.width <= 0 || size.height <= 0 || tv.width <= 0 || tv.height <= 0) return
+                        val viewW = tv.width.toFloat()
+                        val viewH = tv.height.toFloat()
+                        val videoAspect = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
+                        val viewAspect = viewW / viewH
+                        val sx = if (videoAspect > viewAspect) videoAspect / viewAspect else 1f
+                        val sy = if (videoAspect < viewAspect) viewAspect / videoAspect else 1f
+                        val matrix = Matrix().apply {
+                            setScale(sx, sy, viewW / 2f, viewH / 2f)
+                        }
+                        tv.setTransform(matrix)
+                    }
+
+                    DisposableEffect(player, videoTextureView) {
+                        val listener = object : Player.Listener {
+                            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                                latestVideoSize = videoSize
+                                updateVideoCropTransform(videoTextureView, videoSize)
+                            }
+                        }
+                        player.addListener(listener)
+                        player.setVideoTextureView(videoTextureView)
+                        onDispose {
+                            player.removeListener(listener)
+                            player.clearVideoTextureView(videoTextureView)
+                        }
+                    }
+
+                    LaunchedEffect(selectedFilter, videoTextureView) {
+                        applyFilterToTextureView(videoTextureView, selectedFilter)
+                    }
+
+                    AndroidView(
+                        factory = {
+                            videoTextureView.apply {
+                                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                                    updateVideoCropTransform(this, latestVideoSize)
+                                }
+                                setOnTouchListener { _, ev ->
+                                    if (ev.action == MotionEvent.ACTION_UP) {
+                                        if (player.isPlaying) player.pause() else player.play()
+                                    }
+                                    true
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (selectedFilter.previewOverlayAlpha > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Color(selectedFilter.previewOverlayColor)
+                                        .copy(alpha = selectedFilter.previewOverlayAlpha)
+                                )
+                        )
+                    }
+                }
+            }
+
+            LiveEffectOverlay(filter = selectedFilter)
+
+            // Draggable Text Overlay ("Aa")
+            if (overlayText.isNotBlank()) {
+                val tx = overlayXNorm * canvasW
+                val ty = overlayYNorm * canvasH
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (tx - with(density) { 80.dp.toPx() }).roundToInt(),
+                                (ty - with(density) { 24.dp.toPx() }).roundToInt()
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                overlayXNorm = (overlayXNorm + drag.x / canvasW).coerceIn(0.12f, 0.88f)
+                                overlayYNorm = (overlayYNorm + drag.y / canvasH).coerceIn(0.15f, 0.84f)
+                            }
+                        }
+                        .clickable { showTextDialog = true }
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .testTag("preview_draggable_overlay_text")
+                ) {
+                    Text(
+                        text = overlayText,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Draggable Sticker Pills
+            stickers.forEach { sticker ->
+                val centerX = sticker.xNorm * canvasW
+                val centerY = sticker.yNorm * canvasH
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (centerX - with(density) { 48.dp.toPx() }).roundToInt(),
+                                (centerY - with(density) { 24.dp.toPx() }).roundToInt()
+                            )
+                        }
+                        .pointerInput(sticker.id) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                stickers = stickers.map { item ->
+                                    if (item.id == sticker.id) {
+                                        item.copy(
+                                            xNorm = (item.xNorm + dragAmount.x / canvasW).coerceIn(0.10f, 0.90f),
+                                            yNorm = (item.yNorm + dragAmount.y / canvasH).coerceIn(0.12f, 0.86f)
+                                        )
+                                    } else item
+                                }
+                            }
+                        }
+                        .clickable {
+                            if (sticker.id == "mood_sticker") {
+                                sukoonMoodIdx = (sukoonMoodIdx + 1) % SUKOON_MOOD_STICKERS.size
+                                val nextMood = SUKOON_MOOD_STICKERS[sukoonMoodIdx]
+                                stickers = stickers.map {
+                                    if (it.id == "mood_sticker") it.copy(text = nextMood) else it
+                                }
+                            }
+                        }
+                        .testTag("preview_sticker_${sticker.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xAA101820),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = sticker.text,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Top Overlay Bar: Left Translucent Back Arrow | Center "Explore audio" Pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        musicPlayer.stop()
+                        exoPlayer?.playWhenReady = false
+                        exoPlayer?.pause()
+                        if (!isBusy) onRetake()
+                    },
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.42f), CircleShape)
+                        .testTag("camera_preview_retake_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to camera",
+                        tint = Color.White
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Center Translucent Music Pill: Thumbnail | "Explore audio" / "Tap to browse" | Chevron
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.44f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showMusicSheet = true }
+                        .testTag("camera_preview_music_pill")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val coverUrl = selectedMusic?.coverUrl.orEmpty()
+                            if (coverUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = coverUrl,
+                                    contentDescription = "Music cover",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = selectedMusic?.title ?: "Explore audio",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = selectedMusic?.artist?.takeIf { it.isNotBlank() } ?: "Tap to browse",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selectedMusic != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable { selectedMusic = null }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove audio",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Browse audio",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(40.dp))
+            }
+
+            // Optional Caption Input Overlay above bottom edge of rounded preview
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showCaptionBar,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            ) {
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = { if (it.length <= 220) caption = it },
+                    placeholder = { Text("Add a caption...", color = Color.White.copy(alpha = 0.65f)) },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(onClick = { showCaptionBar = false }) {
+                            Icon(Icons.Default.Check, contentDescription = "Done caption", tint = Color.White)
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                        focusedContainerColor = Color.Black.copy(alpha = 0.62f),
+                        unfocusedContainerColor = Color.Black.copy(alpha = 0.62f)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("camera_preview_caption_input")
+                )
+            }
+
+            // Quick Stickers Row overlay
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showStickersRow,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = if (showCaptionBar) 78.dp else 12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val hasTime = stickers.any { it.id == "time_sticker" }
+                        FilterChip(
+                            selected = hasTime,
+                            onClick = { togglePillSticker("time_sticker", currentFormattedClockSticker(), 0.5f, 0.28f) },
+                            leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Time", fontSize = 11.sp) }
+                        )
+                        val hasMood = stickers.any { it.id == "mood_sticker" }
+                        FilterChip(
+                            selected = hasMood,
+                            onClick = { togglePillSticker("mood_sticker", SUKOON_MOOD_STICKERS[sukoonMoodIdx], 0.5f, 0.36f) },
+                            leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Mood", fontSize = 11.sp) }
+                        )
+                        val hasLoop = stickers.any { it.id == "loop_badge" }
+                        FilterChip(
+                            selected = hasLoop,
+                            onClick = { togglePillSticker("loop_badge", "∞ Loop", 0.5f, 0.20f) },
+                            leadingIcon = { Icon(Icons.Default.AllInclusive, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Loop", fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+
+            // Inline feedback pill
+            androidx.compose.animation.AnimatedVisibility(
+                visible = inlinePreviewToast != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 68.dp, start = 20.dp, end = 20.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0E7C61),
+                    shadowElevation = 6.dp
+                ) {
+                    Text(
+                        text = inlinePreviewToast.orEmpty(),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            if (isBusy) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.58f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF141B22)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color(0xFF26A69A)
+                            )
+                            Text(
+                                text = busyLabel.ifBlank { "Processing..." },
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Centered "Swipe up to edit" cue
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showEditVideoSheet = true }
+                .pointerInput(Unit) {
+                    var dragSum = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragSum = 0f },
+                        onDragEnd = { if (dragSum < -32f) showEditVideoSheet = true },
+                        onVerticalDrag = { _, d -> dragSum += d }
+                    )
+                }
+                .padding(top = 8.dp, bottom = 6.dp)
+                .testTag("preview_swipe_up_to_edit"),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowUp,
+                contentDescription = "Swipe up to edit",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "Swipe up to edit",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        // 3. Single Horizontal Row of 5 Rounded-Square Translucent Action Buttons
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PreviewToolSquareButton(
+                icon = Icons.Default.MusicNote,
+                label = "Audio",
+                active = selectedMusic != null,
+                onClick = { showMusicSheet = true },
+                testTag = "preview_tool_audio"
+            )
+            PreviewToolSquareButton(
+                icon = Icons.Default.Title,
+                label = "Text",
+                active = overlayText.isNotBlank(),
+                onClick = { showTextDialog = true },
+                testTag = "preview_tool_text"
+            )
+            PreviewToolSquareButton(
+                icon = if (muteOriginalAudio) Icons.Default.MicOff else Icons.Default.Mic,
+                label = "Voice",
+                active = muteOriginalAudio,
+                onClick = {
+                    if (mediaType == "VIDEO") {
+                        muteOriginalAudio = !muteOriginalAudio
+                        inlinePreviewToast = if (muteOriginalAudio) "Original audio muted" else "Original audio ON"
+                    } else {
+                        inlinePreviewToast = "Voice toggle applies to videos"
+                    }
+                },
+                testTag = "preview_tool_voice"
+            )
+            PreviewToolSquareButton(
+                icon = Icons.Default.ClosedCaption,
+                label = "Captions",
+                active = showCaptionBar || caption.isNotBlank(),
+                onClick = { showCaptionBar = !showCaptionBar },
+                testTag = "preview_tool_captions"
+            )
+            PreviewToolSquareButton(
+                icon = Icons.Default.AutoAwesome,
+                label = "Stickers",
+                active = showStickersRow || stickers.isNotEmpty(),
+                onClick = { showStickersRow = !showStickersRow },
+                testTag = "preview_tool_stickers"
+            )
+        }
+
+        // 4. Bottom Solid Black Bar: Left "Edit video" | Right "Next ->"
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = { showEditVideoSheet = true },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF23262B),
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("preview_edit_video_button")
+            ) {
+                Text(
+                    text = "Edit video",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+
+            Button(
+                onClick = {
+                    when {
+                        cameraMode == ProCameraMode.POST && onPublishMediaPost != null -> publishMediaPost()
+                        cameraMode == ProCameraMode.REEL && onPublishReel != null -> {
+                            musicPlayer.stop()
+                            exoPlayer?.pause()
+                            showPublishReelSheet = true
+                        }
+                        else -> publishToStory()
+                    }
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color.Black
+                ),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("preview_next_button")
+            ) {
+                Text(
+                    text = "Next",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+
+    // Full Edit Drawer / Sheet ("Swipe up to edit" / "Edit video")
+    if (showEditVideoSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showEditVideoSheet = false },
+            containerColor = Color(0xFF14181E),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = if (mediaType == "VIDEO") "Edit Video & Options" else "Edit Photo & Options",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+
+                // Live Filter Picker (6 real ColorMatrix filters)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(PRO_CAMERA_CORE_FILTERS, key = { it.id }) { filter ->
+                        val active = filter == selectedFilter
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedFilter = filter }
+                                .padding(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (active) 2.5.dp else 1.dp,
+                                        color = if (active) Color.White else Color.White.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                val bmp = loadedPhoto
+                                val cf = if (filter == CameraLensFilter.ORIGINAL) null
+                                else ColorFilter.colorMatrix(buildComposeColorMatrix(filter))
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = proFilterDisplayName(filter),
+                                        contentScale = ContentScale.Crop,
+                                        colorFilter = cf,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+                                        contentDescription = proFilterDisplayName(filter),
+                                        contentScale = ContentScale.Crop,
+                                        colorFilter = cf,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = proFilterDisplayName(filter),
+                                fontSize = 10.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = if (active) Color.White else Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
+                }
+
+                // Story Visibility & Mention Quick Row
+                if (cameraMode == ProCameraMode.STORY) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = visibility == "EVERYONE",
+                            onClick = { visibility = "EVERYONE" },
+                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Everyone", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = visibility == "FOLLOWERS",
+                            onClick = { visibility = "FOLLOWERS" },
+                            leadingIcon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Followers", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = selectedMentionUids.isNotEmpty(),
+                            onClick = {
+                                showEditVideoSheet = false
+                                showFriendPickerDialog = false
+                                // Reuse quick mention dialog below if desired
+                                onShowMessage("Caption/Text mein @username likhkar dost ko tag karein!")
+                            },
+                            leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Tag", fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                if (mediaType == "VIDEO" && videoMeta != null) {
+                    Text(
+                        text = "Duration: ${(videoMeta!!.durationMs / 1000L)}s • Mode: ${cameraMode.label}",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            showEditVideoSheet = false
+                            saveToGallery()
+                        },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Button(
+                        onClick = {
+                            showEditVideoSheet = false
+                            if (targetFriendChat != null) {
+                                sendToFriend(targetFriendChat)
+                            } else {
+                                showFriendPickerDialog = true
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Send Friend", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFriendPickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showFriendPickerDialog = false },
+            title = { Text("Send to Friend", fontWeight = FontWeight.Bold) },
+            text = {
+                if (acceptedChats.isEmpty()) {
+                    Text(
+                        text = "Abhi koi connected friend nahi mila. Pehle kisi dost ko Follow Request bhejein ya accept karein, phir Snap seedha unki chat mein jayega!",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(acceptedChats, key = { it.id }) { chat ->
+                            val isU1 = chat.user1Id == currentUserId
+                            val friendName = (if (isU1) chat.user2Name else chat.user1Name).ifBlank { "Dost" }
+                            val avatarIdx = if (isU1) chat.user2AvatarIndex else chat.user1AvatarIndex
+                            val handle = (if (isU1) chat.user2UniqueId else chat.user1UniqueId).trim()
+                            Surface(
+                                onClick = { sendToFriend(chat) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("send_snap_friend_${chat.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AvatarBadge(avatarIndex = avatarIdx, size = 38.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(friendName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (handle.isNotBlank()) {
+                                            Text(handle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Send to $friendName",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFriendPickerDialog = false }) {
+                    Text(if (acceptedChats.isEmpty()) "OK" else "Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PreviewToolSquareButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .testTag(testTag)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (active) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
+            border = BorderStroke(
+                width = if (active) 1.dp else 0.5.dp,
+                color = if (active) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
+            ),
+            modifier = Modifier.size(46.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = if (active) 1f else 0.85f),
+            fontSize = 10.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}

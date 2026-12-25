@@ -418,6 +418,25 @@ fun buildComposeColorMatrix(filter: CameraLensFilter): ComposeColorMatrix {
     return ComposeColorMatrix(buildAndroidColorMatrix(filter).array)
 }
 
+val PRO_CAMERA_CORE_FILTERS: List<CameraLensFilter> = listOf(
+    CameraLensFilter.ORIGINAL,
+    CameraLensFilter.NATURAL_GLOW,
+    CameraLensFilter.GOLDEN_SUNSET,
+    CameraLensFilter.ULTRA_CLARITY_4K,
+    CameraLensFilter.VINTAGE_WARM,
+    CameraLensFilter.CLASSIC_NOIR_BW
+)
+
+fun proFilterDisplayName(filter: CameraLensFilter): String = when (filter) {
+    CameraLensFilter.ORIGINAL -> "Normal"
+    CameraLensFilter.NATURAL_GLOW -> "Soft Glow"
+    CameraLensFilter.GOLDEN_SUNSET -> "Golden"
+    CameraLensFilter.ULTRA_CLARITY_4K -> "Crisp"
+    CameraLensFilter.VINTAGE_WARM -> "Film"
+    CameraLensFilter.CLASSIC_NOIR_BW -> "B&W"
+    else -> filter.label
+}
+
 @Composable
 fun LiveEffectOverlay(
     filter: CameraLensFilter,

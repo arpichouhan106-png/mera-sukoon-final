@@ -10,6 +10,7 @@ import com.example.data.ChatGestureOption
 import com.example.data.ChatRequest
 import com.example.data.ConnectionStatus
 import com.example.data.DilKiBaatPost
+import com.example.data.canViewDilKiBaatFeedPost
 import com.example.data.FREE_DAILY_AI_LIMIT
 import com.example.data.FREE_DAILY_POST_LIMIT
 import com.example.data.GUPSHUP_MESSAGE_LIFETIME_MS
@@ -440,6 +441,69 @@ class MeraSukoonViewModel(
             initialValue = themePrefs?.isSukoonHideMyIdNow() ?: false
         )
 
+    private val _localPrivateAccount = MutableStateFlow(themePrefs?.isPrivateAccountNow(currentUserId) ?: false)
+    private val _hasLocalPrivateOverride = MutableStateFlow(false)
+
+    val isPrivateAccount: StateFlow<Boolean> = combine(
+        myPublicProfile,
+        _localPrivateAccount,
+        _hasLocalPrivateOverride
+    ) { profState, localVal, hasOverride ->
+        val profile = (profState as? UiState.Success)?.data
+        if (hasOverride) localVal else (profile?.isPrivateAccount ?: localVal)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = themePrefs?.isPrivateAccountNow(currentUserId) ?: false
+    )
+
+    val acceptedFollowerIds: StateFlow<Set<String>> = combine(
+        chatRequests,
+        privateChats,
+        _unfollowedPairIds
+    ) { reqState, chatState, unfollowed ->
+        val ids = mutableSetOf<String>()
+        (reqState as? UiState.Success)?.data.orEmpty().forEach { req ->
+            if (req.status == "ACCEPTED" && req.id !in unfollowed) {
+                val otherId = if (req.requesterId == currentUserId) req.receiverId else req.requesterId
+                if (otherId.isNotBlank() && otherId != currentUserId) ids.add(otherId)
+            }
+        }
+        (chatState as? UiState.Success)?.data.orEmpty().forEach { chat ->
+            if (chat.id !in unfollowed) {
+                val otherId = if (chat.user1Id == currentUserId) chat.user2Id else chat.user1Id
+                if (otherId.isNotBlank() && otherId != currentUserId) ids.add(otherId)
+            }
+        }
+        ids
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = emptySet()
+    )
+
+    val visibleConfessionsFeed: StateFlow<UiState<List<DilKiBaatPost>>> = combine(
+        confessions,
+        acceptedFollowerIds
+    ) { state, followers ->
+        when (state) {
+            is UiState.Success -> UiState.Success(
+                state.data.filter { post ->
+                    canViewDilKiBaatFeedPost(
+                        post = post,
+                        currentUserId = currentUserId,
+                        acceptedFollowerIds = followers
+                    )
+                }
+            )
+            else -> state
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = UiState.Loading
+    )
+
     val officialHostPhotoBase64: StateFlow<String?> =
         repository.observeOfficialHostPhotoBase64()
             .catch { error ->
@@ -455,7 +519,8 @@ class MeraSukoonViewModel(
     val myDilKiBaatPosts: StateFlow<List<DilKiBaatPost>> = confessions
         .map { state ->
             (state as? UiState.Success)?.data
-                ?.filter { it.authorId == currentUserId }
+                // Strictly exclude photo/video media_post entries from ₹51 Dil Ki Baat reward calculations
+                ?.filter { it.authorId == currentUserId && !it.isMediaPost() }
                 ?.sortedByDescending { it.heartUserIds.size }
                 .orEmpty()
         }
@@ -2523,6 +2588,29 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun togglePrivateAccount(enabled: Boolean) {
+        _localPrivateAccount.value = enabled
+        _hasLocalPrivateOverride.value = true
+        themePrefs?.setPrivateAccount(currentUserId, enabled)
+        viewModelScope.launch {
+            repository.updatePrivateAccount(enabled)
+                .onSuccess {
+                    _statusBannerMessage.value = if (enabled) {
+                        "🔒 Private Account ON — Aapke photo/video POST sirf accepted followers ko dikhenge."
+                    } else {
+                        "🌐 Public Account ON — Aapke photo/video POST sabhi users ko dikhenge."
+                    }
+                }
+                .onFailure {
+                    _statusBannerMessage.value = if (enabled) {
+                        "🔒 Private Account ON (local saved). Cross-device sync ke liye Firestore rules mein isPrivateAccount allow karein."
+                    } else {
+                        "🌐 Public Account ON (local saved)."
+                    }
+                }
+        }
+    }
+
     fun createLinkedAccountId(
         nickname: String,
         requestedUsername: String,
@@ -3075,6 +3163,59 @@ class MeraSukoonViewModel(
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Post share nahi ho saki."
                 }
+        }
+    }
+
+    fun postMediaPost(
+        mediaType: String,
+        caption: String,
+        imageBase64: String? = null,
+        videoBase64: String? = null,
+        videoDurationMs: Long = 0L,
+        musicTitle: String? = null,
+        musicArtist: String? = null,
+        musicCoverUrl: String? = null,
+        musicUrl: String? = null,
+        musicAudioBase64: String? = null,
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 0L,
+        musicShowLyrics: Boolean = false,
+        musicLyricsText: String? = null,
+        musicFontStyle: String = "POETIC_ITALIC",
+        onResult: (Result<String>) -> Unit = {}
+    ) {
+        val myProfile = effectiveProfile()
+        val privateFlag = isPrivateAccount.value
+        viewModelScope.launch {
+            val res = repository.createMediaPost(
+                myProfile = myProfile,
+                isPrivateAccount = privateFlag,
+                mediaType = mediaType,
+                caption = caption,
+                imageBase64 = imageBase64,
+                videoBase64 = videoBase64,
+                videoDurationMs = videoDurationMs,
+                musicTitle = musicTitle,
+                musicArtist = musicArtist,
+                musicCoverUrl = musicCoverUrl,
+                musicUrl = musicUrl,
+                musicAudioBase64 = musicAudioBase64,
+                musicStartMs = musicStartMs,
+                musicDurationMs = musicDurationMs,
+                musicShowLyrics = musicShowLyrics,
+                musicLyricsText = musicLyricsText,
+                musicFontStyle = musicFontStyle
+            )
+            res.onSuccess {
+                _statusBannerMessage.value = if (privateFlag) {
+                    "🔒 Private post Dil Ki Baat feed mein share ho gayi!"
+                } else {
+                    "🌐 Public post Dil Ki Baat feed mein share ho gayi!"
+                }
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Post upload nahi ho saki."
+            }
+            onResult(res)
         }
     }
 

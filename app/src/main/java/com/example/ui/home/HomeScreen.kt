@@ -191,6 +191,8 @@ fun HomeScreen(
     val fallbackHostAiStyle by viewModel.fallbackToHostAiSignal.collectAsState()
     val liveReels by viewModel.liveReels.collectAsState()
     val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
+    val myReelUploadsUsed by viewModel.myReelUploadsLast24h.collectAsState()
+    val isPrivateAccount by viewModel.isPrivateAccount.collectAsState()
 
     LaunchedEffect(selectedTab, liveReels.map { it.id }) {
         if (selectedTab == 4 && liveReels.isNotEmpty()) {
@@ -248,6 +250,12 @@ fun HomeScreen(
             pendingIncomingMedia = incomingSharedMedia
             showProCamera = true
             onConsumeIncomingSharedMedia()
+        }
+    }
+
+    LaunchedEffect(showProCamera) {
+        if (showProCamera) {
+            viewModel.refreshMyReelUploadsQuota()
         }
     }
 
@@ -401,6 +409,56 @@ fun HomeScreen(
                 )
             },
             onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
+            onOpenLiveMode = {
+                showProCamera = false
+                pendingIncomingMedia = null
+                selectedTab = 2
+            },
+            reelUploadsUsedToday = myReelUploadsUsed,
+            onCheckDuplicateReelHash = { hash -> viewModel.checkDuplicateReelHash(hash) },
+            onPublishReel = { videoUrl, thumbUrl, cap, durSec, hash, isAi, copyOk, onRes ->
+                viewModel.publishReel(
+                    videoUrl = videoUrl,
+                    thumbnailUrl = thumbUrl,
+                    caption = cap,
+                    durationSeconds = durSec,
+                    fileHash = hash,
+                    isAiGenerated = isAi,
+                    copyrightConfirmed = copyOk,
+                    onResult = onRes
+                )
+            },
+            onReelPublished = {
+                showProCamera = false
+                pendingIncomingMedia = null
+                selectedTab = 4
+            },
+            isPrivateAccount = isPrivateAccount,
+            onPublishMediaPost = { mType, cap, imgB64, vidB64, vidDur, music, onRes ->
+                viewModel.postMediaPost(
+                    mediaType = mType,
+                    caption = cap,
+                    imageBase64 = imgB64,
+                    videoBase64 = vidB64,
+                    videoDurationMs = vidDur,
+                    musicTitle = music?.title,
+                    musicArtist = music?.artist,
+                    musicCoverUrl = music?.coverUrl,
+                    musicUrl = music?.streamUrl,
+                    musicAudioBase64 = music?.audioBase64,
+                    musicStartMs = music?.startMs ?: 0L,
+                    musicDurationMs = music?.durationMs ?: 0L,
+                    musicShowLyrics = music?.showLyrics ?: false,
+                    musicLyricsText = music?.lyricsText,
+                    musicFontStyle = music?.fontStyle ?: "POETIC_ITALIC",
+                    onResult = onRes
+                )
+            },
+            onMediaPostPublished = {
+                showProCamera = false
+                pendingIncomingMedia = null
+                selectedTab = 1
+            },
             onDismiss = {
                 showProCamera = false
                 pendingIncomingMedia = null

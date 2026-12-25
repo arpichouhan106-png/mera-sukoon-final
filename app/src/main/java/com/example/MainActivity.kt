@@ -1092,6 +1092,7 @@ private fun AuthenticatedApp(
             val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
             val prefOnlineVisibility by themePrefs.onlineVisibilityEnabled.collectAsState()
             val privateInfoState by viewModel.myPrivateInfo.collectAsStateWithLifecycle()
+            val isPrivateAccount by viewModel.isPrivateAccount.collectAsStateWithLifecycle()
             val blockedUserIds = (privateInfoState as? com.example.data.UiState.Success)?.data?.blockedUserIds.orEmpty()
             SettingsScreen(
                 currentUid = sessionKey,
@@ -1107,6 +1108,10 @@ private fun AuthenticatedApp(
                 onlineVisibilityEnabled = myProfile?.showOnlineStatus ?: prefOnlineVisibility,
                 onToggleOnlineVisibility = { enabled ->
                     viewModel.toggleOnlineVisibility(enabled)
+                },
+                isPrivateAccount = isPrivateAccount,
+                onTogglePrivateAccount = { enabled ->
+                    viewModel.togglePrivateAccount(enabled)
                 },
                 blockedUserIds = blockedUserIds,
                 onLoadBlockedUserProfile = { targetUid, cb ->

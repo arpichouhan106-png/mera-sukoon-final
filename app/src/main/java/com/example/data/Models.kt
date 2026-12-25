@@ -206,6 +206,9 @@ data class UserPublicProfile(
     val preferredAppLanguage: String = "",
     val blockedByOwner: Boolean = false,
     val hideIdInSukoon: Boolean = false,
+    @get:PropertyName("isPrivateAccount")
+    @PropertyName("isPrivateAccount")
+    val isPrivateAccount: Boolean = false,
     @get:PropertyName("isFoundingVip")
     @PropertyName("isFoundingVip")
     val isFoundingVip: Boolean = false,
@@ -526,11 +529,35 @@ data class DilKiBaatPost(
     val shareCount: Long = 0L,
     val goldHighlightUntilMs: Long = 0L,
     val rewardClaimed: Boolean = false,
+    val postType: String = "dil_ki_baat",
+    val visibility: String = "public",
+    val mediaType: String = "",
+    val videoBase64: String? = null,
+    val videoDurationMs: Long = 0L,
+    val authorDisplayName: String = "",
+    val authorUsername: String = "",
+    val authorAvatarIndex: Long = 0L,
+    val authorAvatarBase64: String? = null,
     val createdAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun isGoldHighlighted(nowMs: Long = System.currentTimeMillis()): Boolean = goldHighlightUntilMs > nowMs
     fun hasMusic(): Boolean = !musicTitle.isNullOrBlank() && (!musicUrl.isNullOrBlank() || !musicAudioBase64.isNullOrBlank())
+    fun isMediaPost(): Boolean = postType.equals("media_post", ignoreCase = true)
+    fun isWrittenDilKiBaat(): Boolean = !isMediaPost()
+    fun isPrivateVisibility(): Boolean = visibility.equals("private", ignoreCase = true)
+}
+
+fun canViewDilKiBaatFeedPost(
+    post: DilKiBaatPost,
+    currentUserId: String,
+    acceptedFollowerIds: Set<String>
+): Boolean {
+    if (!post.isMediaPost()) return true
+    if (!post.isPrivateVisibility()) return true
+    if (currentUserId.isBlank()) return false
+    if (post.authorId == currentUserId) return true
+    return post.authorId in acceptedFollowerIds
 }
 
 @Keep

@@ -15,6 +15,7 @@ private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
 private const val KEY_NOTIF_PERMISSION_PROMPTED = "notification_permission_prompted"
 private const val KEY_ONLINE_VISIBILITY_ENABLED = "online_visibility_enabled"
 private const val KEY_SUKOON_HIDE_MY_ID = "sukoon_hide_my_id"
+private const val KEY_PRIVATE_ACCOUNT_PREFIX = "is_private_account_"
 
 class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
@@ -117,6 +118,16 @@ class ThemePreferences(context: Context) {
     fun setSukoonHideMyId(hidden: Boolean) {
         prefs.edit().putBoolean(KEY_SUKOON_HIDE_MY_ID, hidden).apply()
         _sukoonHideMyId.value = hidden
+    }
+
+    fun isPrivateAccountNow(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return prefs.getBoolean("$KEY_PRIVATE_ACCOUNT_PREFIX$uid", false)
+    }
+
+    fun setPrivateAccount(uid: String, isPrivate: Boolean) {
+        if (uid.isBlank()) return
+        prefs.edit().putBoolean("$KEY_PRIVATE_ACCOUNT_PREFIX$uid", isPrivate).apply()
     }
 
     fun getAlertedNotificationIds(uid: String): Set<String> {
