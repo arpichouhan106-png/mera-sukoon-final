@@ -50,10 +50,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -243,6 +245,7 @@ internal fun applyFilterToPreviewView(previewView: PreviewView, filter: CameraLe
             previewView.setLayerType(View.LAYER_TYPE_NONE, null)
         }
         applyFilterToTextureView(texture, filter)
+        previewView.invalidate()
     } else {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val effect = if (filter == CameraLensFilter.ORIGINAL) null
@@ -256,6 +259,7 @@ internal fun applyFilterToPreviewView(previewView: PreviewView, filter: CameraLe
             }
             previewView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
         }
+        previewView.invalidate()
     }
 }
 
@@ -269,14 +273,15 @@ internal fun applyFilterToTextureView(textureView: TextureView, filter: CameraLe
         textureView.setRenderEffect(effect)
     } else {
         if (filter == CameraLensFilter.ORIGINAL) {
-            textureView.setLayerType(View.LAYER_TYPE_NONE, null)
+            textureView.setLayerPaint(null)
         } else {
             val paint = Paint().apply {
                 colorFilter = ColorMatrixColorFilter(buildAndroidColorMatrix(filter))
             }
-            textureView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+            textureView.setLayerPaint(paint)
         }
     }
+    textureView.invalidate()
 }
 
 @Composable
@@ -925,6 +930,10 @@ private fun MeraSukoonProCameraContent(
             if (hasCameraPermission && cameraErrorText == null) {
                 AndroidView(
                     factory = { previewView },
+                    update = { view ->
+                        view.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        applyFilterToPreviewView(view, selectedFilter)
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -1476,15 +1485,15 @@ private fun MeraSukoonProCameraContent(
             }
         }
 
-        // 2. Solid Black Bottom Bar: ONE Slim Row — Gallery (38.dp) | STORY  REEL  LIVE | Flip (32.dp)
+        // 2. Solid Black Bottom Bar: Gallery | POST  STORY  REEL  LIVE | Flip (safe above system nav bar)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Left: Rounded square Gallery thumbnail button (38.dp visual, 48.dp touch target)
             Box(
@@ -1534,7 +1543,10 @@ private fun MeraSukoonProCameraContent(
 
             // Center: Record-First Mode Tabs (POST | STORY | REEL | LIVE) — never auto-opens Gallery on tap
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ProCameraMode.entries.forEach { mode ->
@@ -1557,7 +1569,7 @@ private fun MeraSukoonProCameraContent(
                             color = if (selected) Color.White else Color.White.copy(alpha = 0.52f),
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 0.6.sp,
                             maxLines = 1
                         )
                     }

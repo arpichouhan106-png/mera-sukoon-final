@@ -382,13 +382,13 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
         CameraLensFilter.DAZZLING ->
             toneContrastMatrix(1.16f, 1.06f, 1.06f, 1.05f, 1.04f, 22f, 22f, 20f)
         CameraLensFilter.ULTRA_CLARITY_4K ->
-            toneContrastMatrix(1.12f, 1.14f, 1.01f, 1.01f, 1.02f, -2f, -2f, 0f)
+            toneContrastMatrix(1.44f, 1.16f, 1.04f, 1.03f, 1.02f, 4f, 2f, 2f)
         CameraLensFilter.KOREAN_GLASS_SKIN ->
             toneContrastMatrix(1.04f, 0.93f, 1.05f, 1.04f, 1.07f, 26f, 24f, 28f)
         CameraLensFilter.NATURAL_GLOW ->
-            toneContrastMatrix(1.06f, 0.96f, 1.02f, 1.01f, 1.00f, 12f, 11f, 9f)
+            toneContrastMatrix(1.16f, 1.03f, 1.14f, 1.04f, 0.86f, 16f, 8f, -8f)
         CameraLensFilter.SOFT_BLUSH ->
-            toneContrastMatrix(1.10f, 1.00f, 1.14f, 0.95f, 1.05f, 18f, 4f, 12f)
+            toneContrastMatrix(1.18f, 1.02f, 1.20f, 0.88f, 1.14f, 18f, -4f, 14f)
         CameraLensFilter.PEACH_CREAM ->
             toneContrastMatrix(1.12f, 0.97f, 1.13f, 1.04f, 0.89f, 22f, 14f, 2f)
         CameraLensFilter.GLOSSIER ->
@@ -396,9 +396,9 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
         CameraLensFilter.SPARKLE_BOKEH ->
             toneContrastMatrix(1.12f, 1.03f, 1.05f, 1.03f, 1.02f, 10f, 8f, 12f)
         CameraLensFilter.GOLDEN_SUNSET ->
-            toneContrastMatrix(1.10f, 1.03f, 1.06f, 1.02f, 0.91f, 8f, 4f, -4f)
+            toneContrastMatrix(1.14f, 1.04f, 1.10f, 1.03f, 0.88f, 12f, 6f, -6f)
         CameraLensFilter.VINTAGE_WARM ->
-            toneContrastMatrix(0.88f, 0.96f, 1.04f, 1.01f, 0.94f, 8f, 6f, 4f)
+            toneContrastMatrix(0.45f, 1.04f, 1.22f, 1.04f, 0.76f, 22f, 10f, -12f)
         CameraLensFilter.NOSTALGIC_90S ->
             toneContrastMatrix(0.74f, 0.88f, 1.06f, 1.01f, 0.92f, 24f, 20f, 18f)
         CameraLensFilter.LIGHT_LEAK ->
@@ -408,9 +408,9 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
         CameraLensFilter.MIDNIGHT_BLUE ->
             toneContrastMatrix(0.88f, 1.18f, 0.80f, 0.92f, 1.22f, -14f, -6f, 22f)
         CameraLensFilter.SHOWY_TEAL ->
-            toneContrastMatrix(1.24f, 1.15f, 0.90f, 1.10f, 1.14f, -8f, 8f, 14f)
+            toneContrastMatrix(1.18f, 1.08f, 0.82f, 1.12f, 1.16f, -10f, 10f, 16f)
         CameraLensFilter.CLASSIC_NOIR_BW ->
-            toneContrastMatrix(0f, 1.18f, 1f, 1f, 1f, 2f, 2f, 2f)
+            toneContrastMatrix(0f, 1.26f, 1f, 1f, 1f, 2f, 2f, 2f)
     }
 }
 
@@ -421,19 +421,21 @@ fun buildComposeColorMatrix(filter: CameraLensFilter): ComposeColorMatrix {
 val PRO_CAMERA_CORE_FILTERS: List<CameraLensFilter> = listOf(
     CameraLensFilter.ORIGINAL,
     CameraLensFilter.NATURAL_GLOW,
-    CameraLensFilter.GOLDEN_SUNSET,
-    CameraLensFilter.ULTRA_CLARITY_4K,
+    CameraLensFilter.SHOWY_TEAL,
     CameraLensFilter.VINTAGE_WARM,
-    CameraLensFilter.CLASSIC_NOIR_BW
+    CameraLensFilter.CLASSIC_NOIR_BW,
+    CameraLensFilter.SOFT_BLUSH,
+    CameraLensFilter.ULTRA_CLARITY_4K
 )
 
 fun proFilterDisplayName(filter: CameraLensFilter): String = when (filter) {
     CameraLensFilter.ORIGINAL -> "Normal"
-    CameraLensFilter.NATURAL_GLOW -> "Soft Glow"
-    CameraLensFilter.GOLDEN_SUNSET -> "Golden"
-    CameraLensFilter.ULTRA_CLARITY_4K -> "Crisp"
-    CameraLensFilter.VINTAGE_WARM -> "Film"
-    CameraLensFilter.CLASSIC_NOIR_BW -> "B&W"
+    CameraLensFilter.NATURAL_GLOW -> "Warm Glow"
+    CameraLensFilter.SHOWY_TEAL -> "Cool Mint"
+    CameraLensFilter.VINTAGE_WARM -> "Vintage Sepia"
+    CameraLensFilter.CLASSIC_NOIR_BW -> "Noir B&W"
+    CameraLensFilter.SOFT_BLUSH -> "Rose Dream"
+    CameraLensFilter.ULTRA_CLARITY_4K -> "Vivid Pop"
     else -> filter.label
 }
 

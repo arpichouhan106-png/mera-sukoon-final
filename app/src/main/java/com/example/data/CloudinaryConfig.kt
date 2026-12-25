@@ -21,9 +21,8 @@ import java.util.concurrent.TimeUnit
  * Cloud Name aur Unsigned Upload Preset yahan set karein.
  */
 object CloudinaryConfig {
-    const val CLOUD_NAME: String = "your_cloud_name"
-    const val UNSIGNED_UPLOAD_PRESET: String = "your_unsigned_preset"
-    const val REELS_FOLDER: String = "mera_sukoon_reels"
+    const val CLOUD_NAME: String = "vrfonhssm"
+    const val UNSIGNED_UPLOAD_PRESET: String = "merasukoon_reels"
 
     private const val PREFS_NAME = "mera_sukoon_cloudinary_prefs"
     private const val KEY_CLOUD_NAME = "cloud_name_override"
@@ -34,7 +33,11 @@ object CloudinaryConfig {
             .getString(KEY_CLOUD_NAME, null)
             ?.trim()
             .orEmpty()
-        return if (override.isNotBlank()) override else CLOUD_NAME.trim()
+        return if (override.isNotBlank() && !override.startsWith("your_", ignoreCase = true)) {
+            override
+        } else {
+            CLOUD_NAME
+        }
     }
 
     fun resolveUploadPreset(context: Context): String {
@@ -42,7 +45,11 @@ object CloudinaryConfig {
             .getString(KEY_UPLOAD_PRESET, null)
             ?.trim()
             .orEmpty()
-        return if (override.isNotBlank()) override else UNSIGNED_UPLOAD_PRESET.trim()
+        return if (override.isNotBlank() && !override.startsWith("your_", ignoreCase = true)) {
+            override
+        } else {
+            UNSIGNED_UPLOAD_PRESET
+        }
     }
 
     fun isConfigured(context: Context): Boolean {
@@ -80,7 +87,7 @@ object CloudinaryVideoUploader {
     suspend fun uploadReelVideo(
         context: Context,
         videoUri: Uri,
-        highQualityUpload: Boolean = false
+        @Suppress("UNUSED_PARAMETER") highQualityUpload: Boolean = false
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
         val cloudName = CloudinaryConfig.resolveCloudName(context)
         val uploadPreset = CloudinaryConfig.resolveUploadPreset(context)
@@ -112,11 +119,6 @@ object CloudinaryVideoUploader {
             val bodyBuilder = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("upload_preset", uploadPreset)
-                .addFormDataPart("folder", CloudinaryConfig.REELS_FOLDER)
-                .addFormDataPart(
-                    "tags",
-                    if (highQualityUpload) "mera_sukoon,reel,hd" else "mera_sukoon,reel"
-                )
                 .addFormDataPart("file", tempFile.name, tempFile.asRequestBody(mediaType))
 
             val request = Request.Builder()
