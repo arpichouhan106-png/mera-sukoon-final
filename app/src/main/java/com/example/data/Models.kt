@@ -523,6 +523,7 @@ data class DilKiBaatPost(
     val heartUserIds: List<String> = emptyList(),
     val hugUserIds: List<String> = emptyList(),
     val sparkleUserIds: List<String> = emptyList(),
+    val shareCount: Long = 0L,
     val goldHighlightUntilMs: Long = 0L,
     val rewardClaimed: Boolean = false,
     val createdAtMs: Long = 0L,

@@ -787,6 +787,7 @@ service cloud.firestore {
              data.heartUserIds is list && data.heartUserIds.size() <= 500 &&
              data.hugUserIds is list && data.hugUserIds.size() <= 500 &&
              data.sparkleUserIds is list && data.sparkleUserIds.size() <= 500 &&
+             (!('shareCount' in data) || (data.shareCount is int && data.shareCount >= 0)) &&
              data.goldHighlightUntilMs is int && data.goldHighlightUntilMs >= 0 &&
              (!('rewardClaimed' in data) || (data.rewardClaimed is bool)) &&
              data.createdAtMs is int && data.createdAtMs > 0 &&
@@ -800,10 +801,11 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(confessionId) &&
                        incoming().keys().hasAll(['authorId', 'displayAlias', 'text', 'category', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'createdAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'goldHighlightUntilMs', 'rewardClaimed', 'createdAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'displayAlias', 'text', 'category', 'moodTag', 'bgThemeId', 'customImageBase64', 'particleEffect', 'fontStyle', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'heartUserIds', 'hugUserIds', 'sparkleUserIds', 'shareCount', 'goldHighlightUntilMs', 'rewardClaimed', 'createdAtMs', 'createdAt']) &&
                        incoming().heartUserIds.size() == 0 &&
                        incoming().hugUserIds.size() == 0 &&
                        incoming().sparkleUserIds.size() == 0 &&
+                       (!('shareCount' in incoming()) || incoming().shareCount == 0) &&
                        (!('rewardClaimed' in incoming()) || incoming().rewardClaimed == false) &&
                        isValidConfession(incoming());
 
@@ -834,6 +836,11 @@ service cloud.firestore {
                            existing().get('rewardClaimed', false) == false &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['rewardClaimed']) &&
                            incoming().rewardClaimed == true
+                         ) ||
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['shareCount']) &&
+                           incoming().shareCount is int &&
+                           incoming().shareCount == existing().get('shareCount', 0) + 1
                          ) ||
                          (
                            isAdmin() &&

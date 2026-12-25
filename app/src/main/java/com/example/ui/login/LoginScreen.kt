@@ -639,7 +639,7 @@ fun LoginScreen(
                                 forgotError = null
                             },
                             label = { Text("@Username ya Gmail") },
-                            placeholder = { Text("@arpi_01 ya name@gmail.com") },
+                            placeholder = { Text("username ya name@gmail.com") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1040,7 +1040,7 @@ private fun LoginScreenContent(
             value = usernameInput,
             onValueChange = onUsernameChange,
             label = { Text("@Username") },
-            placeholder = { Text("@arpi_01") },
+            placeholder = { Text("username") },
             singleLine = true,
             leadingIcon = {
                 Icon(Icons.Default.AlternateEmail, contentDescription = null)
@@ -1358,7 +1358,7 @@ private fun CompleteProfileScreenContent(
             value = username,
             onValueChange = onUsernameChange,
             label = { Text("Unique @Username") },
-            placeholder = { Text("arpi_01") },
+            placeholder = { Text("username") },
             singleLine = true,
             leadingIcon = {
                 Icon(Icons.Default.AlternateEmail, contentDescription = null)

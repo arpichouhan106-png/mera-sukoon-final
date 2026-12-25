@@ -76,6 +76,7 @@ import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.components.SundayVipWinnerBadge
 import com.example.ui.confessions.DilKiBaatTab
 import com.example.ui.profile.FullHdDpViewerDialog
+import com.example.ui.reels.ReelsFeedView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -103,13 +104,15 @@ fun HomeScreen(
     onOpenHostPanel: () -> Unit,
     onOpenProfileSettings: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    onOpenReelUpload: () -> Unit = {},
+    onOpenCreatorProfile: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val strings = remember(appLanguage) { appStringsFor(appLanguage) }
 
-    // Tab 0: Meri Chats | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: GupShup Room
+    // Tab 0: Meri Chats | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: GupShup Room | Tab 4: Reels
     var selectedTab by remember { mutableIntStateOf(0) }
     var isScreenResumed by remember { mutableStateOf(true) }
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
@@ -128,7 +131,7 @@ fun HomeScreen(
 
     LaunchedEffect(requestedTab) {
         if (requestedTab != null) {
-            selectedTab = requestedTab.coerceIn(0, 3)
+            selectedTab = requestedTab.coerceIn(0, 4)
             onRequestedTabConsumed()
         }
     }
@@ -186,6 +189,14 @@ fun HomeScreen(
     val liveCountdownSec by viewModel.liveCountdownSec.collectAsState()
     val matchedNavTarget by viewModel.matchedListenerNavigation.collectAsState()
     val fallbackHostAiStyle by viewModel.fallbackToHostAiSignal.collectAsState()
+    val liveReels by viewModel.liveReels.collectAsState()
+    val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
+
+    LaunchedEffect(selectedTab, liveReels.map { it.id }) {
+        if (selectedTab == 4 && liveReels.isNotEmpty()) {
+            viewModel.refreshLikedReelIds(liveReels)
+        }
+    }
 
     LaunchedEffect(matchedNavTarget) {
         val target = matchedNavTarget ?: return@LaunchedEffect
@@ -691,6 +702,7 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+            if (selectedTab != 4) {
             TopAppBar(
                 title = {
                     Column(
@@ -809,6 +821,7 @@ fun HomeScreen(
                     actionIconContentColor = MaterialTheme.colorScheme.onPrimary
                 )
             )
+            }
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -825,6 +838,21 @@ fun HomeScreen(
                     tonalElevation = 4.dp
                 ) {
                     NavigationBarItem(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
+                        icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Reels") },
+                        label = {
+                            Text(
+                                text = "Reels",
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_reels")
+                    )
+                    NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = {
@@ -838,12 +866,12 @@ fun HomeScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.People, contentDescription = strings.tabMeriChats)
+                                Icon(Icons.Default.People, contentDescription = "Chat")
                             }
                         },
                         label = {
                             Text(
-                                text = strings.tabMeriChats,
+                                text = "Chat",
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 softWrap = false,
@@ -901,6 +929,32 @@ fun HomeScreen(
             }
         }
     ) { padding ->
+        if (selectedTab == 4) {
+            ReelsFeedView(
+                reels = liveReels,
+                likedReelIds = myLikedReelIds,
+                isOwner = viewModel.isOwner,
+                isGuestMode = viewModel.isGuestMode,
+                onOpenUpload = {
+                    if (viewModel.isGuestMode) {
+                        showGuestGoogleDialog = true
+                    } else {
+                        onOpenReelUpload()
+                    }
+                },
+                onOpenCreatorProfile = onOpenCreatorProfile,
+                onOpenAdminReview = onOpenHostPanel,
+                onToggleLike = { reel -> viewModel.toggleReelLike(reel) },
+                observeComments = { reelId -> viewModel.observeReelComments(reelId) },
+                onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
+                onSubmitReport = { reelId, reason, note -> viewModel.reportReel(reelId, reason, note) },
+                onRequireGoogleLogin = { showGuestGoogleDialog = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            )
+            return@Scaffold
+        }
         PullToRefreshBox(
             isRefreshing = isRefreshingHome,
             onRefresh = { viewModel.refreshHomeFeed() },

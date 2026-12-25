@@ -3799,6 +3799,7 @@ class MeraSukoonRepository(
                 "heartUserIds" to emptyList<String>(),
                 "hugUserIds" to emptyList<String>(),
                 "sparkleUserIds" to emptyList<String>(),
+                "shareCount" to 0L,
                 "goldHighlightUntilMs" to 0L,
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
@@ -3858,6 +3859,31 @@ class MeraSukoonRepository(
             val op = if (currentlyActive) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             requireDb().collection("confessions").document(confessionId)
                 .update(allowedField, op)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementConfessionShareCount(confessionId: String): Result<Unit> {
+        if (confessionId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid confession ID"))
+        }
+        if (isGuestMode || db == null) {
+            guestConfessions.value = guestConfessions.value.map { post ->
+                if (post.id == confessionId) post.copy(shareCount = post.shareCount + 1L) else post
+            }
+            return Result.success(Unit)
+        }
+        val path = "confessions/$confessionId"
+        return try {
+            requireUserId()
+            requireDb().collection("confessions").document(confessionId)
+                .update("shareCount", FieldValue.increment(1))
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {

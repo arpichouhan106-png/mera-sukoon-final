@@ -51,6 +51,7 @@ import com.example.data.OWNER_EMAIL
 import com.example.data.OWNER_PUBLIC_DISPLAY_NAME
 import com.example.data.LiveSettings
 import com.example.data.OwnerEscalationNotification
+import com.example.data.ReelItem
 import com.example.data.RewardClaim
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
@@ -59,6 +60,10 @@ import com.example.ui.MeraSukoonViewModel
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.FoundingVipBadge
 import com.example.ui.components.SundayVipWinnerBadge
+import com.example.ui.reels.AdminReelReviewCard
+import com.example.ui.reels.ReelsFeedView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +74,7 @@ private enum class AdminTab(val label: String) {
     PAYOUTS("💰 Payouts"),
     INBOX("💬 Inbox"),
     SUPPORT("🆘 Help"),
+    REELS("🎬 Reels"),
     CLOUD("☁️ Cloud"),
     MODERATION("👥 Users")
 }
@@ -124,6 +130,11 @@ fun AdminControlScreen(
     val escalations by viewModel.ownerEscalations.collectAsStateWithLifecycle()
     val allThreadsState by viewModel.allHostThreads.collectAsStateWithLifecycle()
     val confessionsState by viewModel.confessions.collectAsStateWithLifecycle()
+    val allReelsForAdmin by viewModel.allReelsForAdmin.collectAsStateWithLifecycle()
+    val allReelReportsForAdmin by viewModel.allReelReportsForAdmin.collectAsStateWithLifecycle()
+    val likedReelIds by viewModel.myLikedReelIds.collectAsStateWithLifecycle()
+    var previewReel by remember { mutableStateOf<ReelItem?>(null) }
+    var reelToDelete by remember { mutableStateOf<ReelItem?>(null) }
     val globalNotice by viewModel.globalNotice.collectAsStateWithLifecycle()
     val liveSettings by viewModel.liveSettings.collectAsStateWithLifecycle()
     val officialHostPhotoBase64 by viewModel.officialHostPhotoBase64.collectAsStateWithLifecycle()
@@ -198,6 +209,64 @@ fun AdminControlScreen(
     }
     val unreadInboxCount = remember(listenerEscalations, threads) {
         listenerEscalations.count { !it.isRead } + threads.count { it.unreadForOwner > 0L || it.lastMessageBy == "USER" }
+    }
+    val reelsNeedingReviewCount = remember(allReelsForAdmin) {
+        allReelsForAdmin.count { it.isHiddenForReview() || it.reportsCount > 0L || it.isAiGenerated }
+    }
+    val reportsByReelId = remember(allReelReportsForAdmin) {
+        allReelReportsForAdmin.groupBy { it.reelId }
+    }
+
+    previewReel?.let { targetReel ->
+        Dialog(
+            onDismissRequest = { previewReel = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            ReelsFeedView(
+                reels = allReelsForAdmin.ifEmpty { listOf(targetReel) },
+                likedReelIds = likedReelIds,
+                isOwner = true,
+                isGuestMode = false,
+                initialReelId = targetReel.id,
+                showBackButton = true,
+                onBack = { previewReel = null },
+                onOpenUpload = {},
+                onOpenCreatorProfile = {},
+                onOpenAdminReview = { previewReel = null },
+                onToggleLike = { viewModel.toggleReelLike(it) },
+                observeComments = { viewModel.observeReelComments(it) },
+                onPostComment = { rId, txt, done -> viewModel.postReelComment(rId, txt, done) },
+                onSubmitReport = { rId, reason, note -> viewModel.reportReel(rId, reason, note) },
+                modifier = Modifier.fillMaxSize().safeDrawingPadding()
+            )
+        }
+    }
+
+    reelToDelete?.let { targetReel ->
+        AlertDialog(
+            onDismissRequest = { reelToDelete = null },
+            title = { Text("Delete Reel Permanently?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Creator: ${targetReel.creatorName.ifBlank { "User" }}\nYeh reel aur iski reports permanently delete ho jayengi.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.adminDeleteReel(targetReel.id)
+                        reelToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("admin_confirm_delete_reel_btn")
+                ) {
+                    Text("🗑️ Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reelToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     postToDelete?.let { post ->
@@ -530,6 +599,7 @@ fun AdminControlScreen(
                         AdminTab.PAYOUTS -> pendingPayoutsCount
                         AdminTab.INBOX -> unreadInboxCount
                         AdminTab.SUPPORT -> unreadHelpTicketsCount
+                        AdminTab.REELS -> reelsNeedingReviewCount
                         AdminTab.CLOUD -> if (liveSettings.bannerEnabled) 1 else 0
                         AdminTab.MODERATION -> 0
                     }
@@ -681,6 +751,30 @@ fun AdminControlScreen(
                                             selectedUserId = ticket.userId
                                         }
                                     }
+                                )
+                            }
+                        }
+                    }
+
+                    AdminTab.REELS -> {
+                        item(key = "hdr_reels_review") {
+                            AdminSectionHeader(
+                                title = "🎬 Reels Moderation & AI Review (${allReelsForAdmin.size})",
+                                subtitle = "Reported, hidden-for-review, ya AI-generated reels ko 1-tap Restore ya Delete karein"
+                            )
+                        }
+                        if (allReelsForAdmin.isEmpty()) {
+                            item(key = "empty_reels_review") {
+                                AdminEmptyCard("Abhi koi reel uploaded ya reported nahi hai.")
+                            }
+                        } else {
+                            items(allReelsForAdmin, key = { "reel_${it.id}" }) { reel ->
+                                AdminReelReviewCard(
+                                    reel = reel,
+                                    reportsForReel = reportsByReelId[reel.id].orEmpty(),
+                                    onPreview = { previewReel = reel },
+                                    onRestore = { viewModel.adminRestoreReel(reel.id) },
+                                    onDelete = { reelToDelete = reel }
                                 )
                             }
                         }

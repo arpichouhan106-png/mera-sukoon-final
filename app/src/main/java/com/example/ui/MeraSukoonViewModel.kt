@@ -31,6 +31,10 @@ import com.example.data.OwnerEscalationNotification
 import com.example.data.PrivateChat
 import com.example.data.PrivateMessage
 import com.example.data.RewardClaim
+import com.example.data.ReelComment
+import com.example.data.ReelItem
+import com.example.data.ReelReport
+import com.example.data.ReelsRepository
 import com.example.data.RoomMessage
 import com.example.data.StoryItem
 import com.example.data.UiState
@@ -52,6 +56,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
@@ -3096,6 +3101,13 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun incrementConfessionShareCount(confessionId: String) {
+        if (confessionId.isBlank()) return
+        viewModelScope.launch {
+            repository.incrementConfessionShareCount(confessionId)
+        }
+    }
+
     fun highlightConfessionGold(confessionId: String) {
         viewModelScope.launch {
             repository.highlightConfessionGold(confessionId)
@@ -3496,4 +3508,221 @@ class MeraSukoonViewModel(
         mood.contains("Advice", ignoreCase = true) || mood.contains("Friendship", ignoreCase = true) -> "Friendly Saathi"
         else -> "Dil Se Sukoon"
     }
+
+    // ==================== ISOLATED REELS MODULE ====================
+    // Strictly uses `reels` and `reel_reports` collections.
+    // Completely excluded from `myDilKiBaatPosts`, `myDilKiBaatLikes`, and ₹51 reward calculation.
+
+    private val reelsRepository: ReelsRepository by lazy {
+        val dbInstance = if (repository.isGuestMode) {
+            null
+        } else {
+            runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+        }
+        ReelsRepository(
+            db = dbInstance,
+            isGuestMode = repository.isGuestMode,
+            currentUserId = currentUserId
+        )
+    }
+
+    private val _myLikedReelIds = MutableStateFlow<Set<String>>(emptySet())
+    val myLikedReelIds: StateFlow<Set<String>> = _myLikedReelIds.asStateFlow()
+
+    private val _myReelUploadsLast24h = MutableStateFlow(0)
+    val myReelUploadsLast24h: StateFlow<Int> = _myReelUploadsLast24h.asStateFlow()
+
+    val liveReels: StateFlow<List<ReelItem>> by lazy {
+        reelsRepository.observeLiveReels()
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+    }
+
+    val myLiveReels: StateFlow<List<ReelItem>> by lazy {
+        reelsRepository.observeCreatorLiveReels(currentUserId)
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+    }
+
+    val allReelsForAdmin: StateFlow<List<ReelItem>> by lazy {
+        if (isOwner) {
+            reelsRepository.observeAllReelsForAdmin()
+                .catch { emit(emptyList()) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                    initialValue = emptyList()
+                )
+        } else {
+            MutableStateFlow<List<ReelItem>>(emptyList()).asStateFlow()
+        }
+    }
+
+    val allReelReportsForAdmin: StateFlow<List<ReelReport>> by lazy {
+        if (isOwner) {
+            reelsRepository.observeAllReelReportsForAdmin()
+                .catch { emit(emptyList()) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                    initialValue = emptyList()
+                )
+        } else {
+            MutableStateFlow<List<ReelReport>>(emptyList()).asStateFlow()
+        }
+    }
+
+    fun observeCreatorLiveReels(creatorId: String): Flow<List<ReelItem>> =
+        reelsRepository.observeCreatorLiveReels(creatorId)
+
+    fun observeReelComments(reelId: String): Flow<List<ReelComment>> =
+        reelsRepository.observeReelComments(reelId)
+
+    fun refreshLikedReelIds(reels: List<ReelItem>) {
+        if (isGuestMode || reels.isEmpty()) return
+        viewModelScope.launch {
+            val liked = reelsRepository.fetchLikedReelIdsForUser(reels.map { it.id }, currentUserId)
+            _myLikedReelIds.value = liked
+        }
+    }
+
+    fun refreshMyReelUploadsQuota() {
+        viewModelScope.launch {
+            _myReelUploadsLast24h.value = reelsRepository.getMyUploadsCountLast24h(currentUserId)
+        }
+    }
+
+    suspend fun checkDuplicateReelHash(fileHash: String): Boolean =
+        reelsRepository.isDuplicateFileHash(fileHash)
+
+    private fun currentUserReelProfile(): UserPublicProfile {
+        val loaded = (myPublicProfile.value as? UiState.Success)?.data
+        if (loaded != null) return loaded
+        return UserPublicProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            nickname = currentUserGoogleName.ifBlank { "Dost" },
+            uniqueId = "@${currentUserId.take(6).ifBlank { "user" }}",
+            email = currentUserEmail
+        )
+    }
+
+    fun publishReel(
+        videoUrl: String,
+        thumbnailUrl: String,
+        caption: String,
+        durationSeconds: Long,
+        fileHash: String,
+        isAiGenerated: Boolean,
+        copyrightConfirmed: Boolean,
+        onResult: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = reelsRepository.publishReel(
+                creatorProfile = currentUserReelProfile(),
+                videoUrl = videoUrl,
+                thumbnailUrl = thumbnailUrl,
+                caption = caption,
+                durationSeconds = durationSeconds,
+                fileHash = fileHash,
+                isAiGenerated = isAiGenerated,
+                copyrightConfirmed = copyrightConfirmed
+            )
+            result.onSuccess {
+                refreshMyReelUploadsQuota()
+                _statusBannerMessage.value = "🎬 Reel successfully live ho gayi!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Reel upload fail ho gaya."
+            }
+            onResult(result)
+        }
+    }
+
+    fun toggleReelLike(reel: ReelItem) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Reels like karne ke liye Google account se sign in karein."
+            return
+        }
+        val reelId = reel.id
+        if (reelId.isBlank()) return
+        val wasLiked = reelId in _myLikedReelIds.value
+        _myLikedReelIds.value = if (wasLiked) _myLikedReelIds.value - reelId else _myLikedReelIds.value + reelId
+        viewModelScope.launch {
+            reelsRepository.toggleReelLike(reelId)
+                .onSuccess { nowLiked ->
+                    _myLikedReelIds.value = if (nowLiked) _myLikedReelIds.value + reelId else _myLikedReelIds.value - reelId
+                }
+                .onFailure { err ->
+                    _myLikedReelIds.value = if (wasLiked) _myLikedReelIds.value + reelId else _myLikedReelIds.value - reelId
+                    _statusBannerMessage.value = err.localizedMessage ?: "Like update nahi ho saka."
+                }
+        }
+    }
+
+    fun postReelComment(reelId: String, text: String, onDone: (Boolean) -> Unit = {}) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Comment karne ke liye Google account se sign in karein."
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            reelsRepository.addReelComment(reelId, text, currentUserReelProfile())
+                .onSuccess { onDone(true) }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Comment post nahi ho saka."
+                    onDone(false)
+                }
+        }
+    }
+
+    fun reportReel(reelId: String, reason: String, note: String) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Report bhejne ke liye Google account se sign in karein."
+            return
+        }
+        viewModelScope.launch {
+            reelsRepository.reportReel(reelId, reason, note, currentUserReelProfile())
+                .onSuccess { autoHidden ->
+                    _statusBannerMessage.value = if (autoHidden) {
+                        "🚩 Report submit! 3 reports ke baad yeh reel review ke liye hide kar di gayi hai."
+                    } else {
+                        "🚩 Report submit ho gayi. Shukriya!"
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Report submit nahi ho saki."
+                }
+        }
+    }
+
+    fun adminRestoreReel(reelId: String) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            reelsRepository.restoreReelForAdmin(reelId)
+                .onSuccess { _statusBannerMessage.value = "✅ Reel restore karke wapas Live kar di gayi." }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reel restore nahi ho saki."
+                }
+        }
+    }
+
+    fun adminDeleteReel(reelId: String) {
+        if (!isOwner) return
+        viewModelScope.launch {
+            reelsRepository.deleteReelForAdminOrCreator(reelId)
+                .onSuccess { _statusBannerMessage.value = "🗑️ Reel permanently delete kar di gayi." }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reel delete nahi ho saki."
+                }
+        }
+    }
 }
+

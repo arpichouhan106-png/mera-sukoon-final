@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ import com.example.data.SavedAccount
 import com.example.data.SavedAccountsStore
 import com.example.data.ThemePreferences
 import com.example.data.UiState
+import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
@@ -83,6 +85,9 @@ import com.example.ui.notifications.NotificationsScreen
 import com.example.ui.profile.EarningsWalletScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.profile.ProfileSetupScreen
+import com.example.ui.reels.CreatorProfileScreen
+import com.example.ui.reels.ReelUploadScreen
+import com.example.ui.reels.ReelsFeedView
 import com.example.ui.settings.AccountsSettingsScreen
 import com.example.ui.settings.CommunityRulesScreen
 import com.example.ui.settings.LanguageSettingsScreen
@@ -853,6 +858,15 @@ private fun AuthenticatedApp(
                 },
                 onOpenNotifications = {
                     navController.navigate("notifications")
+                },
+                onOpenReelUpload = {
+                    navController.navigate("reel_upload") { launchSingleTop = true }
+                },
+                onOpenCreatorProfile = { creatorId ->
+                    if (creatorId.isNotBlank()) {
+                        val encId = Uri.encode(creatorId)
+                        navController.navigate("creator_profile/$encId") { launchSingleTop = true }
+                    }
                 }
             )
         }
@@ -1018,6 +1032,15 @@ private fun AuthenticatedApp(
                 },
                 onOpenHelpCenter = {
                     navController.navigate("help_center")
+                },
+                myLiveReels = viewModel.myLiveReels.collectAsStateWithLifecycle().value,
+                onOpenReelUpload = {
+                    navController.navigate("reel_upload") { launchSingleTop = true }
+                },
+                onOpenReelPlayer = { reel ->
+                    val encReelId = Uri.encode(reel.id.ifBlank { "_" })
+                    val encCreatorId = Uri.encode(viewModel.currentUserId.ifBlank { "_" })
+                    navController.navigate("reel_player/creator/$encReelId/$encCreatorId") { launchSingleTop = true }
                 }
             )
         }
@@ -1367,6 +1390,125 @@ private fun AuthenticatedApp(
                         launchSingleTop = true
                     }
                 }
+            )
+        }
+
+        composable("reel_upload") {
+            LaunchedEffect(Unit) {
+                viewModel.refreshMyReelUploadsQuota()
+            }
+            val uploadsUsedToday by viewModel.myReelUploadsLast24h.collectAsStateWithLifecycle()
+            ReelUploadScreen(
+                uploadsUsedToday = uploadsUsedToday,
+                onCheckDuplicateHash = { hash -> viewModel.checkDuplicateReelHash(hash) },
+                onPublishReel = { videoUrl, thumbUrl, caption, durationSec, fileHash, isAi, copyrightOk, onResult ->
+                    viewModel.publishReel(
+                        videoUrl = videoUrl,
+                        thumbnailUrl = thumbUrl,
+                        caption = caption,
+                        durationSeconds = durationSec,
+                        fileHash = fileHash,
+                        isAiGenerated = isAi,
+                        copyrightConfirmed = copyrightOk,
+                        onResult = onResult
+                    )
+                },
+                onBack = { navController.popBackStack() },
+                onPublished = {
+                    requestedHomeTab = 4
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable(
+            route = "creator_profile/{creatorId}",
+            arguments = listOf(navArgument("creatorId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val creatorId = Uri.decode(backStackEntry.arguments?.getString("creatorId").orEmpty())
+            var creatorProfile by remember(creatorId) { mutableStateOf<UserPublicProfile?>(null) }
+            LaunchedEffect(creatorId) {
+                if (creatorId.isNotBlank()) {
+                    viewModel.fetchUserProfile(creatorId) { prof ->
+                        creatorProfile = prof
+                    }
+                }
+            }
+            val creatorReelsFlow = remember(creatorId) { viewModel.observeCreatorLiveReels(creatorId) }
+            val creatorLiveReels by creatorReelsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+            CreatorProfileScreen(
+                creatorId = creatorId,
+                creatorProfile = creatorProfile,
+                creatorLiveReels = creatorLiveReels,
+                isSelf = creatorId == viewModel.currentUserId,
+                onOpenReelPlayer = { reel ->
+                    val encReelId = Uri.encode(reel.id.ifBlank { "_" })
+                    val encCreatorId = Uri.encode(creatorId.ifBlank { "_" })
+                    navController.navigate("reel_player/creator/$encReelId/$encCreatorId") { launchSingleTop = true }
+                },
+                onOpenUpload = {
+                    navController.navigate("reel_upload") { launchSingleTop = true }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = "reel_player/{mode}/{initialReelId}/{creatorId}",
+            arguments = listOf(
+                navArgument("mode") { type = NavType.StringType },
+                navArgument("initialReelId") { type = NavType.StringType },
+                navArgument("creatorId") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val mode = backStackEntry.arguments?.getString("mode").orEmpty()
+            val rawReelId = Uri.decode(backStackEntry.arguments?.getString("initialReelId").orEmpty())
+            val initialReelId = rawReelId.takeIf { it.isNotBlank() && it != "_" }
+            val rawCreatorId = Uri.decode(backStackEntry.arguments?.getString("creatorId").orEmpty())
+            val creatorId = rawCreatorId.takeIf { it.isNotBlank() && it != "_" }.orEmpty()
+
+            val feedReels by viewModel.liveReels.collectAsStateWithLifecycle()
+            val adminReels by viewModel.allReelsForAdmin.collectAsStateWithLifecycle()
+            val creatorReelsFlow = remember(creatorId) { viewModel.observeCreatorLiveReels(creatorId) }
+            val creatorReels by creatorReelsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+            val likedReelIds by viewModel.myLikedReelIds.collectAsStateWithLifecycle()
+
+            val reelsToDisplay = when (mode) {
+                "creator" -> creatorReels
+                "admin" -> adminReels
+                else -> feedReels
+            }
+            LaunchedEffect(reelsToDisplay.map { it.id }) {
+                if (reelsToDisplay.isNotEmpty()) {
+                    viewModel.refreshLikedReelIds(reelsToDisplay)
+                }
+            }
+
+            ReelsFeedView(
+                reels = reelsToDisplay,
+                likedReelIds = likedReelIds,
+                isOwner = viewModel.isOwner,
+                isGuestMode = viewModel.isGuestMode,
+                initialReelId = initialReelId,
+                showBackButton = true,
+                onBack = { navController.popBackStack() },
+                onOpenUpload = { navController.navigate("reel_upload") { launchSingleTop = true } },
+                onOpenCreatorProfile = { cid ->
+                    if (cid.isNotBlank()) {
+                        val enc = Uri.encode(cid)
+                        navController.navigate("creator_profile/$enc") { launchSingleTop = true }
+                    }
+                },
+                onOpenAdminReview = {
+                    if (viewModel.isOwner) {
+                        navController.navigate("host_panel") { launchSingleTop = true }
+                    }
+                },
+                onToggleLike = { reel -> viewModel.toggleReelLike(reel) },
+                observeComments = { reelId -> viewModel.observeReelComments(reelId) },
+                onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
+                onSubmitReport = { reelId, reason, note -> viewModel.reportReel(reelId, reason, note) },
+                modifier = Modifier.fillMaxSize().safeDrawingPadding()
             )
         }
     }

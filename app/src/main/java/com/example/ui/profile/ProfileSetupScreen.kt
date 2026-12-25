@@ -467,7 +467,7 @@ fun ProfileSetupScreen(
                             }
                         },
                         label = { Text("Custom Unique Username / ID (jaise @arpi_01)") },
-                        placeholder = { Text("@arpi_01 ya chailover") },
+                        placeholder = { Text("username") },
                         leadingIcon = {
                             Icon(Icons.Default.AlternateEmail, contentDescription = null)
                         },

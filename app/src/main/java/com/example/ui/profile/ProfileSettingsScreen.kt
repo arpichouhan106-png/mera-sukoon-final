@@ -82,6 +82,7 @@ import com.example.data.LISTENER_LANGUAGE_OPTIONS
 import com.example.data.LISTENER_MOOD_TOPICS
 import com.example.data.PrivateChat
 import com.example.data.RewardClaim
+import com.example.data.ReelItem
 import com.example.data.SavedAccount
 import com.example.data.UserPublicProfile
 import com.example.ui.FollowConnectionItem
@@ -89,6 +90,7 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.FoundingVipBadge
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.components.SundayVipWinnerBadge
+import com.example.ui.reels.CreatorReelsProfileSection
 import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.stories.GlowingAddStoryBadge
 import com.example.ui.stories.MeraSukoonProCamera
@@ -157,7 +159,10 @@ fun ProfileSettingsScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {},
     onOpenEarningsWallet: () -> Unit = {},
-    onOpenHelpCenter: () -> Unit = {}
+    onOpenHelpCenter: () -> Unit = {},
+    myLiveReels: List<ReelItem> = emptyList(),
+    onOpenReelUpload: () -> Unit = {},
+    onOpenReelPlayer: (ReelItem) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -681,6 +686,16 @@ fun ProfileSettingsScreen(
                         }
                     }
                 }
+
+                // Creator Reels Section (strictly `status == "live"` counts & 3-column grid; excluded from ₹51 rewards)
+                CreatorReelsProfileSection(
+                    reels = myLiveReels,
+                    showUploadCta = !isGuestMode,
+                    onOpenUpload = {
+                        if (isGuestMode) showGuestGoogleDialog = true else onOpenReelUpload()
+                    },
+                    onReelClick = onOpenReelPlayer
+                )
             }
         }
     }

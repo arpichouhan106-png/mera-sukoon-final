@@ -19,6 +19,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -498,6 +501,7 @@ fun DilKiBaatTab(
                     Button(
                         onClick = {
                             showShareSheetForPost = null
+                            viewModel.incrementConfessionShareCount(post.id)
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, shareText)
@@ -547,6 +551,7 @@ fun DilKiBaatTab(
                                             participantIds = chat.participantIds,
                                             text = "✨ Dil Ki Baat:\n\"${post.text}\"",
                                             onSent = {
+                                                viewModel.incrementConfessionShareCount(post.id)
                                                 viewModel.showStatusBanner("Dil Ki Baat $friendName ko bhej di gayi! 📤")
                                             }
                                         )
@@ -796,87 +801,106 @@ private fun ConfessionCard(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ReactionPill(
-                                emoji = "❤️",
-                                count = post.heartUserIds.size,
-                                selected = currentUid in post.heartUserIds,
-                                onClick = { onToggleReaction("HEART") }
-                            )
-                            ReactionPill(
-                                emoji = "🫂",
-                                count = post.hugUserIds.size,
-                                selected = currentUid in post.hugUserIds,
-                                onClick = { onToggleReaction("HUG") }
-                            )
-                            ReactionPill(
-                                emoji = "✨",
-                                count = post.sparkleUserIds.size,
-                                selected = currentUid in post.sparkleUserIds,
-                                onClick = { onToggleReaction("SPARKLE") }
-                            )
+                        val isLiked = currentUid in post.heartUserIds
+                        val likeCount = post.heartUserIds.size
+                        val shareCount = post.shareCount
+
+                        // Column 1 — Like
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onToggleReaction("HEART") }
+                                    .testTag("confession_like_button_${post.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isLiked) Color(0xFFFF5E7E).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        if (isLiked) Color(0xFFFF5E7E).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f)
+                                    ),
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .widthIn(min = 32.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = if (isLiked) "Unlike" else "Like",
+                                            tint = if (isLiked) Color(0xFFFF5E7E) else Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "$likeCount",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
 
-                        TextButton(
-                            onClick = onShareClick,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("confession_share_button_${post.id}")
+                        // Column 2 — Share Icon + Live Count (No "Share" label)
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share Dil Ki Baat",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Share",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onShareClick)
+                                    .testTag("confession_share_button_${post.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .widthIn(min = 32.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        if (shareCount > 0L) {
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "$shareCount",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReactionPill(
-    emoji: String,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.30f),
-        border = BorderStroke(1.dp, if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.20f)),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = emoji, fontSize = 13.sp)
-            if (count > 0) {
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "$count",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
             }
         }
     }
