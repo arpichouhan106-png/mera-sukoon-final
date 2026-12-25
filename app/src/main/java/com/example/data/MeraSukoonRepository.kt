@@ -3426,11 +3426,11 @@ class MeraSukoonRepository(
             if (!videoBase64.isNullOrBlank() && videoBase64.length > 760_000) {
                 return Result.failure(IllegalArgumentException("Video size limit se bada hai."))
             }
-            if (videoChunks.size > 30) {
-                return Result.failure(IllegalArgumentException("Video 30 second limit ya size se badi hai."))
+            if (videoChunks.size > 40) {
+                return Result.failure(IllegalArgumentException("Video 60 second limit ya size se badi hai."))
             }
-            if (videoDurationMs > 30_000L) {
-                return Result.failure(IllegalArgumentException("Video max 30 seconds ki hi post ki ja sakti hai."))
+            if (videoDurationMs > 60_000L) {
+                return Result.failure(IllegalArgumentException("Video max 60 seconds ki hi post ki ja sakti hai."))
             }
         }
         if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
@@ -3447,7 +3447,7 @@ class MeraSukoonRepository(
         val storyId = UUID.randomUUID().toString()
         val safeBg = bgStyleIndex.coerceIn(0L, 10L)
         val safeMusicAudio = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 500_000 }
-        val safeDurationMs = videoDurationMs.coerceIn(0L, 30_000L)
+        val safeDurationMs = videoDurationMs.coerceIn(0L, 60_000L)
         val safeX = overlayTextX.coerceIn(0.05, 0.95)
         val safeY = overlayTextY.coerceIn(0.08, 0.92)
 
@@ -3913,7 +3913,7 @@ class MeraSukoonRepository(
         val cleanMusicUrl = musicUrl?.trim()?.takeIf { it.isNotBlank() }?.take(500)
         val cleanMusicAudioBase64 = musicAudioBase64?.takeIf { it.isNotBlank() && it.length <= 450_000 }
         val cleanMusicStart = musicStartMs.coerceIn(0L, 3_600_000L)
-        val cleanMusicDur = musicDurationMs.coerceIn(0L, 30_000L)
+        val cleanMusicDur = musicDurationMs.coerceIn(0L, 60_000L)
         val cleanMusicLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
         val cleanMusicShowLyrics = musicShowLyrics && cleanMusicLyrics != null
         val cleanMusicFont = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" }
@@ -3949,7 +3949,7 @@ class MeraSukoonRepository(
                 visibility = visibilityValue,
                 mediaType = cleanMediaType,
                 videoBase64 = if (cleanMediaType == "VIDEO") cleanVideo else null,
-                videoDurationMs = if (cleanMediaType == "VIDEO") videoDurationMs.coerceIn(0L, 30_000L) else 0L,
+                videoDurationMs = if (cleanMediaType == "VIDEO") videoDurationMs.coerceIn(0L, 60_000L) else 0L,
                 authorDisplayName = cleanDisplayName,
                 authorUsername = cleanUsername,
                 authorAvatarIndex = myProfile.avatarIndex,
@@ -3992,7 +3992,7 @@ class MeraSukoonRepository(
                 payload["customImageBase64"] = cleanImage
             } else if (cleanMediaType == "VIDEO" && cleanVideo != null) {
                 payload["videoBase64"] = cleanVideo
-                payload["videoDurationMs"] = videoDurationMs.coerceIn(0L, 30_000L)
+                payload["videoDurationMs"] = videoDurationMs.coerceIn(0L, 60_000L)
             }
             if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {
                 payload["musicTitle"] = cleanMusicTitle

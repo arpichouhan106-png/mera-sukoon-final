@@ -1,11 +1,16 @@
 package com.example.ui.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,7 +117,6 @@ fun PrivateChatScreen(
     val myProfileState by viewModel.myPublicProfile.collectAsState()
     val clearedTimestamps by viewModel.clearedTimestamps.collectAsState()
     val locallyDeletedIds by viewModel.locallyDeletedMessageIds.collectAsState()
-    val activeCallSession by viewModel.activeCallSession.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
     val clearedAfter = clearedTimestamps[chatId] ?: 0L
 
@@ -137,6 +141,41 @@ fun PrivateChatScreen(
         friendId != viewModel.currentUserId &&
         (currentChat?.listenerId.isNullOrBlank() || currentChat?.listenerId == friendId)
     val isListenerSession = currentChat?.listenerChat == true && isListenerTarget
+
+    var pendingCallType by remember { mutableStateOf<String?>(null) }
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val callType = pendingCallType
+        pendingCallType = null
+        if (callType == null) return@rememberLauncherForActivityResult
+        val required = if (callType == "video") {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+        val allGranted = required.all { perm ->
+            results[perm] == true ||
+                ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+        if (allGranted) {
+            val resolvedName = if (isListenerSession) {
+                "Sukoon Listener"
+            } else {
+                friendProfile?.publicDisplayName()?.ifBlank { friendName } ?: friendName
+            }
+            val resolvedAvatar = friendProfile?.avatarIndex ?: friendAvatarIndex
+            viewModel.startCall(chatId, friendId, resolvedName, resolvedAvatar, callType)
+        } else {
+            viewModel.showStatusBanner(
+                if (callType == "video") {
+                    "Video call ke liye Microphone aur Camera permission zaroori hai."
+                } else {
+                    "Audio call ke liye Microphone permission zaroori hai."
+                }
+            )
+        }
+    }
 
     var inputText by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
@@ -574,13 +613,6 @@ fun PrivateChatScreen(
         )
     }
 
-    activeCallSession?.let { session ->
-        LiveCallScreenDialog(
-            callSession = session,
-            onEndCall = { viewModel.endCall(session.id) }
-        )
-    }
-
     if (showReportDialog) {
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
@@ -794,7 +826,22 @@ fun PrivateChatScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            viewModel.startCall(chatId, friendId, maskedFriendDisplayName, friendProfile?.avatarIndex ?: friendAvatarIndex, "audio")
+                            val hasAudio = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasAudio) {
+                                viewModel.startCall(
+                                    chatId,
+                                    friendId,
+                                    maskedFriendDisplayName,
+                                    friendProfile?.avatarIndex ?: friendAvatarIndex,
+                                    "audio"
+                                )
+                            } else {
+                                pendingCallType = "audio"
+                                callPermissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                            }
                         },
                         modifier = Modifier.testTag("private_audio_call_button")
                     ) {
@@ -802,7 +849,28 @@ fun PrivateChatScreen(
                     }
                     IconButton(
                         onClick = {
-                            viewModel.startCall(chatId, friendId, maskedFriendDisplayName, friendProfile?.avatarIndex ?: friendAvatarIndex, "video")
+                            val hasAudio = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasCamera = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasAudio && hasCamera) {
+                                viewModel.startCall(
+                                    chatId,
+                                    friendId,
+                                    maskedFriendDisplayName,
+                                    friendProfile?.avatarIndex ?: friendAvatarIndex,
+                                    "video"
+                                )
+                            } else {
+                                pendingCallType = "video"
+                                callPermissionLauncher.launch(
+                                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                )
+                            }
                         },
                         modifier = Modifier.testTag("private_video_call_button")
                     ) {
@@ -1689,124 +1757,6 @@ private fun PrivateMessageBubbleItem(
                     .testTag("last_msg_seen_label")
             )
         }
-        }
-    }
-}
-
-@Composable
-private fun LiveCallScreenDialog(
-    callSession: com.example.data.CallSession,
-    onEndCall: () -> Unit
-) {
-    var isMuted by remember { mutableStateOf(false) }
-    var isSpeakerOn by remember { mutableStateOf(true) }
-    var isFrontCam by remember { mutableStateOf(true) }
-
-    Dialog(
-        onDismissRequest = onEndCall,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF0A0C0F))
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (callSession.callType == "video") "📹 Video Call" else "📞 Audio Call",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-
-                AvatarBadge(
-                    avatarIndex = callSession.receiverAvatarIndex,
-                    size = 110.dp
-                )
-
-                Text(
-                    text = callSession.receiverName.ifBlank { "Dost" },
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    text = "Ringing... Connected",
-                    color = Color(0xFF8EF5C7),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-
-                Spacer(modifier = Modifier.height(40.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { isMuted = !isMuted },
-                        modifier = Modifier
-                            .size(56.dp)
-                            .background(if (isMuted) Color.Red else Color.White.copy(alpha = 0.2f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                            contentDescription = "Mute",
-                            tint = Color.White
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { isSpeakerOn = !isSpeakerOn },
-                        modifier = Modifier
-                            .size(56.dp)
-                            .background(if (isSpeakerOn) Color(0xFF0E7C61) else Color.White.copy(alpha = 0.2f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = if (isSpeakerOn) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                            contentDescription = "Speaker",
-                            tint = Color.White
-                        )
-                    }
-
-                    if (callSession.callType == "video") {
-                        IconButton(
-                            onClick = { isFrontCam = !isFrontCam },
-                            modifier = Modifier
-                                .size(56.dp)
-                                .background(Color.White.copy(alpha = 0.2f), CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Cameraswitch,
-                                contentDescription = "Camera Flip",
-                                tint = Color.White
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onEndCall,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .background(Color.Red, CircleShape)
-                            .testTag("end_call_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CallEnd,
-                            contentDescription = "End Call",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-            }
         }
     }
 }

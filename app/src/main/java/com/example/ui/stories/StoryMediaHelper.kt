@@ -41,7 +41,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-const val MAX_STORY_VIDEO_DURATION_MS = 30_000L
+const val MAX_STORY_VIDEO_DURATION_MS = 60_000L
 const val VIDEO_CHUNK_BASE64_SIZE = 480_000
 const val INLINE_VIDEO_MAX_BASE64 = 580_000
 
@@ -258,8 +258,8 @@ suspend fun trimAndCompressStoryVideo(
 
     return@withContext try {
         val bytes = outFile.readBytes()
-        // Hard cap ~9 MB compressed video (30 chunks * 480k base64 ~ 10.5 MB)
-        if (bytes.size > 9_500_000) {
+        // Hard cap ~12 MB compressed video (40 chunks * 480k base64)
+        if (bytes.size > 12_000_000) {
             return@withContext null
         }
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -273,7 +273,7 @@ suspend fun trimAndCompressStoryVideo(
             )
         } else {
             val chunkList = b64.chunked(VIDEO_CHUNK_BASE64_SIZE)
-            if (chunkList.size > 30) return@withContext null
+            if (chunkList.size > 40) return@withContext null
             CompressedStoryVideoResult(
                 inlineBase64 = null,
                 chunks = chunkList,
@@ -319,7 +319,7 @@ private suspend fun runMedia3Transformer(
             val encoderFactory = DefaultEncoderFactory.Builder(context)
                 .setRequestedVideoEncoderSettings(
                     VideoEncoderSettings.Builder()
-                        .setBitrate(720_000)
+                        .setBitrate(540_000)
                         .build()
                 )
                 .build()

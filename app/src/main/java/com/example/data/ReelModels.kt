@@ -10,7 +10,7 @@ import com.google.firebase.firestore.ServerTimestamp
 const val REEL_STATUS_LIVE = "live"
 const val REEL_STATUS_HIDDEN_REVIEW = "hidden_for_review"
 
-const val REEL_MIN_DURATION_SEC = 30L
+const val REEL_MIN_DURATION_SEC = 1L
 const val REEL_MAX_DURATION_SEC = 60L
 const val REEL_DAILY_UPLOAD_LIMIT = 5
 const val REEL_REPORT_HIDE_THRESHOLD = 3
@@ -47,6 +47,8 @@ data class ReelItem(
     @PropertyName("isAiGenerated")
     val isAiGenerated: Boolean = false,
     val copyrightConfirmed: Boolean = true,
+    val highQualityUpload: Boolean = false,
+    val hideLikeShareCounts: Boolean = false,
     val status: String = REEL_STATUS_LIVE,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,

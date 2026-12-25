@@ -944,100 +944,91 @@ private fun ConfessionCard(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val isLiked = currentUid in post.heartUserIds
                         val likeCount = post.heartUserIds.size
                         val shareCount = post.shareCount
 
-                        // Column 1 — Like
+                        // Left — Like
                         Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onToggleReaction("HEART") }
+                                .testTag("confession_like_button_${post.id}"),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isLiked) Color(0xFFFF5E7E).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    if (isLiked) Color(0xFFFF5E7E).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f)
+                                ),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { onToggleReaction("HEART") }
-                                    .testTag("confession_like_button_${post.id}"),
-                                contentAlignment = Alignment.Center
+                                    .height(32.dp)
+                                    .widthIn(min = 32.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (isLiked) Color(0xFFFF5E7E).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
-                                    border = BorderStroke(
-                                        0.75.dp,
-                                        if (isLiked) Color(0xFFFF5E7E).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f)
-                                    ),
-                                    modifier = Modifier
-                                        .height(32.dp)
-                                        .widthIn(min = 32.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = if (isLiked) "Unlike" else "Like",
-                                            tint = if (isLiked) Color(0xFFFF5E7E) else Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "$likeCount",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = if (isLiked) "Unlike" else "Like",
+                                        tint = if (isLiked) Color(0xFFFF5E7E) else Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "$likeCount",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
                                 }
                             }
                         }
 
-                        // Column 2 — Share Icon + Live Count (No "Share" label)
+                        // Right — Share Icon + Live Count
                         Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onShareClick)
+                                .testTag("confession_share_button_${post.id}"),
+                            contentAlignment = Alignment.CenterEnd
                         ) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(onClick = onShareClick)
-                                    .testTag("confession_share_button_${post.id}"),
-                                contentAlignment = Alignment.Center
+                                    .height(32.dp)
+                                    .widthIn(min = 32.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color.White.copy(alpha = 0.10f),
-                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
-                                    modifier = Modifier
-                                        .height(32.dp)
-                                        .widthIn(min = 32.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Share,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    if (shareCount > 0L) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "$shareCount",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
                                         )
-                                        if (shareCount > 0L) {
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = "$shareCount",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                        }
                                     }
                                 }
                             }

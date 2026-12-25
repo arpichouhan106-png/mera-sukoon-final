@@ -101,7 +101,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 
-private const val STORY_CAMERA_MAX_VIDEO_MS = 30_000L
+private const val STORY_CAMERA_MAX_VIDEO_MS = 60_000L
 private const val REEL_CAMERA_MAX_VIDEO_MS = 60_000L
 private const val FILTER_PREFS_NAME = "mera_sukoon_camera_prefs"
 private const val SAVED_FILTERS_KEY = "saved_filter_ids"
@@ -154,6 +154,8 @@ fun MeraSukoonProCamera(
             audience: String,
             isAiGenerated: Boolean,
             copyrightConfirmed: Boolean,
+            highQualityUpload: Boolean,
+            hideLikeShareCounts: Boolean,
             onResult: (Result<String>) -> Unit
         ) -> Unit
     )? = null,
@@ -318,6 +320,8 @@ private fun MeraSukoonProCameraContent(
             audience: String,
             isAiGenerated: Boolean,
             copyrightConfirmed: Boolean,
+            highQualityUpload: Boolean,
+            hideLikeShareCounts: Boolean,
             onResult: (Result<String>) -> Unit
         ) -> Unit
     )?,
@@ -428,8 +432,20 @@ private fun MeraSukoonProCameraContent(
         if (uri != null) {
             val mime = context.contentResolver.getType(uri).orEmpty()
             val mediaType = if (mime.startsWith("video/") || cameraMode == ProCameraMode.REEL) "VIDEO" else "PHOTO"
-            lipSyncPlayer.stop()
-            capturedMedia = mediaType to uri
+            if (mediaType == "VIDEO") {
+                scope.launch {
+                    val meta = inspectVideoMetadata(context, uri)
+                    if (meta.durationMs > 60_500L) {
+                        onShowMessage("Video 60 second se badi hai. Kripya 1–60 second ki video chunein.")
+                    } else {
+                        lipSyncPlayer.stop()
+                        capturedMedia = mediaType to uri
+                    }
+                }
+            } else {
+                lipSyncPlayer.stop()
+                capturedMedia = mediaType to uri
+            }
         }
     }
 
@@ -621,7 +637,7 @@ private fun MeraSukoonProCameraContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Recording Limits", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text(
-                                text = "STORY: Photo / up to 30s • REEL: 1–60s video",
+                                text = "STORY: Photo / 1–60s video • REEL: 1–60s video",
                                 fontSize = 12.sp,
                                 color = Color.White.copy(alpha = 0.68f)
                             )
@@ -911,17 +927,6 @@ private fun MeraSukoonProCameraContent(
                     factory = { previewView },
                     modifier = Modifier.fillMaxSize()
                 )
-                if (selectedFilter.previewOverlayAlpha > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Color(selectedFilter.previewOverlayColor)
-                                    .copy(alpha = selectedFilter.previewOverlayAlpha)
-                            )
-                    )
-                }
-                LiveEffectOverlay(filter = selectedFilter)
             } else {
                 Column(
                     modifier = Modifier
@@ -1348,7 +1353,7 @@ private fun MeraSukoonProCameraContent(
                                                 stopVideoRecordingCapture()
                                             }
                                         } else {
-                                            // STORY mode: tap photo, hold video (max 30s)
+                                            // STORY mode: tap photo, hold video (1–60s)
                                             if (liftedEarly != null) {
                                                 takePhotoCapture()
                                             } else {

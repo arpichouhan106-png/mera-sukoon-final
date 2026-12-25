@@ -822,7 +822,7 @@ private fun ReelVideoPage(
             ReelActionRailButton(
                 icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 iconTint = if (isLiked) Color(0xFFFF4068) else Color.White,
-                label = formatCompactReelCount(reel.likesCount),
+                label = if (reel.hideLikeShareCounts) "Like" else formatCompactReelCount(reel.likesCount),
                 contentDescription = if (isLiked) "Unlike Reel" else "Like Reel",
                 onClick = onToggleLike,
                 testTag = "reel_like_button_${reel.id}"
@@ -830,7 +830,7 @@ private fun ReelVideoPage(
             ReelActionRailButton(
                 icon = Icons.Rounded.ChatBubbleOutline,
                 iconTint = Color.White,
-                label = formatCompactReelCount(reel.commentsCount),
+                label = if (reel.hideLikeShareCounts) "Comment" else formatCompactReelCount(reel.commentsCount),
                 contentDescription = "Comments",
                 onClick = onOpenComments,
                 testTag = "reel_comment_button_${reel.id}"

@@ -226,7 +226,7 @@ fun StoryEditorDialog(
             val meta = inspectVideoMetadata(context, mediaUri)
             videoMeta = meta
             trimStartMs = 0L
-            // Flexible duration: keep full video length if <= 30s, otherwise default to first 30s
+            // Flexible duration: keep full video length if <= 60s, otherwise default to first 60s
             trimEndMs = meta.durationMs.coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
             isPreparingMedia = false
         }
@@ -702,7 +702,7 @@ fun StoryEditorDialog(
                                             )
                                             isExporting = false
                                             if (result == null) {
-                                                onError("Video compress nahi ho saki (max 30s). Kripya chhoti clip chunein.")
+                                                onError("Video compress nahi ho saki (max 60s). Kripya chhoti clip chunein.")
                                             } else {
                                                 musicPlayer.stop()
                                                 onShare(

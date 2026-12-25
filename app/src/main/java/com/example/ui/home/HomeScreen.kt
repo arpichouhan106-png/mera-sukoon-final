@@ -418,7 +418,7 @@ fun HomeScreen(
             },
             reelUploadsUsedToday = myReelUploadsUsed,
             onCheckDuplicateReelHash = { hash -> viewModel.checkDuplicateReelHash(hash) },
-            onPublishReel = { videoUrl, thumbUrl, cap, durSec, hash, hashtags, cat, aud, isAi, copyOk, onRes ->
+            onPublishReel = { videoUrl, thumbUrl, cap, durSec, hash, hashtags, cat, aud, isAi, copyOk, hq, hideCounts, onRes ->
                 viewModel.publishReel(
                     videoUrl = videoUrl,
                     thumbnailUrl = thumbUrl,
@@ -430,6 +430,8 @@ fun HomeScreen(
                     audience = aud,
                     isAiGenerated = isAi,
                     copyrightConfirmed = copyOk,
+                    highQualityUpload = hq,
+                    hideLikeShareCounts = hideCounts,
                     onResult = onRes
                 )
             },
@@ -946,10 +948,10 @@ fun HomeScreen(
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = strings.tabDilKiBaat) },
+                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "दिल की बात") },
                         label = {
                             Text(
-                                text = strings.tabDilKiBaat,
+                                text = "दिल की बात",
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 softWrap = false,
@@ -961,10 +963,10 @@ fun HomeScreen(
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.Favorite, contentDescription = strings.tabDilSeSukoon) },
+                        icon = { Icon(Icons.Default.Favorite, contentDescription = "दिल से सुकून") },
                         label = {
                             Text(
-                                text = strings.tabDilSeSukoon,
+                                text = "दिल से सुकून",
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 softWrap = false,
@@ -976,10 +978,10 @@ fun HomeScreen(
                     NavigationBarItem(
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 },
-                        icon = { Icon(Icons.Default.Forum, contentDescription = strings.tabGupShup) },
+                        icon = { Icon(Icons.Default.Forum, contentDescription = "गपशप") },
                         label = {
                             Text(
-                                text = strings.tabGupShup,
+                                text = "गपशप",
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 softWrap = false,

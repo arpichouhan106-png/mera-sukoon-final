@@ -673,6 +673,7 @@ const val GUPSHUP_ROOM_TITLE = "GupShup Room"
 @IgnoreExtraProperties
 data class CallSession(
     @DocumentId val id: String = "",
+    val chatId: String = "",
     val callerId: String = "",
     val callerName: String = "",
     val callerAvatarIndex: Long = 0L,
@@ -681,7 +682,12 @@ data class CallSession(
     val receiverAvatarIndex: Long = 0L,
     val callType: String = "audio", // "audio" or "video"
     val status: String = "ringing", // "ringing", "accepted", "rejected", "ended"
+    val offerSdp: String = "",
+    val offerType: String = "",
+    val answerSdp: String = "",
+    val answerType: String = "",
     val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

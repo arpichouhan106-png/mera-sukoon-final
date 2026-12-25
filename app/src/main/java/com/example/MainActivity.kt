@@ -75,6 +75,8 @@ import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
 import com.example.ui.aichat.DilSeSaathiScreen
 import com.example.ui.chat.ChatRoomScreen
+import com.example.ui.chat.IncomingCallDialog
+import com.example.ui.chat.LiveCallScreenDialog
 import com.example.ui.chat.PrivateChatScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.host.AdminControlScreen
@@ -803,6 +805,9 @@ private fun AuthenticatedApp(
         }
     }
 
+    val incomingCallSession by viewModel.incomingCallSession.collectAsStateWithLifecycle()
+    val activeCallSession by viewModel.activeCallSession.collectAsStateWithLifecycle()
+
     NavHost(navController = navController, startDestination = initialDestination) {
         composable("language_selection") {
             LanguageSelectionScreen(
@@ -1407,15 +1412,20 @@ private fun AuthenticatedApp(
             ReelUploadScreen(
                 uploadsUsedToday = uploadsUsedToday,
                 onCheckDuplicateHash = { hash -> viewModel.checkDuplicateReelHash(hash) },
-                onPublishReel = { videoUrl, thumbUrl, caption, durationSec, fileHash, isAi, copyrightOk, onResult ->
+                onPublishReel = { videoUrl, thumbUrl, caption, durationSec, fileHash, hashtags, cat, aud, isAi, copyrightOk, hq, hideCounts, onResult ->
                     viewModel.publishReel(
                         videoUrl = videoUrl,
                         thumbnailUrl = thumbUrl,
                         caption = caption,
                         durationSeconds = durationSec,
                         fileHash = fileHash,
+                        hashtags = hashtags,
+                        category = cat,
+                        audience = aud,
                         isAiGenerated = isAi,
                         copyrightConfirmed = copyrightOk,
+                        highQualityUpload = hq,
+                        hideLikeShareCounts = hideCounts,
                         onResult = onResult
                     )
                 },
@@ -1515,6 +1525,34 @@ private fun AuthenticatedApp(
                 onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
                 onSubmitReport = { reelId, reason, note -> viewModel.reportReel(reelId, reason, note) },
                 modifier = Modifier.fillMaxSize().safeDrawingPadding()
+            )
+        }
+    }
+
+    if (activeCallSession == null) {
+        incomingCallSession?.let { incoming ->
+            IncomingCallDialog(
+                callSession = incoming,
+                onAccept = { viewModel.acceptIncomingCall(incoming) },
+                onDecline = { viewModel.declineIncomingCall(incoming.id) },
+                onPermissionDenied = { msg ->
+                    viewModel.showStatusBanner(msg)
+                    viewModel.declineIncomingCall(incoming.id)
+                }
+            )
+        }
+    }
+
+    activeCallSession?.let { active ->
+        val firestore = viewModel.firestoreForMedia()
+        if (firestore != null) {
+            LiveCallScreenDialog(
+                callSession = active,
+                currentUserId = viewModel.currentUserId,
+                firestore = firestore,
+                onEndCall = { remoteTriggered ->
+                    viewModel.endCall(active.id, remoteTriggered = remoteTriggered)
+                }
             )
         }
     }

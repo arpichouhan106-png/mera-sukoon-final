@@ -114,10 +114,10 @@ fun appStringsFor(language: String): AppStrings {
             setChangePasswordTitle = "पासवर्ड सेट / बदलें"
         )
         "English" -> AppStrings(
-            tabGupShup = "GupShup",
-            tabDilKiBaat = "Confessions",
-            tabDilSeSukoon = "Dil Se Sukoon",
-            tabMeriChats = "My Chats",
+            tabGupShup = "गपशप",
+            tabDilKiBaat = "दिल की बात",
+            tabDilSeSukoon = "दिल से सुकून",
+            tabMeriChats = "Chat",
             livePublicAddaTitle = "One Live Public Hangout",
             livePublicAddaSubtitle = "Everyone meets together in the GupShup Room — make kind friends and share peaceful conversations.",
             joinGupShupCta = "Join GupShup Room 💬",

@@ -120,6 +120,8 @@ fun ProCameraPreviewEditor(
             audience: String,
             isAiGenerated: Boolean,
             copyrightConfirmed: Boolean,
+            highQualityUpload: Boolean,
+            hideLikeShareCounts: Boolean,
             onResult: (Result<String>) -> Unit
         ) -> Unit
     )? = null,
@@ -322,6 +324,44 @@ fun ProCameraPreviewEditor(
             uploadsUsedToday = reelUploadsUsedToday,
             onCheckDuplicateHash = { hash -> onCheckDuplicateReelHash?.invoke(hash) ?: false },
             onPublishReel = onPublishReel,
+            onShareToStory = { sharedCaption ->
+                caption = sharedCaption
+                scope.launch {
+                    val dur = (videoMeta?.durationMs ?: 15_000L).coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
+                    val trimmed = trimAndCompressStoryVideo(
+                        context = context,
+                        sourceUri = mediaUri,
+                        startMs = 0L,
+                        endMs = dur,
+                        muteOriginalAudio = selectedMusic != null || muteOriginalAudio
+                    )
+                    if (trimmed != null) {
+                        val req = StoryPublishRequest(
+                            storyType = "VIDEO",
+                            videoBase64 = trimmed.inlineBase64,
+                            videoChunks = trimmed.chunks,
+                            videoDurationMs = trimmed.durationMs,
+                            musicTitle = selectedMusic?.title,
+                            musicArtist = selectedMusic?.artist,
+                            musicCoverUrl = selectedMusic?.coverUrl,
+                            musicUrl = selectedMusic?.streamUrl,
+                            musicAudioBase64 = selectedMusic?.audioBase64,
+                            musicStartMs = selectedMusic?.startMs ?: 0L,
+                            musicDurationMs = selectedMusic?.durationMs ?: 0L,
+                            musicShowLyrics = selectedMusic?.showLyrics ?: false,
+                            musicLyricsText = selectedMusic?.lyricsText,
+                            musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
+                            overlayText = overlayText.takeIf { it.isNotBlank() },
+                            overlayTextX = overlayXNorm.toDouble(),
+                            overlayTextY = overlayYNorm.toDouble(),
+                            caption = sharedCaption.trim(),
+                            visibility = "EVERYONE"
+                        )
+                        onPostRichStory(req, true, {}, {})
+                    }
+                }
+            },
+            onShowMessage = onShowMessage,
             onPublished = {
                 showPublishReelSheet = false
                 musicPlayer.stop()
@@ -412,7 +452,7 @@ fun ProCameraPreviewEditor(
                 )
                 if (trimmed == null) {
                     isBusy = false
-                    onShowMessage("Video compress nahi ho saki (max 30s). Chhoti clip try karein.")
+                    onShowMessage("Video compress nahi ho saki (max 60s). Chhoti clip try karein.")
                     return@launch
                 }
                 StoryPublishRequest(
@@ -505,7 +545,7 @@ fun ProCameraPreviewEditor(
                 )
                 if (trimmed == null || trimmed.inlineBase64.isNullOrBlank()) {
                     isBusy = false
-                    onShowMessage("Video compress nahi ho saki (max 30s). Chhoti clip try karein.")
+                    onShowMessage("Video compress nahi ho saki (max 60s). Chhoti clip try karein.")
                     return@launch
                 }
                 vidB64 = trimmed.inlineBase64
@@ -716,20 +756,8 @@ fun ProCameraPreviewEditor(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (selectedFilter.previewOverlayAlpha > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Color(selectedFilter.previewOverlayColor)
-                                        .copy(alpha = selectedFilter.previewOverlayAlpha)
-                                )
-                        )
-                    }
                 }
             }
-
-            LiveEffectOverlay(filter = selectedFilter)
 
             // Draggable Text Overlay ("Aa")
             if (overlayText.isNotBlank()) {

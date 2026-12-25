@@ -914,7 +914,7 @@ fun StoryViewerDialog(
     // - Photo/Text Stories with Music wait for Song readiness & advance smoothly up to 15s (without music: 5s)
     LaunchedEffect(currentStory.id, shouldPauseProgress, videoPlayer, isLoadingVideo) {
         if (currentStory.storyType == "VIDEO") {
-            val expectedDurationMs = currentStory.videoDurationMs.coerceIn(2_000L, 30_000L)
+            val expectedDurationMs = currentStory.videoDurationMs.coerceIn(2_000L, 60_000L)
             while (progress < 1f) {
                 val vp = videoPlayer
                 val reachedEnd = vp != null && vp.playbackState == Player.STATE_ENDED

@@ -237,7 +237,9 @@ class ReelsRepository(
         category: String = "Sukoon",
         audience: String = "Sabhi ke liye",
         isAiGenerated: Boolean,
-        copyrightConfirmed: Boolean
+        copyrightConfirmed: Boolean,
+        highQualityUpload: Boolean = false,
+        hideLikeShareCounts: Boolean = false
     ): Result<String> {
         if (isGuestMode || db == null) {
             return Result.failure(IllegalStateException("Reels upload karne ke liye Google account se sign in karein."))
@@ -254,7 +256,7 @@ class ReelsRepository(
             return Result.failure(IllegalArgumentException("Thumbnail URL valid HTTPS link hona chahiye."))
         }
         if (durationSeconds !in REEL_MIN_DURATION_SEC..REEL_MAX_DURATION_SEC) {
-            return Result.failure(IllegalArgumentException("Reel duration 30 se 60 second ke beech honi chahiye."))
+            return Result.failure(IllegalArgumentException("Reel duration 1 se 60 second ke beech honi chahiye."))
         }
         val cleanCaption = caption.trim().take(300)
         if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
@@ -298,6 +300,8 @@ class ReelsRepository(
             "audience" to audience.ifBlank { "Sabhi ke liye" },
             "isAiGenerated" to isAiGenerated,
             "copyrightConfirmed" to true,
+            "highQualityUpload" to highQualityUpload,
+            "hideLikeShareCounts" to hideLikeShareCounts,
             "status" to REEL_STATUS_LIVE,
             "likesCount" to 0L,
             "commentsCount" to 0L,

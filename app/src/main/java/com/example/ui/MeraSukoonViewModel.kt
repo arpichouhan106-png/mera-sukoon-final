@@ -998,11 +998,15 @@ class MeraSukoonViewModel(
         isMeriChatsOpen = isOpen
     }
 
+    private var activeCallListener: ListenerRegistration? = null
+
     private fun clearNotificationListeners() {
         notificationListenerRegistrations.forEach { reg ->
             runCatching { reg.remove() }
         }
         notificationListenerRegistrations.clear()
+        runCatching { activeCallListener?.remove() }
+        activeCallListener = null
     }
 
     override fun onCleared() {
@@ -1307,6 +1311,31 @@ class MeraSukoonViewModel(
                     }
                 }
         }
+
+        // 6. Real-time listener for incoming WebRTC Audio / Video Calls
+        notificationListenerRegistrations += firestore.collection("call_sessions")
+            .whereEqualTo("receiverId", currentUserId)
+            .whereEqualTo("status", "ringing")
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                if (error != null) {
+                    Log.w(TAG, "Incoming call listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                val activeId = _activeCallSession.value?.id
+                val cutoffMs = System.currentTimeMillis() - 90_000L
+                val calls = snap?.documents.orEmpty().mapNotNull { doc ->
+                    runCatching {
+                        doc.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(id = doc.id)
+                    }.getOrNull()
+                }.filter {
+                    it.id.isNotBlank() &&
+                        it.id != activeId &&
+                        it.callerId != currentUserId &&
+                        it.createdAtMs >= cutoffMs
+                }.sortedByDescending { it.createdAtMs }
+                _incomingCallSession.value = calls.firstOrNull()
+            }
     }
 
     fun retryBootstrap() {
@@ -3781,6 +3810,8 @@ class MeraSukoonViewModel(
         audience: String = "Sabhi ke liye",
         isAiGenerated: Boolean,
         copyrightConfirmed: Boolean,
+        highQualityUpload: Boolean = false,
+        hideLikeShareCounts: Boolean = false,
         onResult: (Result<String>) -> Unit
     ) {
         viewModelScope.launch {
@@ -3795,7 +3826,9 @@ class MeraSukoonViewModel(
                 category = category,
                 audience = audience,
                 isAiGenerated = isAiGenerated,
-                copyrightConfirmed = copyrightConfirmed
+                copyrightConfirmed = copyrightConfirmed,
+                highQualityUpload = highQualityUpload,
+                hideLikeShareCounts = hideLikeShareCounts
             )
             result.onSuccess {
                 refreshMyReelUploadsQuota()
@@ -3889,13 +3922,52 @@ class MeraSukoonViewModel(
     private val _activeCallSession = MutableStateFlow<CallSession?>(null)
     val activeCallSession: StateFlow<CallSession?> = _activeCallSession.asStateFlow()
 
+    private val _incomingCallSession = MutableStateFlow<CallSession?>(null)
+    val incomingCallSession: StateFlow<CallSession?> = _incomingCallSession.asStateFlow()
+
+    private fun observeActiveCallSession(callId: String) {
+        runCatching { activeCallListener?.remove() }
+        activeCallListener = null
+        val firestore = firestoreForMedia() ?: return
+        activeCallListener = firestore.collection("call_sessions").document(callId)
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                if (!snap.exists()) {
+                    _activeCallSession.value = null
+                    runCatching { activeCallListener?.remove() }
+                    activeCallListener = null
+                    return@addSnapshotListener
+                }
+                val latest = runCatching {
+                    snap.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.copy(id = snap.id)
+                }.getOrNull() ?: return@addSnapshotListener
+                if (latest.status == "ended" || latest.status == "rejected") {
+                    if (latest.status == "rejected" && latest.callerId == currentUserId) {
+                        _statusBannerMessage.value = "${latest.receiverName.ifBlank { "Dost" }} ne call decline kar di."
+                    }
+                    _activeCallSession.value = null
+                    runCatching { activeCallListener?.remove() }
+                    activeCallListener = null
+                } else {
+                    _activeCallSession.value = latest
+                }
+            }
+    }
+
     fun startCall(chatId: String, receiverId: String, receiverName: String, receiverAvatarIndex: Long, callType: String) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Call karne ke liye Google account se sign in karein."
+            return
+        }
         viewModelScope.launch {
             val firestore = firestoreForMedia() ?: return@launch
             val callId = UUID.randomUUID().toString()
             val profile = (myPublicProfile.value as? UiState.Success)?.data
+            val nowMs = System.currentTimeMillis()
             val session = CallSession(
                 id = callId,
+                chatId = chatId,
                 callerId = currentUserId,
                 callerName = profile?.publicDisplayName() ?: "Dost",
                 callerAvatarIndex = profile?.avatarIndex ?: 0L,
@@ -3904,24 +3976,74 @@ class MeraSukoonViewModel(
                 receiverAvatarIndex = receiverAvatarIndex,
                 callType = callType,
                 status = "ringing",
-                createdAtMs = System.currentTimeMillis()
+                createdAtMs = nowMs,
+                updatedAtMs = nowMs
             )
             runCatching {
                 firestore.collection("call_sessions").document(callId).set(session).await()
                 _activeCallSession.value = session
+                observeActiveCallSession(callId)
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Call start nahi ho saki."
             }
         }
     }
 
-    fun endCall(callId: String) {
+    fun acceptIncomingCall(session: CallSession) {
+        _incomingCallSession.value = null
+        val accepted = session.copy(status = "accepted", updatedAtMs = System.currentTimeMillis())
+        _activeCallSession.value = accepted
+        observeActiveCallSession(session.id)
         viewModelScope.launch {
-            val firestore = firestoreForMedia()
-            if (firestore != null && callId.isNotBlank()) {
-                runCatching {
-                    firestore.collection("call_sessions").document(callId).update("status", "ended").await()
-                }
+            val firestore = firestoreForMedia() ?: return@launch
+            runCatching {
+                firestore.collection("call_sessions").document(session.id)
+                    .update(
+                        mapOf(
+                            "status" to "accepted",
+                            "updatedAtMs" to System.currentTimeMillis()
+                        )
+                    )
+                    .await()
             }
-            _activeCallSession.value = null
+        }
+    }
+
+    fun declineIncomingCall(callId: String) {
+        _incomingCallSession.value = null
+        if (callId.isBlank()) return
+        viewModelScope.launch {
+            val firestore = firestoreForMedia() ?: return@launch
+            runCatching {
+                firestore.collection("call_sessions").document(callId)
+                    .update(
+                        mapOf(
+                            "status" to "rejected",
+                            "updatedAtMs" to System.currentTimeMillis()
+                        )
+                    )
+                    .await()
+            }
+        }
+    }
+
+    fun endCall(callId: String, remoteTriggered: Boolean = false) {
+        runCatching { activeCallListener?.remove() }
+        activeCallListener = null
+        _activeCallSession.value = null
+        if (remoteTriggered || callId.isBlank()) return
+        viewModelScope.launch {
+            val firestore = firestoreForMedia() ?: return@launch
+            runCatching {
+                firestore.collection("call_sessions").document(callId)
+                    .update(
+                        mapOf(
+                            "status" to "ended",
+                            "updatedAtMs" to System.currentTimeMillis()
+                        )
+                    )
+                    .await()
+            }
         }
     }
 }

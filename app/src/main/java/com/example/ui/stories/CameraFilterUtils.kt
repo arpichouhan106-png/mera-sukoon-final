@@ -162,8 +162,8 @@ enum class CameraLensFilter(
         fullTitle = "Natural Glow",
         swatchStartColor = 0xFFFED7AAL,
         swatchEndColor = 0xFFFB923CL,
-        previewOverlayColor = 0xFFFFE0B2L,
-        previewOverlayAlpha = 0.11f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     SOFT_BLUSH(
         id = "soft_blush",
@@ -173,8 +173,8 @@ enum class CameraLensFilter(
         fullTitle = "Soft Blush",
         swatchStartColor = 0xFFFBCFE8L,
         swatchEndColor = 0xFFEC4899L,
-        previewOverlayColor = 0xFFFF80ABL,
-        previewOverlayAlpha = 0.14f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     PEACH_CREAM(
         id = "peach_cream",
@@ -184,8 +184,8 @@ enum class CameraLensFilter(
         fullTitle = "Peach Cream",
         swatchStartColor = 0xFFFFEDD5L,
         swatchEndColor = 0xFFF97316L,
-        previewOverlayColor = 0xFFFFAB91L,
-        previewOverlayAlpha = 0.14f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     GLOSSIER(
         id = "glossier",
@@ -195,8 +195,8 @@ enum class CameraLensFilter(
         fullTitle = "Glossier",
         swatchStartColor = 0xFFE0F2FEL,
         swatchEndColor = 0xFF38BDF8L,
-        previewOverlayColor = 0xFFE0F7FAL,
-        previewOverlayAlpha = 0.11f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     SPARKLE_BOKEH(
         id = "sparkle_bokeh",
@@ -206,8 +206,8 @@ enum class CameraLensFilter(
         fullTitle = "Sparkle & Bokeh",
         swatchStartColor = 0xFFFEF3C7L,
         swatchEndColor = 0xFFF59E0BL,
-        previewOverlayColor = 0xFFFFF8E1L,
-        previewOverlayAlpha = 0.08f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     GOLDEN_SUNSET(
         id = "golden_sunset",
@@ -217,8 +217,8 @@ enum class CameraLensFilter(
         fullTitle = "Golden Sunset",
         swatchStartColor = 0xFFFDBA74L,
         swatchEndColor = 0xFFEA580CL,
-        previewOverlayColor = 0xFFFF9800L,
-        previewOverlayAlpha = 0.16f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     VINTAGE_WARM(
         id = "vintage_warm",
@@ -228,8 +228,8 @@ enum class CameraLensFilter(
         fullTitle = "Vintage Warm",
         swatchStartColor = 0xFFE7E5E4L,
         swatchEndColor = 0xFFA16207L,
-        previewOverlayColor = 0xFFD97706L,
-        previewOverlayAlpha = 0.13f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     NOSTALGIC_90S(
         id = "90sthetic",
@@ -239,8 +239,8 @@ enum class CameraLensFilter(
         fullTitle = "90sthetic",
         swatchStartColor = 0xFFD6D3D1L,
         swatchEndColor = 0xFF78716CL,
-        previewOverlayColor = 0xFFD7CCC8L,
-        previewOverlayAlpha = 0.17f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     LIGHT_LEAK(
         id = "light_leak",
@@ -250,8 +250,8 @@ enum class CameraLensFilter(
         fullTitle = "Light Leak",
         swatchStartColor = 0xFFFB7185L,
         swatchEndColor = 0xFFF97316L,
-        previewOverlayColor = 0xFFFF7043L,
-        previewOverlayAlpha = 0.08f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     VIGNETTE(
         id = "vignette",
@@ -261,8 +261,8 @@ enum class CameraLensFilter(
         fullTitle = "Vignette",
         swatchStartColor = 0xFF475569L,
         swatchEndColor = 0xFF020617L,
-        previewOverlayColor = 0xFF000000L,
-        previewOverlayAlpha = 0.06f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     MIDNIGHT_BLUE(
         id = "midnight_blue",
@@ -272,8 +272,8 @@ enum class CameraLensFilter(
         fullTitle = "Midnight Blue",
         swatchStartColor = 0xFF6366F1L,
         swatchEndColor = 0xFF1E1B4BL,
-        previewOverlayColor = 0xFF1A237EL,
-        previewOverlayAlpha = 0.20f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     SHOWY_TEAL(
         id = "showy_teal",
@@ -283,8 +283,8 @@ enum class CameraLensFilter(
         fullTitle = "Showy Teal",
         swatchStartColor = 0xFF14B8A6L,
         swatchEndColor = 0xFF0E7490L,
-        previewOverlayColor = 0xFF00897BL,
-        previewOverlayAlpha = 0.14f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     ),
     CLASSIC_NOIR_BW(
         id = "classic_noir_bw",
@@ -294,8 +294,8 @@ enum class CameraLensFilter(
         fullTitle = "Classic Noir B&W",
         swatchStartColor = 0xFF94A3B8L,
         swatchEndColor = 0xFF09090BL,
-        previewOverlayColor = 0xFF000000L,
-        previewOverlayAlpha = 0.12f
+        previewOverlayColor = 0x00000000L,
+        previewOverlayAlpha = 0f
     );
 
     companion object {
@@ -382,11 +382,11 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
         CameraLensFilter.DAZZLING ->
             toneContrastMatrix(1.16f, 1.06f, 1.06f, 1.05f, 1.04f, 22f, 22f, 20f)
         CameraLensFilter.ULTRA_CLARITY_4K ->
-            toneContrastMatrix(1.22f, 1.24f, 1.01f, 1.01f, 1.01f, -4f, -4f, -4f)
+            toneContrastMatrix(1.12f, 1.14f, 1.01f, 1.01f, 1.02f, -2f, -2f, 0f)
         CameraLensFilter.KOREAN_GLASS_SKIN ->
             toneContrastMatrix(1.04f, 0.93f, 1.05f, 1.04f, 1.07f, 26f, 24f, 28f)
         CameraLensFilter.NATURAL_GLOW ->
-            toneContrastMatrix(1.14f, 0.98f, 1.07f, 1.03f, 0.97f, 20f, 15f, 8f)
+            toneContrastMatrix(1.06f, 0.96f, 1.02f, 1.01f, 1.00f, 12f, 11f, 9f)
         CameraLensFilter.SOFT_BLUSH ->
             toneContrastMatrix(1.10f, 1.00f, 1.14f, 0.95f, 1.05f, 18f, 4f, 12f)
         CameraLensFilter.PEACH_CREAM ->
@@ -396,9 +396,9 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
         CameraLensFilter.SPARKLE_BOKEH ->
             toneContrastMatrix(1.12f, 1.03f, 1.05f, 1.03f, 1.02f, 10f, 8f, 12f)
         CameraLensFilter.GOLDEN_SUNSET ->
-            toneContrastMatrix(1.26f, 1.09f, 1.18f, 1.02f, 0.74f, 20f, 6f, -14f)
+            toneContrastMatrix(1.10f, 1.03f, 1.06f, 1.02f, 0.91f, 8f, 4f, -4f)
         CameraLensFilter.VINTAGE_WARM ->
-            toneContrastMatrix(0.86f, 0.95f, 1.12f, 1.03f, 0.82f, 18f, 12f, 0f)
+            toneContrastMatrix(0.88f, 0.96f, 1.04f, 1.01f, 0.94f, 8f, 6f, 4f)
         CameraLensFilter.NOSTALGIC_90S ->
             toneContrastMatrix(0.74f, 0.88f, 1.06f, 1.01f, 0.92f, 24f, 20f, 18f)
         CameraLensFilter.LIGHT_LEAK ->
@@ -410,7 +410,7 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
         CameraLensFilter.SHOWY_TEAL ->
             toneContrastMatrix(1.24f, 1.15f, 0.90f, 1.10f, 1.14f, -8f, 8f, 14f)
         CameraLensFilter.CLASSIC_NOIR_BW ->
-            toneContrastMatrix(0f, 1.34f, 1f, 1f, 1f, -6f, -6f, -6f)
+            toneContrastMatrix(0f, 1.18f, 1f, 1f, 1f, 2f, 2f, 2f)
     }
 }
 
@@ -491,7 +491,6 @@ fun LiveEffectOverlay(
             }
 
             CameraLensFilter.KOREAN_GLASS_SKIN,
-            CameraLensFilter.NATURAL_GLOW,
             CameraLensFilter.GLOSSIER -> {
                 ComposeCanvas(modifier = Modifier.fillMaxSize()) {
                     val center = if (filter == CameraLensFilter.GLOSSIER) {
@@ -501,8 +500,7 @@ fun LiveEffectOverlay(
                     }
                     val glowColor = when (filter) {
                         CameraLensFilter.KOREAN_GLASS_SKIN -> ComposeColor(0x66FFF0F6)
-                        CameraLensFilter.GLOSSIER -> ComposeColor(0x55E0F7FA)
-                        else -> ComposeColor(0x55FFE0B2)
+                        else -> ComposeColor(0x55E0F7FA)
                     }
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -516,95 +514,9 @@ fun LiveEffectOverlay(
                 }
             }
 
-            CameraLensFilter.SPARKLE_BOKEH -> {
-                ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                    val orbs = listOf(
-                        Triple(0.14f, 0.18f, 0.055f),
-                        Triple(0.86f, 0.22f, 0.07f),
-                        Triple(0.18f, 0.72f, 0.06f),
-                        Triple(0.84f, 0.66f, 0.05f),
-                        Triple(0.72f, 0.14f, 0.035f),
-                        Triple(0.24f, 0.34f, 0.032f)
-                    )
-                    orbs.forEach { (nx, ny, nr) ->
-                        val c = Offset(size.width * nx, size.height * ny)
-                        val r = size.minDimension * nr
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    ComposeColor(0x70FFF8E1),
-                                    ComposeColor(0x28FFD54F),
-                                    ComposeColor.Transparent
-                                ),
-                                center = c,
-                                radius = r
-                            ),
-                            center = c,
-                            radius = r
-                        )
-                    }
-                    val stars = listOf(
-                        Triple(0.16f, 0.24f, 16f),
-                        Triple(0.82f, 0.19f, 20f),
-                        Triple(0.20f, 0.64f, 14f),
-                        Triple(0.86f, 0.56f, 18f),
-                        Triple(0.76f, 0.34f, 12f)
-                    )
-                    stars.forEach { (nx, ny, r) ->
-                        val cx = size.width * nx
-                        val cy = size.height * ny
-                        val inner = r * 0.24f
-                        val starPath = ComposePath().apply {
-                            moveTo(cx, cy - r)
-                            lineTo(cx + inner, cy - inner)
-                            lineTo(cx + r, cy)
-                            lineTo(cx + inner, cy + inner)
-                            lineTo(cx, cy + r)
-                            lineTo(cx - inner, cy + inner)
-                            lineTo(cx - r, cy)
-                            lineTo(cx - inner, cy - inner)
-                            close()
-                        }
-                        drawPath(starPath, ComposeColor.White.copy(alpha = 0.82f))
-                    }
-                }
-            }
-
-            CameraLensFilter.LIGHT_LEAK -> {
-                ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ComposeColor(0x99FF6D00),
-                                ComposeColor(0x4DFF4081),
-                                ComposeColor.Transparent
-                            ),
-                            center = Offset(0f, size.height * 0.12f),
-                            radius = size.maxDimension * 0.58f
-                        )
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ComposeColor(0x70FFAB40),
-                                ComposeColor(0x28FF5252),
-                                ComposeColor.Transparent
-                            ),
-                            center = Offset(size.width, size.height * 0.84f),
-                            radius = size.maxDimension * 0.48f
-                        )
-                    )
-                }
-            }
-
             CameraLensFilter.VIGNETTE,
-            CameraLensFilter.NOSTALGIC_90S,
-            CameraLensFilter.CLASSIC_NOIR_BW -> {
-                val edgeAlpha = when (filter) {
-                    CameraLensFilter.VIGNETTE -> 0.72f
-                    CameraLensFilter.CLASSIC_NOIR_BW -> 0.42f
-                    else -> 0.34f
-                }
+            CameraLensFilter.NOSTALGIC_90S -> {
+                val edgeAlpha = if (filter == CameraLensFilter.VIGNETTE) 0.72f else 0.34f
                 ComposeCanvas(modifier = Modifier.fillMaxSize()) {
                     drawRect(
                         brush = Brush.radialGradient(
@@ -613,21 +525,6 @@ fun LiveEffectOverlay(
                             1.0f to ComposeColor.Black.copy(alpha = edgeAlpha),
                             center = Offset(size.width / 2f, size.height / 2f),
                             radius = size.maxDimension * 0.62f
-                        )
-                    )
-                }
-            }
-
-            CameraLensFilter.GOLDEN_SUNSET -> {
-                ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ComposeColor(0x55FFB300),
-                                ComposeColor.Transparent
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.15f),
-                            radius = size.maxDimension * 0.60f
                         )
                     )
                 }
@@ -725,15 +622,14 @@ private fun drawEffectOverlayOnCanvas(
         }
 
         CameraLensFilter.KOREAN_GLASS_SKIN,
-        CameraLensFilter.NATURAL_GLOW,
         CameraLensFilter.GLOSSIER -> {
             val cx = if (filter == CameraLensFilter.GLOSSIER) width * 0.82f else width * 0.50f
             val cy = if (filter == CameraLensFilter.GLOSSIER) height * 0.16f else height * 0.25f
             val radius = maxSide * 0.65f
-            val centerColor = when (filter) {
-                CameraLensFilter.KOREAN_GLASS_SKIN -> Color.argb(95, 255, 240, 246)
-                CameraLensFilter.GLOSSIER -> Color.argb(80, 224, 247, 250)
-                else -> Color.argb(85, 255, 224, 178)
+            val centerColor = if (filter == CameraLensFilter.KOREAN_GLASS_SKIN) {
+                Color.argb(95, 255, 240, 246)
+            } else {
+                Color.argb(80, 224, 247, 250)
             }
             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
@@ -746,101 +642,9 @@ private fun drawEffectOverlayOnCanvas(
             canvas.drawCircle(cx, cy, radius, glowPaint)
         }
 
-        CameraLensFilter.SPARKLE_BOKEH -> {
-            val orbs = listOf(
-                Triple(0.14f, 0.18f, 0.055f),
-                Triple(0.86f, 0.22f, 0.07f),
-                Triple(0.18f, 0.72f, 0.06f),
-                Triple(0.84f, 0.66f, 0.05f),
-                Triple(0.72f, 0.14f, 0.035f),
-                Triple(0.24f, 0.34f, 0.032f)
-            )
-            orbs.forEach { (nx, ny, nr) ->
-                val cx = width * nx
-                val cy = height * ny
-                val r = shortSide * nr
-                val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(
-                        cx, cy, r,
-                        intArrayOf(
-                            Color.argb(115, 255, 248, 225),
-                            Color.argb(45, 255, 213, 79),
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0f, 0.6f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
-                canvas.drawCircle(cx, cy, r, orbPaint)
-            }
-            val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(215, 255, 255, 255)
-                style = Paint.Style.FILL
-            }
-            val stars = listOf(
-                Triple(0.16f, 0.24f, 0.022f),
-                Triple(0.82f, 0.19f, 0.028f),
-                Triple(0.20f, 0.64f, 0.019f),
-                Triple(0.86f, 0.56f, 0.024f),
-                Triple(0.76f, 0.34f, 0.017f)
-            )
-            stars.forEach { (nx, ny, nr) ->
-                val cx = width * nx
-                val cy = height * ny
-                val r = shortSide * nr
-                val inner = r * 0.24f
-                val path = Path().apply {
-                    moveTo(cx, cy - r)
-                    lineTo(cx + inner, cy - inner)
-                    lineTo(cx + r, cy)
-                    lineTo(cx + inner, cy + inner)
-                    lineTo(cx, cy + r)
-                    lineTo(cx - inner, cy + inner)
-                    lineTo(cx - r, cy)
-                    lineTo(cx - inner, cy - inner)
-                    close()
-                }
-                canvas.drawPath(path, starPaint)
-            }
-        }
-
-        CameraLensFilter.LIGHT_LEAK -> {
-            val leak1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    0f, height * 0.12f, maxSide * 0.58f,
-                    intArrayOf(
-                        Color.argb(150, 255, 109, 0),
-                        Color.argb(75, 255, 64, 129),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            val leak2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    width, height * 0.84f, maxSide * 0.48f,
-                    intArrayOf(
-                        Color.argb(115, 255, 171, 64),
-                        Color.argb(40, 255, 82, 82),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawRect(0f, 0f, width, height, leak1)
-            canvas.drawRect(0f, 0f, width, height, leak2)
-        }
-
         CameraLensFilter.VIGNETTE,
-        CameraLensFilter.NOSTALGIC_90S,
-        CameraLensFilter.CLASSIC_NOIR_BW -> {
-            val edgeAlpha = when (filter) {
-                CameraLensFilter.VIGNETTE -> 185
-                CameraLensFilter.CLASSIC_NOIR_BW -> 110
-                else -> 88
-            }
+        CameraLensFilter.NOSTALGIC_90S -> {
+            val edgeAlpha = if (filter == CameraLensFilter.VIGNETTE) 185 else 88
             val vigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
                     width / 2f, height / 2f, maxSide * 0.62f,
@@ -854,18 +658,6 @@ private fun drawEffectOverlayOnCanvas(
                 )
             }
             canvas.drawRect(0f, 0f, width, height, vigPaint)
-        }
-
-        CameraLensFilter.GOLDEN_SUNSET -> {
-            val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    width * 0.85f, height * 0.15f, maxSide * 0.60f,
-                    intArrayOf(Color.argb(85, 255, 179, 0), Color.TRANSPARENT),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawRect(0f, 0f, width, height, sunPaint)
         }
 
         else -> Unit
