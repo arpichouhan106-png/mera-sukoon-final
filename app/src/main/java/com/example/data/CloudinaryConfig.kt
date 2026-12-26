@@ -21,45 +21,19 @@ import java.util.concurrent.TimeUnit
  * Cloud Name aur Unsigned Upload Preset yahan set karein.
  */
 object CloudinaryConfig {
-    const val CLOUD_NAME: String = "vrfonhssm"
-    const val UNSIGNED_UPLOAD_PRESET: String = "merasukoon_reels"
+    const val CLOUD_NAME: String = com.example.MediaUploadConfig.CLOUD_NAME
+    const val UNSIGNED_UPLOAD_PRESET: String = com.example.MediaUploadConfig.UPLOAD_PRESET
 
     private const val PREFS_NAME = "mera_sukoon_cloudinary_prefs"
     private const val KEY_CLOUD_NAME = "cloud_name_override"
     private const val KEY_UPLOAD_PRESET = "upload_preset_override"
 
-    fun resolveCloudName(context: Context): String {
-        val override = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_CLOUD_NAME, null)
-            ?.trim()
-            .orEmpty()
-        return if (override.isNotBlank() && !override.startsWith("your_", ignoreCase = true)) {
-            override
-        } else {
-            CLOUD_NAME
-        }
-    }
+    fun resolveCloudName(@Suppress("UNUSED_PARAMETER") context: Context): String = CLOUD_NAME
 
-    fun resolveUploadPreset(context: Context): String {
-        val override = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_UPLOAD_PRESET, null)
-            ?.trim()
-            .orEmpty()
-        return if (override.isNotBlank() && !override.startsWith("your_", ignoreCase = true)) {
-            override
-        } else {
-            UNSIGNED_UPLOAD_PRESET
-        }
-    }
+    fun resolveUploadPreset(@Suppress("UNUSED_PARAMETER") context: Context): String = UNSIGNED_UPLOAD_PRESET
 
-    fun isConfigured(context: Context): Boolean {
-        val name = resolveCloudName(context)
-        val preset = resolveUploadPreset(context)
-        return name.isNotBlank() &&
-            !name.startsWith("your_", ignoreCase = true) &&
-            preset.isNotBlank() &&
-            !preset.startsWith("your_", ignoreCase = true)
-    }
+    fun isConfigured(@Suppress("UNUSED_PARAMETER") context: Context): Boolean =
+        CLOUD_NAME.isNotBlank() && UNSIGNED_UPLOAD_PRESET.isNotBlank()
 
     fun saveRuntimeOverride(context: Context, cloudName: String, uploadPreset: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -89,20 +63,7 @@ object CloudinaryVideoUploader {
         videoUri: Uri,
         @Suppress("UNUSED_PARAMETER") highQualityUpload: Boolean = false
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
-        val cloudName = CloudinaryConfig.resolveCloudName(context)
-        val uploadPreset = CloudinaryConfig.resolveUploadPreset(context)
-        if (cloudName.isBlank() || cloudName.startsWith("your_", ignoreCase = true) ||
-            uploadPreset.isBlank() || uploadPreset.startsWith("your_", ignoreCase = true)
-        ) {
-            return@withContext Result.failure(
-                IllegalStateException(
-                    "Cloudinary configure nahi hai. Kripya CloudinaryConfig mein Cloud Name aur Unsigned Upload Preset set karein."
-                )
-            )
-        }
-
-        val tempDir = File(context.cacheDir, "cloudinary_uploads").apply { mkdirs() }
-        val tempFile = File(tempDir, "reel_${System.currentTimeMillis()}.mp4")
+        val tempFile = File(context.cacheDir, "reel_${System.currentTimeMillis()}.mp4")
         try {
             val copied = context.contentResolver.openInputStream(videoUri)?.use { input ->
                 FileOutputStream(tempFile).use { output ->
@@ -118,11 +79,11 @@ object CloudinaryVideoUploader {
             val mediaType = (context.contentResolver.getType(videoUri) ?: "video/mp4").toMediaType()
             val bodyBuilder = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
-                .addFormDataPart("upload_preset", uploadPreset)
+                .addFormDataPart("upload_preset", CloudinaryConfig.UNSIGNED_UPLOAD_PRESET)
                 .addFormDataPart("file", tempFile.name, tempFile.asRequestBody(mediaType))
 
             val request = Request.Builder()
-                .url("https://api.cloudinary.com/v1_1/$cloudName/video/upload")
+                .url("https://api.cloudinary.com/v1_1/${CloudinaryConfig.CLOUD_NAME}/video/upload")
                 .post(bodyBuilder.build())
                 .build()
 
@@ -132,13 +93,17 @@ object CloudinaryVideoUploader {
                     val cloudErr = runCatching {
                         JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
-                    val msg = cloudErr.ifBlank { "Cloudinary upload failed (HTTP ${response.code})." }
+                    val msg = if (cloudErr.isNotBlank()) {
+                        "HTTP ${response.code}: $cloudErr"
+                    } else {
+                        "HTTP ${response.code}: ${rawBody.ifBlank { response.message.ifBlank { "Cloudinary upload failed" } }}"
+                    }
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 val json = JSONObject(rawBody)
                 val secureUrl = json.optString("secure_url").trim()
                 if (!secureUrl.startsWith("https://", ignoreCase = true)) {
-                    return@withContext Result.failure(IllegalStateException("Cloudinary se valid HTTPS video URL nahi mila."))
+                    return@withContext Result.failure(IllegalStateException("Cloudinary se valid HTTPS secure_url nahi mila."))
                 }
                 val explicitThumb = json.optString("thumbnail_url").trim()
                 val derivedThumb = if (explicitThumb.startsWith("https://", ignoreCase = true)) {

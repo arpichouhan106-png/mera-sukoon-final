@@ -636,17 +636,25 @@ fun ProCameraPublishReelSheet(
                     }
                 }
 
-                if (submitError != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            if (!submitError.isNullOrBlank()) {
+                Surface(
+                    color = Color(0xFFB71C1C).copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
                     Text(
                         text = submitError.orEmpty(),
                         color = Color(0xFFFF8A80),
                         fontSize = 12.sp,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
-
-                Spacer(modifier = Modifier.height(6.dp))
             }
 
             // Bottom Pinned Action Bar: Save draft | Share

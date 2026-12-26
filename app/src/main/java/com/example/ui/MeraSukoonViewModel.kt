@@ -58,6 +58,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
@@ -1319,6 +1320,11 @@ class MeraSukoonViewModel(
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null) {
                     Log.w(TAG, "Incoming call listener error: ${error.message}")
+                    val errText = error.localizedMessage ?: error.message
+                    if (!errText.isNullOrBlank()) {
+                        _callErrorMessage.value = errText
+                        _statusBannerMessage.value = errText
+                    }
                     return@addSnapshotListener
                 }
                 val activeId = _activeCallSession.value?.id
@@ -1328,12 +1334,17 @@ class MeraSukoonViewModel(
                         doc.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             ?.copy(id = doc.id)
                     }.getOrNull()
-                }.filter {
-                    it.id.isNotBlank() &&
-                        it.id != activeId &&
-                        it.callerId != currentUserId &&
-                        it.createdAtMs >= cutoffMs
-                }.sortedByDescending { it.createdAtMs }
+                }.filter { session ->
+                    val tsMs = session.createdAtMs.takeIf { it > 0L }
+                        ?: session.createdAt?.toDate()?.time
+                        ?: System.currentTimeMillis()
+                    session.id.isNotBlank() &&
+                        session.id != activeId &&
+                        session.callerId != currentUserId &&
+                        tsMs >= cutoffMs
+                }.sortedByDescending {
+                    it.createdAtMs.takeIf { ms -> ms > 0L } ?: it.createdAt?.toDate()?.time ?: 0L
+                }
                 _incomingCallSession.value = calls.firstOrNull()
             }
     }
@@ -3925,13 +3936,32 @@ class MeraSukoonViewModel(
     private val _incomingCallSession = MutableStateFlow<CallSession?>(null)
     val incomingCallSession: StateFlow<CallSession?> = _incomingCallSession.asStateFlow()
 
+    private val _callErrorMessage = MutableStateFlow<String?>(null)
+    val callErrorMessage: StateFlow<String?> = _callErrorMessage.asStateFlow()
+
+    fun clearCallError() {
+        _callErrorMessage.value = null
+    }
+
+    fun reportCallError(message: String) {
+        val text = message.trim().ifBlank { "Call error occurred." }
+        _callErrorMessage.value = text
+        _statusBannerMessage.value = text
+    }
+
     private fun observeActiveCallSession(callId: String) {
         runCatching { activeCallListener?.remove() }
         activeCallListener = null
         val firestore = firestoreForMedia() ?: return
         activeCallListener = firestore.collection("call_sessions").document(callId)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
-                if (error != null || snap == null) return@addSnapshotListener
+                if (error != null) {
+                    val errText = error.localizedMessage ?: "Call session listener error."
+                    _callErrorMessage.value = errText
+                    _statusBannerMessage.value = errText
+                    return@addSnapshotListener
+                }
+                if (snap == null) return@addSnapshotListener
                 if (!snap.exists()) {
                     _activeCallSession.value = null
                     runCatching { activeCallListener?.remove() }
@@ -3957,34 +3987,67 @@ class MeraSukoonViewModel(
 
     fun startCall(chatId: String, receiverId: String, receiverName: String, receiverAvatarIndex: Long, callType: String) {
         if (isGuestMode) {
-            _statusBannerMessage.value = "Call karne ke liye Google account se sign in karein."
+            val msg = "Call karne ke liye Google account se sign in karein."
+            _statusBannerMessage.value = msg
+            _callErrorMessage.value = msg
             return
         }
+        val firestore = firestoreForMedia()
+        if (firestore == null) {
+            val msg = "Firestore unavailable — call start nahi ho saki."
+            _statusBannerMessage.value = msg
+            _callErrorMessage.value = msg
+            return
+        }
+        val callId = UUID.randomUUID().toString()
+        val profile = (myPublicProfile.value as? UiState.Success)?.data
+        val nowMs = System.currentTimeMillis()
+        val callerName = profile?.publicDisplayName()?.ifBlank { "Dost" } ?: "Dost"
+        val callerAvatarIndex = profile?.avatarIndex ?: 0L
+        val session = CallSession(
+            id = callId,
+            chatId = chatId,
+            callerId = currentUserId,
+            callerName = callerName,
+            callerAvatarIndex = callerAvatarIndex,
+            receiverId = receiverId,
+            receiverName = receiverName,
+            receiverAvatarIndex = receiverAvatarIndex,
+            type = callType,
+            callType = callType,
+            status = "ringing",
+            createdAtMs = nowMs,
+            updatedAtMs = nowMs
+        )
+        _callErrorMessage.value = null
+        _activeCallSession.value = session
+        observeActiveCallSession(callId)
         viewModelScope.launch {
-            val firestore = firestoreForMedia() ?: return@launch
-            val callId = UUID.randomUUID().toString()
-            val profile = (myPublicProfile.value as? UiState.Success)?.data
-            val nowMs = System.currentTimeMillis()
-            val session = CallSession(
-                id = callId,
-                chatId = chatId,
-                callerId = currentUserId,
-                callerName = profile?.publicDisplayName() ?: "Dost",
-                callerAvatarIndex = profile?.avatarIndex ?: 0L,
-                receiverId = receiverId,
-                receiverName = receiverName,
-                receiverAvatarIndex = receiverAvatarIndex,
-                callType = callType,
-                status = "ringing",
-                createdAtMs = nowMs,
-                updatedAtMs = nowMs
+            val payload = hashMapOf<String, Any>(
+                "id" to callId,
+                "chatId" to chatId,
+                "callerId" to currentUserId,
+                "callerName" to callerName,
+                "callerAvatarIndex" to callerAvatarIndex,
+                "receiverId" to receiverId,
+                "receiverName" to receiverName,
+                "receiverAvatarIndex" to receiverAvatarIndex,
+                "type" to callType,
+                "callType" to callType,
+                "status" to "ringing",
+                "createdAtMs" to nowMs,
+                "updatedAtMs" to nowMs,
+                "createdAt" to FieldValue.serverTimestamp()
             )
             runCatching {
-                firestore.collection("call_sessions").document(callId).set(session).await()
-                _activeCallSession.value = session
-                observeActiveCallSession(callId)
+                firestore.collection("call_sessions").document(callId).set(payload).await()
             }.onFailure { err ->
-                _statusBannerMessage.value = err.localizedMessage ?: "Call start nahi ho saki."
+                runCatching { activeCallListener?.remove() }
+                activeCallListener = null
+                _activeCallSession.value = null
+                val errText = err.localizedMessage ?: err.message ?: "Call start nahi ho saki."
+                _statusBannerMessage.value = errText
+                _callErrorMessage.value = errText
             }
         }
     }
@@ -3995,7 +4058,12 @@ class MeraSukoonViewModel(
         _activeCallSession.value = accepted
         observeActiveCallSession(session.id)
         viewModelScope.launch {
-            val firestore = firestoreForMedia() ?: return@launch
+            val firestore = firestoreForMedia() ?: run {
+                val msg = "Firestore unavailable — call accept nahi ho saki."
+                _statusBannerMessage.value = msg
+                _callErrorMessage.value = msg
+                return@launch
+            }
             runCatching {
                 firestore.collection("call_sessions").document(session.id)
                     .update(
@@ -4005,6 +4073,10 @@ class MeraSukoonViewModel(
                         )
                     )
                     .await()
+            }.onFailure { err ->
+                val errText = err.localizedMessage ?: err.message ?: "Call accept nahi ho saki."
+                _statusBannerMessage.value = errText
+                _callErrorMessage.value = errText
             }
         }
     }
@@ -4023,6 +4095,10 @@ class MeraSukoonViewModel(
                         )
                     )
                     .await()
+            }.onFailure { err ->
+                val errText = err.localizedMessage ?: err.message ?: "Call decline update failed."
+                _statusBannerMessage.value = errText
+                _callErrorMessage.value = errText
             }
         }
     }
@@ -4043,6 +4119,10 @@ class MeraSukoonViewModel(
                         )
                     )
                     .await()
+            }.onFailure { err ->
+                val errText = err.localizedMessage ?: err.message ?: "Call end update failed."
+                _statusBannerMessage.value = errText
+                _callErrorMessage.value = errText
             }
         }
     }

@@ -807,6 +807,7 @@ private fun AuthenticatedApp(
 
     val incomingCallSession by viewModel.incomingCallSession.collectAsStateWithLifecycle()
     val activeCallSession by viewModel.activeCallSession.collectAsStateWithLifecycle()
+    val callErrorMessage by viewModel.callErrorMessage.collectAsStateWithLifecycle()
 
     NavHost(navController = navController, startDestination = initialDestination) {
         composable("language_selection") {
@@ -1552,9 +1553,25 @@ private fun AuthenticatedApp(
                 firestore = firestore,
                 onEndCall = { remoteTriggered ->
                     viewModel.endCall(active.id, remoteTriggered = remoteTriggered)
+                },
+                onSignalingError = { errMsg ->
+                    viewModel.reportCallError(errMsg)
                 }
             )
         }
+    }
+
+    callErrorMessage?.let { errMsg ->
+        AlertDialog(
+            onDismissRequest = { viewModel.clearCallError() },
+            title = { Text("Call Error", fontWeight = FontWeight.Bold) },
+            text = { Text(errMsg) },
+            confirmButton = {
+                Button(onClick = { viewModel.clearCallError() }) {
+                    Text("OK")
+                }
+            }
+        )
     }
 }
 

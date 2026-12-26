@@ -53,7 +53,8 @@ class WebRtcCallManager(
     private val callId: String,
     private val isCaller: Boolean,
     private val isVideoCall: Boolean,
-    private val onRemoteEnded: () -> Unit
+    private val onRemoteEnded: () -> Unit,
+    private val onSignalingError: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -264,6 +265,9 @@ class WebRtcCallManager(
                     .add(payload)
                     .addOnFailureListener { err ->
                         Log.w(TAG, "Failed to push ICE candidate: ${err.message}")
+                        mainHandler.post {
+                            onSignalingError(err.localizedMessage ?: "ICE candidate upload failed.")
+                        }
                     }
             }
 
@@ -332,7 +336,13 @@ class WebRtcCallManager(
     private fun startFirestoreSignaling() {
         val docRef = firestore.collection("call_sessions").document(callId)
         sessionListener = docRef.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
-            if (error != null || isDisposed.get()) return@addSnapshotListener
+            if (error != null) {
+                mainHandler.post {
+                    onSignalingError(error.localizedMessage ?: "Call session listener error.")
+                }
+                return@addSnapshotListener
+            }
+            if (isDisposed.get()) return@addSnapshotListener
             if (snap == null || !snap.exists()) {
                 handleRemoteCallEnded()
                 return@addSnapshotListener
@@ -377,7 +387,13 @@ class WebRtcCallManager(
         val remoteCandidatesCol = if (isCaller) "calleeCandidates" else "callerCandidates"
         remoteIceListener = docRef.collection(remoteCandidatesCol)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
-                if (error != null || snap == null || isDisposed.get()) return@addSnapshotListener
+                if (error != null) {
+                    mainHandler.post {
+                        onSignalingError(error.localizedMessage ?: "Call ICE listener error.")
+                    }
+                    return@addSnapshotListener
+                }
+                if (snap == null || isDisposed.get()) return@addSnapshotListener
                 snap.documentChanges.forEach { change ->
                     if (change.type == DocumentChange.Type.ADDED) {
                         val doc = change.document
@@ -433,6 +449,9 @@ class WebRtcCallManager(
                             )
                             .addOnFailureListener { err ->
                                 Log.w(TAG, "Failed to write offer SDP: ${err.message}")
+                                mainHandler.post {
+                                    onSignalingError(err.localizedMessage ?: "Call offer write failed.")
+                                }
                             }
                     }
                     override fun onCreateFailure(err: String?) = Unit
@@ -496,6 +515,9 @@ class WebRtcCallManager(
                             )
                             .addOnFailureListener { err ->
                                 Log.w(TAG, "Failed to write answer SDP: ${err.message}")
+                                mainHandler.post {
+                                    onSignalingError(err.localizedMessage ?: "Call answer write failed.")
+                                }
                             }
                     }
                     override fun onCreateFailure(err: String?) = Unit

@@ -83,7 +83,7 @@ fun IncomingCallDialog(
     onPermissionDenied: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val isVideoCall = callSession.callType == "video"
+    val isVideoCall = callSession.effectiveCallType() == "video"
     val requiredPermissions = remember(isVideoCall) {
         if (isVideoCall) {
             arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
@@ -294,11 +294,12 @@ fun LiveCallScreenDialog(
     callSession: CallSession,
     currentUserId: String,
     firestore: FirebaseFirestore,
-    onEndCall: (remoteTriggered: Boolean) -> Unit
+    onEndCall: (remoteTriggered: Boolean) -> Unit,
+    onSignalingError: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isCaller = callSession.callerId == currentUserId
-    val isVideoCall = callSession.callType == "video"
+    val isVideoCall = callSession.effectiveCallType() == "video"
     val peerName = if (isCaller) {
         callSession.receiverName.ifBlank { "Dost" }
     } else {
@@ -313,7 +314,8 @@ fun LiveCallScreenDialog(
             callId = callSession.id,
             isCaller = isCaller,
             isVideoCall = isVideoCall,
-            onRemoteEnded = { onEndCall(true) }
+            onRemoteEnded = { onEndCall(true) },
+            onSignalingError = onSignalingError
         )
     }
 
@@ -340,13 +342,19 @@ fun LiveCallScreenDialog(
         }
     }
 
-    val statusText = remember(connectionState, statusMessage, connectedSeconds) {
-        if (connectionState == CallConnectionUiState.CONNECTED && connectedSeconds > 0L) {
-            val mins = connectedSeconds / 60L
-            val secs = connectedSeconds % 60L
-            String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
-        } else {
-            statusMessage
+    val isOutgoingRinging = isCaller &&
+        callSession.status == "ringing" &&
+        connectionState == CallConnectionUiState.RINGING
+
+    val statusText = remember(connectionState, statusMessage, connectedSeconds, isOutgoingRinging, peerName) {
+        when {
+            connectionState == CallConnectionUiState.CONNECTED && connectedSeconds > 0L -> {
+                val mins = connectedSeconds / 60L
+                val secs = connectedSeconds % 60L
+                String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+            }
+            isOutgoingRinging -> "Calling $peerName..."
+            else -> statusMessage
         }
     }
 
@@ -536,19 +544,32 @@ fun LiveCallScreenDialog(
                         }
                     }
 
-                    IconButton(
-                        onClick = { onEndCall(false) },
-                        modifier = Modifier
-                            .size(62.dp)
-                            .background(Color(0xFFE53935), CircleShape)
-                            .testTag("end_call_button")
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CallEnd,
-                            contentDescription = "End Call",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        IconButton(
+                            onClick = { onEndCall(false) },
+                            modifier = Modifier
+                                .size(62.dp)
+                                .background(Color(0xFFE53935), CircleShape)
+                                .testTag("end_call_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CallEnd,
+                                contentDescription = if (isOutgoingRinging) "Cancel Call" else "End Call",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        if (isOutgoingRinging) {
+                            Text(
+                                text = "Cancel",
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }

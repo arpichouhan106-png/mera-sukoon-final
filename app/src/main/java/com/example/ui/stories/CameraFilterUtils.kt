@@ -140,8 +140,8 @@ enum class CameraLensFilter(
         fullTitle = "4K Ultra Clarity",
         swatchStartColor = 0xFF2DD4BFL,
         swatchEndColor = 0xFF0F766EL,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFF38BDF8L,
+        previewOverlayAlpha = 0.10f
     ),
     KOREAN_GLASS_SKIN(
         id = "korean_glass_skin",
@@ -162,8 +162,8 @@ enum class CameraLensFilter(
         fullTitle = "Natural Glow",
         swatchStartColor = 0xFFFED7AAL,
         swatchEndColor = 0xFFFB923CL,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFFFFB74DL,
+        previewOverlayAlpha = 0.16f
     ),
     SOFT_BLUSH(
         id = "soft_blush",
@@ -173,8 +173,8 @@ enum class CameraLensFilter(
         fullTitle = "Soft Blush",
         swatchStartColor = 0xFFFBCFE8L,
         swatchEndColor = 0xFFEC4899L,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFFF472B6L,
+        previewOverlayAlpha = 0.18f
     ),
     PEACH_CREAM(
         id = "peach_cream",
@@ -228,8 +228,8 @@ enum class CameraLensFilter(
         fullTitle = "Vintage Warm",
         swatchStartColor = 0xFFE7E5E4L,
         swatchEndColor = 0xFFA16207L,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFFB4783CL,
+        previewOverlayAlpha = 0.22f
     ),
     NOSTALGIC_90S(
         id = "90sthetic",
@@ -283,8 +283,8 @@ enum class CameraLensFilter(
         fullTitle = "Showy Teal",
         swatchStartColor = 0xFF14B8A6L,
         swatchEndColor = 0xFF0E7490L,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFF2DD4BFL,
+        previewOverlayAlpha = 0.16f
     ),
     CLASSIC_NOIR_BW(
         id = "classic_noir_bw",
@@ -294,8 +294,8 @@ enum class CameraLensFilter(
         fullTitle = "Classic Noir B&W",
         swatchStartColor = 0xFF94A3B8L,
         swatchEndColor = 0xFF09090BL,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFF1E293BL,
+        previewOverlayAlpha = 0.24f
     );
 
     companion object {

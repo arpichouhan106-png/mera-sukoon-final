@@ -680,6 +680,7 @@ data class CallSession(
     val receiverId: String = "",
     val receiverName: String = "",
     val receiverAvatarIndex: Long = 0L,
+    val type: String = "",
     val callType: String = "audio", // "audio" or "video"
     val status: String = "ringing", // "ringing", "accepted", "rejected", "ended"
     val offerSdp: String = "",
@@ -689,7 +690,9 @@ data class CallSession(
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun effectiveCallType(): String = callType.ifBlank { type }.ifBlank { "audio" }
+}
 
 val PUBLIC_CHAT_ROOMS = listOf(
     ChatRoomInfo(

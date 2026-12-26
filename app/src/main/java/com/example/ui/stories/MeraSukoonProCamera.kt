@@ -9,6 +9,11 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.drawable.ColorDrawable
+import android.hardware.camera2.CameraCharacteristics
+import android.media.CamcorderProfile
+import android.media.MediaCodec
+import android.media.MediaCodecList
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.view.TextureView
@@ -19,7 +24,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -235,32 +243,35 @@ fun MeraSukoonProCamera(
 }
 
 internal fun applyFilterToPreviewView(previewView: PreviewView, filter: CameraLensFilter) {
+    previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
     val texture = (0 until previewView.childCount)
         .map { previewView.getChildAt(it) }
         .firstOrNull { it is TextureView } as? TextureView
-    if (texture != null) {
+
+    if (filter == CameraLensFilter.ORIGINAL) {
+        previewView.setLayerType(View.LAYER_TYPE_NONE, null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             previewView.setRenderEffect(null)
-        } else {
-            previewView.setLayerType(View.LAYER_TYPE_NONE, null)
+            texture?.setRenderEffect(null)
         }
-        applyFilterToTextureView(texture, filter)
-        previewView.invalidate()
+        texture?.setLayerPaint(null)
     } else {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val effect = if (filter == CameraLensFilter.ORIGINAL) null
-            else AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(buildAndroidColorMatrix(filter)))
-            previewView.setRenderEffect(effect)
-        } else if (filter == CameraLensFilter.ORIGINAL) {
-            previewView.setLayerType(View.LAYER_TYPE_NONE, null)
-        } else {
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(buildAndroidColorMatrix(filter))
-            }
-            previewView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        val filterPaint = Paint().apply {
+            colorFilter = ColorMatrixColorFilter(buildAndroidColorMatrix(filter))
         }
-        previewView.invalidate()
+        previewView.setLayerType(View.LAYER_TYPE_HARDWARE, filterPaint)
+        if (texture != null) {
+            applyFilterToTextureView(texture, filter)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            previewView.setRenderEffect(
+                AndroidRenderEffect.createColorFilterEffect(
+                    ColorMatrixColorFilter(buildAndroidColorMatrix(filter))
+                )
+            )
+        }
     }
+    texture?.invalidate()
+    previewView.invalidate()
 }
 
 internal fun applyFilterToTextureView(textureView: TextureView, filter: CameraLensFilter) {
@@ -282,6 +293,67 @@ internal fun applyFilterToTextureView(textureView: TextureView, filter: CameraLe
         }
     }
     textureView.invalidate()
+}
+
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+private fun hasSupportedVideoEncoderProfiles(cameraInfo: CameraInfo): Boolean {
+    return runCatching {
+        val camera2Info = Camera2CameraInfo.from(cameraInfo)
+        val cameraIdStr = camera2Info.cameraId
+        val camIdInt = cameraIdStr.toIntOrNull() ?: return@runCatching false
+
+        val streamMap = camera2Info.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val recorderSizes = streamMap?.getOutputSizes(MediaRecorder::class.java)
+            ?: streamMap?.getOutputSizes(MediaCodec::class.java)
+
+        val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { it.isEncoder }
+
+        fun isCodecSupported(mime: String, width: Int, height: Int): Boolean {
+            if (width <= 0 || height <= 0) return false
+            if (recorderSizes != null && recorderSizes.none { it.width == width && it.height == height }) {
+                return false
+            }
+            if (mime.isBlank()) return true
+            return codecInfos.any { info ->
+                info.supportedTypes.any { it.equals(mime, ignoreCase = true) } && runCatching {
+                    val caps = info.getCapabilitiesForType(mime).videoCapabilities
+                    caps != null && (caps.isSizeSupported(width, height) || caps.isSizeSupported(height, width))
+                }.getOrDefault(false)
+            }
+        }
+
+        val cameraXQualities = intArrayOf(
+            CamcorderProfile.QUALITY_2160P,
+            CamcorderProfile.QUALITY_1080P,
+            CamcorderProfile.QUALITY_720P,
+            CamcorderProfile.QUALITY_480P
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            cameraXQualities.any { q ->
+                if (!CamcorderProfile.hasProfile(camIdInt, q)) return@any false
+                val profiles = CamcorderProfile.getAll(cameraIdStr, q) ?: return@any false
+                profiles.videoProfiles.any { vp ->
+                    isCodecSupported(vp.mediaType, vp.width, vp.height)
+                }
+            }
+        } else {
+            cameraXQualities.any { q ->
+                if (!CamcorderProfile.hasProfile(camIdInt, q)) return@any false
+                @Suppress("DEPRECATION")
+                val profile = CamcorderProfile.get(camIdInt, q) ?: return@any false
+                val mime = when (profile.videoCodec) {
+                    MediaRecorder.VideoEncoder.H264 -> "video/avc"
+                    MediaRecorder.VideoEncoder.HEVC -> "video/hevc"
+                    MediaRecorder.VideoEncoder.VP8 -> "video/x-vnd.on2.vp8"
+                    MediaRecorder.VideoEncoder.MPEG_4_SP -> "video/mp4v-es"
+                    else -> ""
+                }
+                isCodecSupported(mime, profile.videoFrameWidth, profile.videoFrameHeight)
+            }
+        }
+    }.getOrDefault(false)
 }
 
 @Composable
@@ -736,28 +808,44 @@ private fun MeraSukoonProCameraContent(
                         .setFlashMode(flashMode)
                         .build()
 
-                    val recorder = Recorder.Builder()
-                        .setQualitySelector(
-                            QualitySelector.from(
-                                Quality.HD,
-                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                    val cameraInfo = runCatching { cameraProvider.getCameraInfo(selector) }.getOrNull()
+                    val supportsVideoRecording = cameraInfo != null && hasSupportedVideoEncoderProfiles(cameraInfo)
+                    val vidCapture = if (supportsVideoRecording) {
+                        val recorder = Recorder.Builder()
+                            .setQualitySelector(
+                                QualitySelector.from(
+                                    Quality.HD,
+                                    FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                                )
                             )
-                        )
-                        .build()
-                    val vidCapture = VideoCapture.withOutput(recorder)
+                            .build()
+                        VideoCapture.withOutput(recorder)
+                    } else {
+                        null
+                    }
 
                     cameraProvider.unbindAll()
-                    try {
-                        cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            selector,
-                            preview,
-                            imgCapture,
-                            vidCapture
-                        )
-                        videoCaptureState.value = vidCapture
-                    } catch (_: Exception) {
-                        cameraProvider.unbindAll()
+                    if (vidCapture != null) {
+                        try {
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                imgCapture,
+                                vidCapture
+                            )
+                            videoCaptureState.value = vidCapture
+                        } catch (_: Exception) {
+                            cameraProvider.unbindAll()
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                imgCapture
+                            )
+                            videoCaptureState.value = null
+                        }
+                    } else {
                         cameraProvider.bindToLifecycle(
                             lifecycleOwner,
                             selector,
@@ -936,6 +1024,16 @@ private fun MeraSukoonProCameraContent(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                if (selectedFilter.previewOverlayAlpha > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Color(selectedFilter.previewOverlayColor)
+                                    .copy(alpha = selectedFilter.previewOverlayAlpha)
+                            )
+                    )
+                }
             } else {
                 Column(
                     modifier = Modifier
@@ -1318,6 +1416,16 @@ private fun MeraSukoonProCameraContent(
                                                 contentScale = ContentScale.Crop,
                                                 colorFilter = cf,
                                                 modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        if (lens.previewOverlayAlpha > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Color(lens.previewOverlayColor)
+                                                            .copy(alpha = lens.previewOverlayAlpha)
+                                                    )
                                             )
                                         }
                                     }
