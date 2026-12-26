@@ -8,9 +8,11 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -252,14 +254,15 @@ class WebRtcCallManager(
 
             override fun onIceCandidate(candidate: IceCandidate?) {
                 if (candidate == null || isDisposed.get()) return
-                val subCollection = if (isCaller) "callerCandidates" else "calleeCandidates"
+                val subCollection = if (isCaller) "offerCandidates" else "answerCandidates"
                 val payload = mapOf(
                     "sdpMid" to (candidate.sdpMid ?: ""),
                     "sdpMLineIndex" to candidate.sdpMLineIndex,
+                    "candidate" to candidate.sdp,
                     "sdp" to candidate.sdp,
                     "createdAtMs" to System.currentTimeMillis()
                 )
-                firestore.collection("call_sessions")
+                firestore.collection("calls")
                     .document(callId)
                     .collection(subCollection)
                     .add(payload)
@@ -333,8 +336,17 @@ class WebRtcCallManager(
         }
     }
 
+    private fun extractSdpPair(snap: DocumentSnapshot, fieldName: String, legacySdpField: String, legacyTypeField: String, defaultType: String): Pair<String, String> {
+        val nested = snap.get(fieldName) as? Map<*, *>
+        val nestedSdp = (nested?.get("sdp") as? String).orEmpty()
+        val nestedType = (nested?.get("type") as? String).orEmpty()
+        val sdp = nestedSdp.ifBlank { snap.getString(legacySdpField).orEmpty() }
+        val type = nestedType.ifBlank { snap.getString(legacyTypeField).orEmpty() }.ifBlank { defaultType }
+        return type to sdp
+    }
+
     private fun startFirestoreSignaling() {
-        val docRef = firestore.collection("call_sessions").document(callId)
+        val docRef = firestore.collection("calls").document(callId)
         sessionListener = docRef.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
             if (error != null) {
                 mainHandler.post {
@@ -355,8 +367,13 @@ class WebRtcCallManager(
             }
 
             if (isCaller) {
-                val answerSdp = snap.getString("answerSdp").orEmpty()
-                val answerType = snap.getString("answerType").orEmpty().ifBlank { "answer" }
+                val (answerType, answerSdp) = extractSdpPair(
+                    snap = snap,
+                    fieldName = "answer",
+                    legacySdpField = "answerSdp",
+                    legacyTypeField = "answerType",
+                    defaultType = "answer"
+                )
                 if (!hasHandledOfferOrAnswer && answerSdp.isNotBlank()) {
                     hasHandledOfferOrAnswer = true
                     _connectionState.value = CallConnectionUiState.CONNECTING
@@ -365,13 +382,18 @@ class WebRtcCallManager(
                         sdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(answerType), answerSdp),
                         shouldCreateAnswer = false
                     )
-                } else if (status == "accepted" && _connectionState.value == CallConnectionUiState.RINGING) {
+                } else if ((status == "connected" || status == "accepted") && _connectionState.value == CallConnectionUiState.RINGING) {
                     _connectionState.value = CallConnectionUiState.CONNECTING
                     _statusMessage.value = "Connecting..."
                 }
             } else {
-                val offerSdp = snap.getString("offerSdp").orEmpty()
-                val offerType = snap.getString("offerType").orEmpty().ifBlank { "offer" }
+                val (offerType, offerSdp) = extractSdpPair(
+                    snap = snap,
+                    fieldName = "offer",
+                    legacySdpField = "offerSdp",
+                    legacyTypeField = "offerType",
+                    defaultType = "offer"
+                )
                 if (!hasHandledOfferOrAnswer && offerSdp.isNotBlank()) {
                     hasHandledOfferOrAnswer = true
                     _connectionState.value = CallConnectionUiState.CONNECTING
@@ -384,7 +406,7 @@ class WebRtcCallManager(
             }
         }
 
-        val remoteCandidatesCol = if (isCaller) "calleeCandidates" else "callerCandidates"
+        val remoteCandidatesCol = if (isCaller) "answerCandidates" else "offerCandidates"
         remoteIceListener = docRef.collection(remoteCandidatesCol)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null) {
@@ -400,7 +422,7 @@ class WebRtcCallManager(
                         if (!seenIceCandidateDocIds.add(doc.id)) return@forEach
                         val sdpMid = doc.getString("sdpMid") ?: ""
                         val sdpMLineIndex = (doc.getLong("sdpMLineIndex") ?: 0L).toInt()
-                        val sdp = doc.getString("sdp").orEmpty()
+                        val sdp = doc.getString("candidate").orEmpty().ifBlank { doc.getString("sdp").orEmpty() }
                         if (sdp.isNotBlank()) {
                             addOrQueueRemoteCandidate(IceCandidate(sdpMid, sdpMLineIndex, sdp))
                         }
@@ -439,13 +461,19 @@ class WebRtcCallManager(
                     override fun onCreateSuccess(p0: SessionDescription?) = Unit
                     override fun onSetSuccess() {
                         if (isDisposed.get()) return
-                        firestore.collection("call_sessions").document(callId)
-                            .update(
+                        val offerMap = mapOf(
+                            "type" to offer.type.canonicalForm(),
+                            "sdp" to offer.description
+                        )
+                        firestore.collection("calls").document(callId)
+                            .set(
                                 mapOf(
+                                    "offer" to offerMap,
                                     "offerSdp" to offer.description,
                                     "offerType" to offer.type.canonicalForm(),
                                     "updatedAtMs" to System.currentTimeMillis()
-                                )
+                                ),
+                                SetOptions.merge()
                             )
                             .addOnFailureListener { err ->
                                 Log.w(TAG, "Failed to write offer SDP: ${err.message}")
@@ -504,14 +532,20 @@ class WebRtcCallManager(
                     override fun onCreateSuccess(p0: SessionDescription?) = Unit
                     override fun onSetSuccess() {
                         if (isDisposed.get()) return
-                        firestore.collection("call_sessions").document(callId)
-                            .update(
+                        val answerMap = mapOf(
+                            "type" to answer.type.canonicalForm(),
+                            "sdp" to answer.description
+                        )
+                        firestore.collection("calls").document(callId)
+                            .set(
                                 mapOf(
+                                    "answer" to answerMap,
                                     "answerSdp" to answer.description,
                                     "answerType" to answer.type.canonicalForm(),
-                                    "status" to "accepted",
+                                    "status" to "connected",
                                     "updatedAtMs" to System.currentTimeMillis()
-                                )
+                                ),
+                                SetOptions.merge()
                             )
                             .addOnFailureListener { err ->
                                 Log.w(TAG, "Failed to write answer SDP: ${err.message}")

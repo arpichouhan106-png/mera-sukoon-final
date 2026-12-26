@@ -48,9 +48,13 @@ object SukoonNotificationHelper {
     private const val TYPE_FOLLOW_REQUEST = "FOLLOW_REQUEST"
     private const val TYPE_NOTIFICATIONS_CENTER = "NOTIFICATIONS_CENTER"
     const val TYPE_GUPSHUP_ROOM = "GUPSHUP_ROOM"
+    private const val TYPE_INCOMING_CALL = "INCOMING_CALL"
+    private const val EXTRA_CALL_ID = "sukoon_call_id"
 
     const val CHANNEL_ID_ANTAKSHARI = "mera_sukoon_antakshari_v1"
     const val CHANNEL_NAME_ANTAKSHARI = "Daily Antakshari Reminders"
+    const val CHANNEL_ID_CALLS = "mera_sukoon_calls_v1"
+    const val CHANNEL_NAME_CALLS = "Incoming Audio & Video Calls"
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -537,6 +541,96 @@ object SukoonNotificationHelper {
             NotificationManagerCompat.from(appContext).notify(requestCode, notification)
         } catch (_: SecurityException) {
             // Ignored gracefully if permission was revoked at runtime
+        }
+    }
+
+    fun ensureCallsNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID_CALLS) != null) return
+
+            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                CHANNEL_ID_CALLS,
+                CHANNEL_NAME_CALLS,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Real-time incoming 1-to-1 audio and video calls."
+                enableVibration(true)
+                enableLights(true)
+                vibrationPattern = longArrayOf(0L, 600L, 400L, 600L, 400L, 600L)
+                setSound(ringtoneUri, audioAttrs)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun showIncomingCallNotification(
+        context: Context,
+        callId: String,
+        callerName: String,
+        callType: String
+    ) {
+        if (callId.isBlank()) return
+        val appContext = context.applicationContext
+        if (!hasNotificationPermission(appContext)) return
+        ensureCallsNotificationChannel(appContext)
+
+        val fullScreenIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_TYPE, TYPE_INCOMING_CALL)
+            putExtra(EXTRA_CALL_ID, callId)
+        }
+        val requestCode = ("incoming_call_$callId").hashCode()
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val isVideo = callType == "video"
+        val title = callerName.ifBlank { "Dost" }
+        val body = if (isVideo) "Incoming Video Call..." else "Incoming Audio Call..."
+        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val iconRes = resolveNotificationIconRes(appContext)
+        val largeBitmap = runCatching { BitmapFactory.decodeResource(appContext.resources, iconRes) }.getOrNull()
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_CALLS)
+            .setSmallIcon(iconRes)
+            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(ringtoneUri)
+            .setVibrate(longArrayOf(0L, 600L, 400L, 600L, 400L, 600L))
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setContentIntent(fullScreenPendingIntent)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(requestCode, notification)
+        } catch (_: SecurityException) {
+            // Ignored gracefully if permission was revoked at runtime
+        }
+    }
+
+    fun dismissIncomingCallNotification(context: Context, callId: String) {
+        if (callId.isBlank()) return
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext)
+                .cancel(("incoming_call_$callId").hashCode())
         }
     }
 }

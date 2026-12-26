@@ -680,9 +680,11 @@ data class CallSession(
     val receiverId: String = "",
     val receiverName: String = "",
     val receiverAvatarIndex: Long = 0L,
-    val type: String = "",
-    val callType: String = "audio", // "audio" or "video"
-    val status: String = "ringing", // "ringing", "accepted", "rejected", "ended"
+    val type: String = "audio", // "audio" or "video"
+    val callType: String = "audio", // legacy fallback
+    val status: String = "ringing", // "ringing", "connected", "ended"
+    val offer: Map<String, String>? = null,
+    val answer: Map<String, String>? = null,
     val offerSdp: String = "",
     val offerType: String = "",
     val answerSdp: String = "",
@@ -691,7 +693,7 @@ data class CallSession(
     val updatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
-    fun effectiveCallType(): String = callType.ifBlank { type }.ifBlank { "audio" }
+    fun effectiveCallType(): String = type.ifBlank { callType }.ifBlank { "audio" }
 }
 
 val PUBLIC_CHAT_ROOMS = listOf(

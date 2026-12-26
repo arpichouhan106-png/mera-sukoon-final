@@ -63,6 +63,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1314,7 +1315,7 @@ class MeraSukoonViewModel(
         }
 
         // 6. Real-time listener for incoming WebRTC Audio / Video Calls
-        notificationListenerRegistrations += firestore.collection("call_sessions")
+        notificationListenerRegistrations += firestore.collection("calls")
             .whereEqualTo("receiverId", currentUserId)
             .whereEqualTo("status", "ringing")
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
@@ -1327,6 +1328,7 @@ class MeraSukoonViewModel(
                     }
                     return@addSnapshotListener
                 }
+                val prevIncoming = _incomingCallSession.value
                 val activeId = _activeCallSession.value?.id
                 val cutoffMs = System.currentTimeMillis() - 90_000L
                 val calls = snap?.documents.orEmpty().mapNotNull { doc ->
@@ -1345,7 +1347,19 @@ class MeraSukoonViewModel(
                 }.sortedByDescending {
                     it.createdAtMs.takeIf { ms -> ms > 0L } ?: it.createdAt?.toDate()?.time ?: 0L
                 }
-                _incomingCallSession.value = calls.firstOrNull()
+                val nextIncoming = calls.firstOrNull()
+                if (prevIncoming != null && nextIncoming?.id != prevIncoming.id) {
+                    SukoonNotificationHelper.dismissIncomingCallNotification(context, prevIncoming.id)
+                }
+                if (nextIncoming != null && nextIncoming.id != prevIncoming?.id) {
+                    SukoonNotificationHelper.showIncomingCallNotification(
+                        context = context,
+                        callId = nextIncoming.id,
+                        callerName = nextIncoming.callerName,
+                        callType = nextIncoming.effectiveCallType()
+                    )
+                }
+                _incomingCallSession.value = nextIncoming
             }
     }
 
@@ -3953,7 +3967,7 @@ class MeraSukoonViewModel(
         runCatching { activeCallListener?.remove() }
         activeCallListener = null
         val firestore = firestoreForMedia() ?: return
-        activeCallListener = firestore.collection("call_sessions").document(callId)
+        activeCallListener = firestore.collection("calls").document(callId)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null) {
                     val errText = error.localizedMessage ?: "Call session listener error."
@@ -3973,9 +3987,7 @@ class MeraSukoonViewModel(
                         ?.copy(id = snap.id)
                 }.getOrNull() ?: return@addSnapshotListener
                 if (latest.status == "ended" || latest.status == "rejected") {
-                    if (latest.status == "rejected" && latest.callerId == currentUserId) {
-                        _statusBannerMessage.value = "${latest.receiverName.ifBlank { "Dost" }} ne call decline kar di."
-                    }
+                    appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, callId) }
                     _activeCallSession.value = null
                     runCatching { activeCallListener?.remove() }
                     activeCallListener = null
@@ -4040,7 +4052,9 @@ class MeraSukoonViewModel(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             runCatching {
-                firestore.collection("call_sessions").document(callId).set(payload).await()
+                firestore.collection("calls").document(callId)
+                    .set(payload, SetOptions.merge())
+                    .await()
             }.onFailure { err ->
                 runCatching { activeCallListener?.remove() }
                 activeCallListener = null
@@ -4053,8 +4067,9 @@ class MeraSukoonViewModel(
     }
 
     fun acceptIncomingCall(session: CallSession) {
+        appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, session.id) }
         _incomingCallSession.value = null
-        val accepted = session.copy(status = "accepted", updatedAtMs = System.currentTimeMillis())
+        val accepted = session.copy(status = "connected", updatedAtMs = System.currentTimeMillis())
         _activeCallSession.value = accepted
         observeActiveCallSession(session.id)
         viewModelScope.launch {
@@ -4065,12 +4080,13 @@ class MeraSukoonViewModel(
                 return@launch
             }
             runCatching {
-                firestore.collection("call_sessions").document(session.id)
-                    .update(
+                firestore.collection("calls").document(session.id)
+                    .set(
                         mapOf(
-                            "status" to "accepted",
+                            "status" to "connected",
                             "updatedAtMs" to System.currentTimeMillis()
-                        )
+                        ),
+                        SetOptions.merge()
                     )
                     .await()
             }.onFailure { err ->
@@ -4082,17 +4098,19 @@ class MeraSukoonViewModel(
     }
 
     fun declineIncomingCall(callId: String) {
+        appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, callId) }
         _incomingCallSession.value = null
         if (callId.isBlank()) return
         viewModelScope.launch {
             val firestore = firestoreForMedia() ?: return@launch
             runCatching {
-                firestore.collection("call_sessions").document(callId)
-                    .update(
+                firestore.collection("calls").document(callId)
+                    .set(
                         mapOf(
-                            "status" to "rejected",
+                            "status" to "ended",
                             "updatedAtMs" to System.currentTimeMillis()
-                        )
+                        ),
+                        SetOptions.merge()
                     )
                     .await()
             }.onFailure { err ->
@@ -4104,6 +4122,7 @@ class MeraSukoonViewModel(
     }
 
     fun endCall(callId: String, remoteTriggered: Boolean = false) {
+        appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, callId) }
         runCatching { activeCallListener?.remove() }
         activeCallListener = null
         _activeCallSession.value = null
@@ -4111,12 +4130,13 @@ class MeraSukoonViewModel(
         viewModelScope.launch {
             val firestore = firestoreForMedia() ?: return@launch
             runCatching {
-                firestore.collection("call_sessions").document(callId)
-                    .update(
+                firestore.collection("calls").document(callId)
+                    .set(
                         mapOf(
                             "status" to "ended",
                             "updatedAtMs" to System.currentTimeMillis()
-                        )
+                        ),
+                        SetOptions.merge()
                     )
                     .await()
             }.onFailure { err ->

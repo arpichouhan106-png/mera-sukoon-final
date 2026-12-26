@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageFormat
 import android.graphics.Paint
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.drawable.ColorDrawable
@@ -29,9 +30,11 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.impl.CameraInfoInternal
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -295,23 +298,34 @@ internal fun applyFilterToTextureView(textureView: TextureView, filter: CameraLe
     textureView.invalidate()
 }
 
+@SuppressLint("RestrictedApi")
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 private fun hasSupportedVideoEncoderProfiles(cameraInfo: CameraInfo): Boolean {
     return runCatching {
+        val internalInfo = cameraInfo as? CameraInfoInternal ?: return@runCatching false
+        val dynamicRanges = internalInfo.supportedDynamicRanges
+        if (DynamicRange.SDR !in dynamicRanges) return@runCatching false
+
         val camera2Info = Camera2CameraInfo.from(cameraInfo)
         val cameraIdStr = camera2Info.cameraId
         val camIdInt = cameraIdStr.toIntOrNull() ?: return@runCatching false
 
         val streamMap = camera2Info.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val recorderSizes = streamMap?.getOutputSizes(MediaRecorder::class.java)
-            ?: streamMap?.getOutputSizes(MediaCodec::class.java)
+        val privateSizes = internalInfo.getSupportedResolutions(ImageFormat.PRIVATE)
+            .takeIf { it.isNotEmpty() }
+            ?: streamMap?.getOutputSizes(ImageFormat.PRIVATE)?.toList().orEmpty()
+        val recorderSizes = streamMap?.getOutputSizes(MediaRecorder::class.java)?.toList()
+            ?: streamMap?.getOutputSizes(MediaCodec::class.java)?.toList().orEmpty()
 
         val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder }
 
-        fun isCodecSupported(mime: String, width: Int, height: Int): Boolean {
+        fun isCodecAndSizeSupported(mime: String, width: Int, height: Int): Boolean {
             if (width <= 0 || height <= 0) return false
-            if (recorderSizes != null && recorderSizes.none { it.width == width && it.height == height }) {
+            if (privateSizes.isNotEmpty() && privateSizes.none { it.width == width && it.height == height }) {
+                return false
+            }
+            if (recorderSizes.isNotEmpty() && recorderSizes.none { it.width == width && it.height == height }) {
                 return false
             }
             if (mime.isBlank()) return true
@@ -330,28 +344,30 @@ private fun hasSupportedVideoEncoderProfiles(cameraInfo: CameraInfo): Boolean {
             CamcorderProfile.QUALITY_480P
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            cameraXQualities.any { q ->
-                if (!CamcorderProfile.hasProfile(camIdInt, q)) return@any false
-                val profiles = CamcorderProfile.getAll(cameraIdStr, q) ?: return@any false
-                profiles.videoProfiles.any { vp ->
-                    isCodecSupported(vp.mediaType, vp.width, vp.height)
-                }
+        val provider = internalInfo.encoderProfilesProvider
+        val sdrSupportedByProvider = cameraXQualities.any { q ->
+            if (!CamcorderProfile.hasProfile(camIdInt, q) || !provider.hasProfile(q)) return@any false
+            val proxy = provider.getAll(q) ?: return@any false
+            proxy.videoProfiles.any { vp ->
+                vp.bitDepth == 8 &&
+                    vp.hdrFormat == 0 &&
+                    isCodecAndSizeSupported(vp.mediaType, vp.width, vp.height)
             }
-        } else {
-            cameraXQualities.any { q ->
-                if (!CamcorderProfile.hasProfile(camIdInt, q)) return@any false
-                @Suppress("DEPRECATION")
-                val profile = CamcorderProfile.get(camIdInt, q) ?: return@any false
-                val mime = when (profile.videoCodec) {
-                    MediaRecorder.VideoEncoder.H264 -> "video/avc"
-                    MediaRecorder.VideoEncoder.HEVC -> "video/hevc"
-                    MediaRecorder.VideoEncoder.VP8 -> "video/x-vnd.on2.vp8"
-                    MediaRecorder.VideoEncoder.MPEG_4_SP -> "video/mp4v-es"
-                    else -> ""
+        }
+        if (!sdrSupportedByProvider) return@runCatching false
+
+        // RecorderVideoCapabilities iterates every camera-supported DynamicRange and logs
+        // "No supported EncoderProfiles" if any non-HLG10 range lacks matching profiles.
+        dynamicRanges.all { dr ->
+            dr == DynamicRange.SDR ||
+                dr == DynamicRange.HLG_10_BIT ||
+                cameraXQualities.any { q ->
+                    val proxy = provider.getAll(q) ?: return@any false
+                    proxy.videoProfiles.any { vp ->
+                        vp.bitDepth == dr.bitDepth &&
+                            isCodecAndSizeSupported(vp.mediaType, vp.width, vp.height)
+                    }
                 }
-                isCodecSupported(mime, profile.videoFrameWidth, profile.videoFrameHeight)
-            }
         }
     }.getOrDefault(false)
 }
@@ -819,7 +835,9 @@ private fun MeraSukoonProCameraContent(
                                 )
                             )
                             .build()
-                        VideoCapture.withOutput(recorder)
+                        VideoCapture.Builder(recorder)
+                            .setDynamicRange(DynamicRange.SDR)
+                            .build()
                     } else {
                         null
                     }

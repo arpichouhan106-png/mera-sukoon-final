@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
         SukoonNotificationHelper.ensureHostServiceChannel(this)
         SukoonNotificationHelper.ensureOwnerEscalationsChannel(this)
         SukoonNotificationHelper.ensureAntakshariChannel(this)
+        SukoonNotificationHelper.ensureCallsNotificationChannel(this)
         com.example.notifications.AntakshariReminderScheduler.scheduleDailyReminders(applicationContext)
         AdMobConfig.initializeSafely(this)
 

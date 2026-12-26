@@ -2,6 +2,8 @@ package com.example.ui.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -122,6 +124,21 @@ fun IncomingCallDialog(
         ),
         label = "pulse_scale"
     )
+
+    DisposableEffect(callSession.id) {
+        val ringtone = runCatching {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            RingtoneManager.getRingtone(context, uri)?.apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    isLooping = true
+                }
+                play()
+            }
+        }.getOrNull()
+        onDispose {
+            runCatching { ringtone?.stop() }
+        }
+    }
 
     Dialog(
         onDismissRequest = {},
@@ -359,7 +376,10 @@ fun LiveCallScreenDialog(
     }
 
     Dialog(
-        onDismissRequest = { onEndCall(false) },
+        onDismissRequest = {
+            callManager.dispose()
+            onEndCall(false)
+        },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -549,7 +569,10 @@ fun LiveCallScreenDialog(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
-                            onClick = { onEndCall(false) },
+                            onClick = {
+                                callManager.dispose()
+                                onEndCall(false)
+                            },
                             modifier = Modifier
                                 .size(62.dp)
                                 .background(Color(0xFFE53935), CircleShape)
