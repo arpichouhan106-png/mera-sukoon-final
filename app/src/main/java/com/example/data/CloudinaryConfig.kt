@@ -21,27 +21,15 @@ import java.util.concurrent.TimeUnit
  * Cloud Name aur Unsigned Upload Preset yahan set karein.
  */
 object CloudinaryConfig {
-    const val CLOUD_NAME: String = com.example.MediaUploadConfig.CLOUD_NAME
-    const val UNSIGNED_UPLOAD_PRESET: String = com.example.MediaUploadConfig.UPLOAD_PRESET
-
-    private const val PREFS_NAME = "mera_sukoon_cloudinary_prefs"
-    private const val KEY_CLOUD_NAME = "cloud_name_override"
-    private const val KEY_UPLOAD_PRESET = "upload_preset_override"
+    const val CLOUD_NAME: String = "vrfonhssm"
+    const val UNSIGNED_UPLOAD_PRESET: String = "merasukoon_reels"
+    const val VIDEO_UPLOAD_URL: String = "https://api.cloudinary.com/v1_1/vrfonhssm/video/upload"
 
     fun resolveCloudName(@Suppress("UNUSED_PARAMETER") context: Context): String = CLOUD_NAME
 
     fun resolveUploadPreset(@Suppress("UNUSED_PARAMETER") context: Context): String = UNSIGNED_UPLOAD_PRESET
 
-    fun isConfigured(@Suppress("UNUSED_PARAMETER") context: Context): Boolean =
-        CLOUD_NAME.isNotBlank() && UNSIGNED_UPLOAD_PRESET.isNotBlank()
-
-    fun saveRuntimeOverride(context: Context, cloudName: String, uploadPreset: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_CLOUD_NAME, cloudName.trim())
-            .putString(KEY_UPLOAD_PRESET, uploadPreset.trim())
-            .apply()
-    }
+    fun isConfigured(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = true
 }
 
 data class CloudinaryUploadResult(
@@ -63,6 +51,7 @@ object CloudinaryVideoUploader {
         videoUri: Uri,
         @Suppress("UNUSED_PARAMETER") highQualityUpload: Boolean = false
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
+        val uploadUrl = "https://api.cloudinary.com/v1_1/vrfonhssm/video/upload"
         val tempFile = File(context.cacheDir, "reel_${System.currentTimeMillis()}.mp4")
         try {
             val copied = context.contentResolver.openInputStream(videoUri)?.use { input ->
@@ -76,15 +65,19 @@ object CloudinaryVideoUploader {
                 return@withContext Result.failure(IllegalStateException("Video file read nahi ho saki."))
             }
 
-            val mediaType = (context.contentResolver.getType(videoUri) ?: "video/mp4").toMediaType()
-            val bodyBuilder = MultipartBody.Builder()
+            val multipartBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
-                .addFormDataPart("upload_preset", CloudinaryConfig.UNSIGNED_UPLOAD_PRESET)
-                .addFormDataPart("file", tempFile.name, tempFile.asRequestBody(mediaType))
+                .addFormDataPart("upload_preset", "merasukoon_reels")
+                .addFormDataPart(
+                    "file",
+                    tempFile.name,
+                    tempFile.asRequestBody("video/mp4".toMediaType())
+                )
+                .build()
 
             val request = Request.Builder()
-                .url("https://api.cloudinary.com/v1_1/${CloudinaryConfig.CLOUD_NAME}/video/upload")
-                .post(bodyBuilder.build())
+                .url(uploadUrl)
+                .post(multipartBody)
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -93,11 +86,11 @@ object CloudinaryVideoUploader {
                     val cloudErr = runCatching {
                         JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
-                    val msg = if (cloudErr.isNotBlank()) {
-                        "HTTP ${response.code}: $cloudErr"
-                    } else {
-                        "HTTP ${response.code}: ${rawBody.ifBlank { response.message.ifBlank { "Cloudinary upload failed" } }}"
+                    val detail = cloudErr.ifBlank {
+                        rawBody.ifBlank { response.message.ifBlank { "Cloudinary upload failed" } }
                     }
+                    val partNames = listOf("upload_preset", "file").joinToString(", ")
+                    val msg = "HTTP ${response.code}: $detail (URL: $uploadUrl, parts: [$partNames])"
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 val json = JSONObject(rawBody)

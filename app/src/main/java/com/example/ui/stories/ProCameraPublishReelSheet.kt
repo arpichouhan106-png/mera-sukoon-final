@@ -145,51 +145,30 @@ fun ProCameraPublishReelSheet(
     }
 
     if (showCloudinarySetupDialog) {
-        var cloudNameInput by remember { mutableStateOf(CloudinaryConfig.resolveCloudName(context).let { if (it.startsWith("your_")) "" else it }) }
-        var presetInput by remember { mutableStateOf(CloudinaryConfig.resolveUploadPreset(context).let { if (it.startsWith("your_")) "" else it }) }
         AlertDialog(
             onDismissRequest = { showCloudinarySetupDialog = false },
             title = { Text("Cloudinary Upload Setup", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Apna Cloudinary Cloud Name aur Unsigned Upload Preset daalein (ya CloudinaryConfig.kt mein set karein):",
+                        text = "Direct unsigned Reel upload active hai:",
                         fontSize = 12.sp
                     )
-                    OutlinedTextField(
-                        value = cloudNameInput,
-                        onValueChange = { cloudNameInput = it },
-                        label = { Text("Cloud Name") },
-                        placeholder = { Text("e.g. mycloud123") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "Endpoint: ${CloudinaryConfig.VIDEO_UPLOAD_URL}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    OutlinedTextField(
-                        value = presetInput,
-                        onValueChange = { presetInput = it },
-                        label = { Text("Unsigned Upload Preset") },
-                        placeholder = { Text("e.g. mera_sukoon_unsigned") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "Preset: ${CloudinaryConfig.UNSIGNED_UPLOAD_PRESET}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        CloudinaryConfig.saveRuntimeOverride(context, cloudNameInput, presetInput)
-                        isCloudinaryReady = CloudinaryConfig.isConfigured(context)
-                        submitError = null
-                        showCloudinarySetupDialog = false
-                    },
-                    enabled = cloudNameInput.trim().isNotBlank() && presetInput.trim().isNotBlank()
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCloudinarySetupDialog = false }) {
-                    Text("Cancel")
+                Button(onClick = { showCloudinarySetupDialog = false }) {
+                    Text("OK")
                 }
             }
         )

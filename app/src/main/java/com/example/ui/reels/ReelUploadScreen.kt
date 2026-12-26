@@ -122,41 +122,26 @@ fun ReelUploadScreen(
     }
 
     if (showCloudinarySetupDialog) {
-        var cloudNameInput by remember { mutableStateOf(CloudinaryConfig.resolveCloudName(context).let { if (it.startsWith("your_")) "" else it }) }
-        var presetInput by remember { mutableStateOf(CloudinaryConfig.resolveUploadPreset(context).let { if (it.startsWith("your_")) "" else it }) }
         AlertDialog(
             onDismissRequest = { showCloudinarySetupDialog = false },
             title = { Text("Cloudinary Upload Setup", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Apna Cloudinary Cloud Name aur Unsigned Upload Preset daalein:", fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = cloudNameInput,
-                        onValueChange = { cloudNameInput = it },
-                        label = { Text("Cloud Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Direct unsigned Reel upload active hai:", fontSize = 12.sp)
+                    Text(
+                        text = "Endpoint: ${CloudinaryConfig.VIDEO_UPLOAD_URL}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    OutlinedTextField(
-                        value = presetInput,
-                        onValueChange = { presetInput = it },
-                        label = { Text("Unsigned Upload Preset") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "Preset: ${CloudinaryConfig.UNSIGNED_UPLOAD_PRESET}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        CloudinaryConfig.saveRuntimeOverride(context, cloudNameInput, presetInput)
-                        showCloudinarySetupDialog = false
-                    },
-                    enabled = cloudNameInput.trim().isNotBlank() && presetInput.trim().isNotBlank()
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCloudinarySetupDialog = false }) { Text("Cancel") }
+                Button(onClick = { showCloudinarySetupDialog = false }) { Text("OK") }
             }
         )
     }
