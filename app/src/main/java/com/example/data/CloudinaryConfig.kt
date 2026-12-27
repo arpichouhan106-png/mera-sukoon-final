@@ -5,26 +5,21 @@ import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.TimeUnit
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Cloudinary unsigned upload configuration for Mera Sukoon Reels.
- * Apna Cloudinary Dashboard > Settings > Upload > Upload Presets (Unsigned) se
- * Cloud Name aur Unsigned Upload Preset yahan set karein.
  */
 object CloudinaryConfig {
-    const val CLOUD_NAME: String = "vrfonhssm"
+    const val CLOUD_NAME: String = "vfonhssm"
     const val UNSIGNED_UPLOAD_PRESET: String = "merasukoon_reels"
-    const val VIDEO_UPLOAD_URL: String = "https://api.cloudinary.com/v1_1/vrfonhssm/video/upload"
+    const val VIDEO_UPLOAD_URL: String = "https://api.cloudinary.com/v1_1/vfonhssm/video/upload"
 
     fun resolveCloudName(@Suppress("UNUSED_PARAMETER") context: Context): String = CLOUD_NAME
 
@@ -41,21 +36,15 @@ data class CloudinaryUploadResult(
 object CloudinaryVideoUploader {
     private const val TAG = "CloudinaryUpload"
 
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(180, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .build()
-    }
-
     suspend fun uploadReelVideo(
         context: Context,
         videoUri: Uri,
         @Suppress("UNUSED_PARAMETER") highQualityUpload: Boolean = false
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
-        val uploadUrl = "https://api.cloudinary.com/v1_1/vrfonhssm/video/upload"
+        val uploadUrl = "https://api.cloudinary.com/v1_1/vfonhssm/video/upload"
+        val presetValue = "merasukoon_reels"
         val tempFile = File(context.cacheDir, "reel_${System.currentTimeMillis()}.mp4")
+        var conn: HttpURLConnection? = null
         try {
             val copied = context.contentResolver.openInputStream(videoUri)?.use { input ->
                 FileOutputStream(tempFile).use { output ->
@@ -68,67 +57,101 @@ object CloudinaryVideoUploader {
                 return@withContext Result.failure(IllegalStateException("Video file read nahi ho saki."))
             }
 
-            val multipartBody = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addFormDataPart("upload_preset", "merasukoon_reels")
-                .addFormDataPart(
-                    "file",
-                    "reel.mp4",
-                    tempFile.asRequestBody("video/mp4".toMediaType())
-                )
-                .build()
+            val boundary = "----MeraSukoonBoundary${System.currentTimeMillis()}"
+            val lineEnd = "\r\n"
+            val twoHyphens = "--"
 
-            val request = Request.Builder()
-                .url(uploadUrl)
-                .post(multipartBody)
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val cldErrorHeader = response.header("X-Cld-Error").orEmpty().trim()
-                    val cloudErr = runCatching {
-                        JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
-                    }.getOrDefault("")
-                    val detail = buildString {
-                        append(cloudErr.ifBlank { response.message.ifBlank { "Cloudinary upload failed" } })
-                        if (cldErrorHeader.isNotBlank()) {
-                            append(" | X-Cld-Error: ")
-                            append(cldErrorHeader)
-                        }
-                        if (rawBody.isNotBlank()) {
-                            append(" | Body: ")
-                            append(rawBody)
-                        }
-                    }
-                    val partNames = listOf("upload_preset", "file").joinToString(", ")
-                    val msg = "HTTP ${response.code}: $detail (URL: $uploadUrl, parts: [$partNames])"
-                    Log.e(TAG, msg)
-                    return@withContext Result.failure(IllegalStateException(msg))
-                }
-                val json = JSONObject(rawBody)
-                val secureUrl = json.optString("secure_url").trim()
-                if (!secureUrl.startsWith("https://", ignoreCase = true)) {
-                    return@withContext Result.failure(IllegalStateException("Cloudinary se valid HTTPS secure_url nahi mila."))
-                }
-                val explicitThumb = json.optString("thumbnail_url").trim()
-                val derivedThumb = if (explicitThumb.startsWith("https://", ignoreCase = true)) {
-                    explicitThumb
-                } else {
-                    val dotIdx = secureUrl.lastIndexOf('.')
-                    if (dotIdx > 0) secureUrl.substring(0, dotIdx) + ".jpg" else ""
-                }
-                Result.success(
-                    CloudinaryUploadResult(
-                        videoUrl = secureUrl,
-                        thumbnailUrl = derivedThumb
-                    )
-                )
+            conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doInput = true
+                doOutput = true
+                useCaches = false
+                connectTimeout = 30_000
+                readTimeout = 180_000
+                setChunkedStreamingMode(64 * 1024)
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                setRequestProperty("Accept", "application/json")
             }
+
+            BufferedOutputStream(conn.outputStream).use { out ->
+                fun writeUtf8(text: String) {
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                }
+
+                // Part 1: name="upload_preset", raw value: merasukoon_reels
+                writeUtf8("$twoHyphens$boundary$lineEnd")
+                writeUtf8("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd")
+                writeUtf8(lineEnd)
+                writeUtf8(presetValue)
+                writeUtf8(lineEnd)
+
+                // Part 2: name="file"; filename="reel.mp4", Content-Type: video/mp4
+                writeUtf8("$twoHyphens$boundary$lineEnd")
+                writeUtf8("Content-Disposition: form-data; name=\"file\"; filename=\"reel.mp4\"$lineEnd")
+                writeUtf8("Content-Type: video/mp4$lineEnd")
+                writeUtf8(lineEnd)
+
+                tempFile.inputStream().use { fileIn ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = fileIn.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                    }
+                }
+                writeUtf8(lineEnd)
+
+                // Closing multipart boundary
+                writeUtf8("$twoHyphens$boundary$twoHyphens$lineEnd")
+                out.flush()
+            }
+
+            val statusCode = conn.responseCode
+            val responseStream = if (statusCode in 200..299) {
+                conn.inputStream
+            } else {
+                conn.errorStream ?: conn.inputStream
+            }
+            val rawBody = responseStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val cldErrorHeader = conn.getHeaderField("X-Cld-Error").orEmpty().trim()
+
+            if (statusCode !in 200..299) {
+                val msg = buildString {
+                    append("HTTP $statusCode")
+                    append(" | preset=$presetValue (len=${presetValue.length})")
+                    append(" | url=$uploadUrl")
+                    if (cldErrorHeader.isNotBlank()) {
+                        append(" | X-Cld-Error=$cldErrorHeader")
+                    }
+                    append(" | body=${rawBody.ifBlank { conn.responseMessage.orEmpty() }}")
+                }
+                Log.e(TAG, msg)
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+
+            val json = JSONObject(rawBody)
+            val secureUrl = json.optString("secure_url").trim()
+            if (!secureUrl.startsWith("https://", ignoreCase = true)) {
+                return@withContext Result.failure(IllegalStateException("Cloudinary se valid HTTPS secure_url nahi mila."))
+            }
+            val explicitThumb = json.optString("thumbnail_url").trim()
+            val derivedThumb = if (explicitThumb.startsWith("https://", ignoreCase = true)) {
+                explicitThumb
+            } else {
+                val dotIdx = secureUrl.lastIndexOf('.')
+                if (dotIdx > 0) secureUrl.substring(0, dotIdx) + ".jpg" else ""
+            }
+            Result.success(
+                CloudinaryUploadResult(
+                    videoUrl = secureUrl,
+                    thumbnailUrl = derivedThumb
+                )
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Cloudinary upload exception for $uploadUrl", e)
             Result.failure(e)
         } finally {
+            runCatching { conn?.disconnect() }
             runCatching { tempFile.delete() }
         }
     }
