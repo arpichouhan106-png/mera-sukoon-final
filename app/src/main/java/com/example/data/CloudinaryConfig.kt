@@ -71,7 +71,6 @@ object CloudinaryVideoUploader {
             val multipartBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("upload_preset", "merasukoon_reels")
-                .addFormDataPart("unsigned", "true")
                 .addFormDataPart(
                     "file",
                     "reel.mp4",
@@ -102,7 +101,7 @@ object CloudinaryVideoUploader {
                             append(rawBody)
                         }
                     }
-                    val partNames = listOf("upload_preset", "unsigned", "file").joinToString(", ")
+                    val partNames = listOf("upload_preset", "file").joinToString(", ")
                     val msg = "HTTP ${response.code}: $detail (URL: $uploadUrl, parts: [$partNames])"
                     Log.e(TAG, msg)
                     return@withContext Result.failure(IllegalStateException(msg))

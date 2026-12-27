@@ -49,6 +49,10 @@ data class ReelItem(
     val copyrightConfirmed: Boolean = true,
     val highQualityUpload: Boolean = false,
     val hideLikeShareCounts: Boolean = false,
+    @get:PropertyName("isVideo")
+    @PropertyName("isVideo")
+    val isVideo: Boolean = true,
+    val type: String = "reel",
     val status: String = REEL_STATUS_LIVE,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,

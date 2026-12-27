@@ -302,6 +302,8 @@ class ReelsRepository(
             "copyrightConfirmed" to true,
             "highQualityUpload" to highQualityUpload,
             "hideLikeShareCounts" to hideLikeShareCounts,
+            "isVideo" to true,
+            "type" to "reel",
             "status" to REEL_STATUS_LIVE,
             "likesCount" to 0L,
             "commentsCount" to 0L,
