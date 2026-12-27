@@ -1280,7 +1280,7 @@ fun ProCameraPreviewEditor(
                 // Live Filter Picker (6 real ColorMatrix filters)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(PRO_CAMERA_CORE_FILTERS, key = { it.id }) { filter ->
-                        val active = filter == selectedFilter
+                        val active = filter.id == selectedFilter.id
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -1289,34 +1289,70 @@ fun ProCameraPreviewEditor(
                                 .padding(2.dp)
                         ) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(52.dp)
                                     .clip(CircleShape)
                                     .border(
-                                        width = if (active) 2.5.dp else 1.dp,
-                                        color = if (active) Color.White else Color.White.copy(alpha = 0.35f),
+                                        width = if (active) 2.5.dp else 1.2.dp,
+                                        color = if (active) Color.White else Color.White.copy(alpha = 0.45f),
                                         shape = CircleShape
                                     )
                             ) {
-                                val bmp = loadedPhoto
-                                val cf = if (filter == CameraLensFilter.ORIGINAL) null
-                                else ColorFilter.colorMatrix(buildComposeColorMatrix(filter))
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = proFilterDisplayName(filter),
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = cf,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                if (active) {
+                                    val bmp = loadedPhoto
+                                    val cf = if (filter == CameraLensFilter.ORIGINAL) null
+                                    else ColorFilter.colorMatrix(buildComposeColorMatrix(filter))
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = proFilterDisplayName(filter),
+                                            contentScale = ContentScale.Crop,
+                                            colorFilter = cf,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+                                            contentDescription = proFilterDisplayName(filter),
+                                            contentScale = ContentScale.Crop,
+                                            colorFilter = cf,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    if (filter.previewOverlayAlpha > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Color(filter.previewOverlayColor)
+                                                        .copy(alpha = filter.previewOverlayAlpha)
+                                                )
+                                        )
+                                    }
                                 } else {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
-                                        contentDescription = proFilterDisplayName(filter),
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = cf,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color(filter.swatchStartColor),
+                                                        Color(filter.swatchEndColor)
+                                                    )
+                                                )
+                                            )
+                                    ) {
+                                        Text(
+                                            text = filter.shortBadge,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.4.sp,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(4.dp))

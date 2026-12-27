@@ -267,13 +267,13 @@ enum class CameraLensFilter(
     MIDNIGHT_BLUE(
         id = "midnight_blue",
         category = CameraFilterCategory.AESTHETIC,
-        shortBadge = "NGHT",
+        shortBadge = "MB",
         label = "Midnight Blue",
         fullTitle = "Midnight Blue",
         swatchStartColor = 0xFF6366F1L,
         swatchEndColor = 0xFF1E1B4BL,
-        previewOverlayColor = 0x00000000L,
-        previewOverlayAlpha = 0f
+        previewOverlayColor = 0xFF312E81L,
+        previewOverlayAlpha = 0.15f
     ),
     SHOWY_TEAL(
         id = "showy_teal",
@@ -296,6 +296,149 @@ enum class CameraLensFilter(
         swatchEndColor = 0xFF09090BL,
         previewOverlayColor = 0xFF1E293BL,
         previewOverlayAlpha = 0.24f
+    ),
+    GOLDEN_HOUR(
+        id = "golden_hour",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "GH",
+        label = "Golden Hour",
+        fullTitle = "Golden Hour",
+        swatchStartColor = 0xFFFDE047L,
+        swatchEndColor = 0xFFD97706L,
+        previewOverlayColor = 0xFFFFB74DL,
+        previewOverlayAlpha = 0.13f
+    ),
+    PEACH_GLOW(
+        id = "peach_glow",
+        category = CameraFilterCategory.BEAUTY,
+        shortBadge = "PG",
+        label = "Peach Glow",
+        fullTitle = "Peach Glow",
+        swatchStartColor = 0xFFFFCCBCL,
+        swatchEndColor = 0xFFFB7185L,
+        previewOverlayColor = 0xFFFFAB91L,
+        previewOverlayAlpha = 0.12f
+    ),
+    SOFT_PINK(
+        id = "soft_pink",
+        category = CameraFilterCategory.BEAUTY,
+        shortBadge = "SP",
+        label = "Soft Pink",
+        fullTitle = "Soft Pink",
+        swatchStartColor = 0xFFFCE7F3L,
+        swatchEndColor = 0xFFF472B6L,
+        previewOverlayColor = 0xFFF8BBD0L,
+        previewOverlayAlpha = 0.12f
+    ),
+    LAVENDER_HAZE(
+        id = "lavender_haze",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "LH",
+        label = "Lavender Haze",
+        fullTitle = "Lavender Haze",
+        swatchStartColor = 0xFFE9D5FFL,
+        swatchEndColor = 0xFF9333EAL,
+        previewOverlayColor = 0xFFCE93D8L,
+        previewOverlayAlpha = 0.12f
+    ),
+    SUNSET_CORAL(
+        id = "sunset_coral",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "SC",
+        label = "Sunset Coral",
+        fullTitle = "Sunset Coral",
+        swatchStartColor = 0xFFFDA4AFL,
+        swatchEndColor = 0xFFEA580CL,
+        previewOverlayColor = 0xFFFF7043L,
+        previewOverlayAlpha = 0.13f
+    ),
+    EMERALD_FRESH(
+        id = "emerald_fresh",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "EF",
+        label = "Emerald Fresh",
+        fullTitle = "Emerald Fresh",
+        swatchStartColor = 0xFFA7F3D0L,
+        swatchEndColor = 0xFF059669L,
+        previewOverlayColor = 0xFF34D399L,
+        previewOverlayAlpha = 0.10f
+    ),
+    OCEAN_BREEZE(
+        id = "ocean_breeze",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "OB",
+        label = "Ocean Breeze",
+        fullTitle = "Ocean Breeze",
+        swatchStartColor = 0xFFBAE6FDL,
+        swatchEndColor = 0xFF0284C7L,
+        previewOverlayColor = 0xFF38BDF8L,
+        previewOverlayAlpha = 0.11f
+    ),
+    CINEMA_TEAL(
+        id = "cinema_teal",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "CT",
+        label = "Cinema Teal",
+        fullTitle = "Cinema Teal",
+        swatchStartColor = 0xFF5EEAD4L,
+        swatchEndColor = 0xFF115E59L,
+        previewOverlayColor = 0xFF0D9488L,
+        previewOverlayAlpha = 0.14f
+    ),
+    RETRO_FILM(
+        id = "retro_film",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "RF",
+        label = "Retro Film",
+        fullTitle = "Retro Film",
+        swatchStartColor = 0xFFFEF3C7L,
+        swatchEndColor = 0xFF92400EL,
+        previewOverlayColor = 0xFFD97706L,
+        previewOverlayAlpha = 0.14f
+    ),
+    HONEY_BRONZE(
+        id = "honey_bronze",
+        category = CameraFilterCategory.BEAUTY,
+        shortBadge = "HB",
+        label = "Honey Bronze",
+        fullTitle = "Honey Bronze",
+        swatchStartColor = 0xFFFBBF24L,
+        swatchEndColor = 0xFF78350FL,
+        previewOverlayColor = 0xFFB45309L,
+        previewOverlayAlpha = 0.14f
+    ),
+    SILVER_MIST(
+        id = "silver_mist",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "SM",
+        label = "Silver Mist",
+        fullTitle = "Silver Mist",
+        swatchStartColor = 0xFFE2E8F0L,
+        swatchEndColor = 0xFF475569L,
+        previewOverlayColor = 0xFF94A3B8L,
+        previewOverlayAlpha = 0.26f
+    ),
+    ROYAL_VIOLET(
+        id = "royal_violet",
+        category = CameraFilterCategory.AESTHETIC,
+        shortBadge = "RV",
+        label = "Royal Violet",
+        fullTitle = "Royal Violet",
+        swatchStartColor = 0xFFC084FCL,
+        swatchEndColor = 0xFF581C87L,
+        previewOverlayColor = 0xFF7E22CEL,
+        previewOverlayAlpha = 0.14f
+    ),
+    CRISP_CLEAR(
+        id = "crisp_clear",
+        category = CameraFilterCategory.BEAUTY,
+        shortBadge = "CC",
+        label = "Crisp Clear",
+        fullTitle = "Crisp Clear",
+        swatchStartColor = 0xFFF0F9FFL,
+        swatchEndColor = 0xFF0EA5E9L,
+        previewOverlayColor = 0xFFE0F2FEL,
+        previewOverlayAlpha = 0.08f
     );
 
     companion object {
@@ -411,6 +554,32 @@ fun buildAndroidColorMatrix(filter: CameraLensFilter): ColorMatrix {
             toneContrastMatrix(1.18f, 1.08f, 0.82f, 1.12f, 1.16f, -10f, 10f, 16f)
         CameraLensFilter.CLASSIC_NOIR_BW ->
             toneContrastMatrix(0f, 1.26f, 1f, 1f, 1f, 2f, 2f, 2f)
+        CameraLensFilter.GOLDEN_HOUR ->
+            toneContrastMatrix(1.16f, 1.04f, 1.12f, 1.05f, 0.86f, 16f, 10f, -8f)
+        CameraLensFilter.PEACH_GLOW ->
+            toneContrastMatrix(1.10f, 0.99f, 1.12f, 1.04f, 0.94f, 18f, 12f, 6f)
+        CameraLensFilter.SOFT_PINK ->
+            toneContrastMatrix(1.08f, 0.98f, 1.12f, 0.96f, 1.06f, 16f, 8f, 14f)
+        CameraLensFilter.LAVENDER_HAZE ->
+            toneContrastMatrix(1.06f, 1.01f, 1.06f, 0.94f, 1.14f, 10f, 4f, 18f)
+        CameraLensFilter.SUNSET_CORAL ->
+            toneContrastMatrix(1.18f, 1.05f, 1.14f, 0.98f, 0.88f, 16f, 4f, -6f)
+        CameraLensFilter.EMERALD_FRESH ->
+            toneContrastMatrix(1.15f, 1.08f, 0.92f, 1.10f, 1.02f, -6f, 10f, 4f)
+        CameraLensFilter.OCEAN_BREEZE ->
+            toneContrastMatrix(1.14f, 1.06f, 0.90f, 1.04f, 1.14f, -6f, 6f, 16f)
+        CameraLensFilter.CINEMA_TEAL ->
+            toneContrastMatrix(1.08f, 1.12f, 0.88f, 1.06f, 1.12f, -10f, 6f, 12f)
+        CameraLensFilter.RETRO_FILM ->
+            toneContrastMatrix(0.78f, 0.96f, 1.10f, 1.03f, 0.88f, 18f, 14f, 4f)
+        CameraLensFilter.HONEY_BRONZE ->
+            toneContrastMatrix(1.14f, 1.07f, 1.13f, 1.02f, 0.82f, 14f, 6f, -10f)
+        CameraLensFilter.SILVER_MIST ->
+            toneContrastMatrix(0f, 1.06f, 1f, 1f, 1f, 12f, 12f, 14f)
+        CameraLensFilter.ROYAL_VIOLET ->
+            toneContrastMatrix(1.16f, 1.08f, 1.08f, 0.92f, 1.18f, 8f, -4f, 18f)
+        CameraLensFilter.CRISP_CLEAR ->
+            toneContrastMatrix(1.18f, 1.12f, 1.02f, 1.03f, 1.05f, 10f, 12f, 14f)
     }
 }
 
@@ -425,7 +594,21 @@ val PRO_CAMERA_CORE_FILTERS: List<CameraLensFilter> = listOf(
     CameraLensFilter.VINTAGE_WARM,
     CameraLensFilter.CLASSIC_NOIR_BW,
     CameraLensFilter.SOFT_BLUSH,
-    CameraLensFilter.ULTRA_CLARITY_4K
+    CameraLensFilter.ULTRA_CLARITY_4K,
+    CameraLensFilter.GOLDEN_HOUR,
+    CameraLensFilter.PEACH_GLOW,
+    CameraLensFilter.SOFT_PINK,
+    CameraLensFilter.LAVENDER_HAZE,
+    CameraLensFilter.SUNSET_CORAL,
+    CameraLensFilter.EMERALD_FRESH,
+    CameraLensFilter.OCEAN_BREEZE,
+    CameraLensFilter.CINEMA_TEAL,
+    CameraLensFilter.RETRO_FILM,
+    CameraLensFilter.MIDNIGHT_BLUE,
+    CameraLensFilter.HONEY_BRONZE,
+    CameraLensFilter.SILVER_MIST,
+    CameraLensFilter.ROYAL_VIOLET,
+    CameraLensFilter.CRISP_CLEAR
 )
 
 fun proFilterDisplayName(filter: CameraLensFilter): String = when (filter) {

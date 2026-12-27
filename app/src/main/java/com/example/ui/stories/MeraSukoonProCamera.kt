@@ -1394,7 +1394,7 @@ private fun MeraSukoonProCameraContent(
                                     .testTag("camera_circular_lens_carousel")
                             ) {
                                 itemsIndexed(PRO_CAMERA_CORE_FILTERS, key = { _, f -> f.id }) { _, lens ->
-                                    val isSelected = selectedFilter == lens
+                                    val isSelected = lens.id == selectedFilter.id
                                     val thumbScale by animateFloatAsState(
                                         targetValue = if (isSelected) 1.04f else 0.92f,
                                         animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
@@ -1406,45 +1406,71 @@ private fun MeraSukoonProCameraContent(
                                     }
 
                                     Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .size(52.dp)
                                             .scale(thumbScale)
                                             .clip(CircleShape)
                                             .border(
                                                 width = if (isSelected) 0.dp else 1.5.dp,
-                                                color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.55f),
+                                                color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.65f),
                                                 shape = CircleShape
                                             )
                                             .clickable { selectAndCenterFilter(lens) }
                                             .testTag("camera_lens_orb_${lens.id}")
                                     ) {
-                                        val frameBmp = liveFilterThumbBitmap
-                                        if (frameBmp != null) {
-                                            Image(
-                                                bitmap = frameBmp.asImageBitmap(),
-                                                contentDescription = proFilterDisplayName(lens),
-                                                contentScale = ContentScale.Crop,
-                                                colorFilter = cf,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
+                                        if (isSelected) {
+                                            val frameBmp = liveFilterThumbBitmap
+                                            if (frameBmp != null) {
+                                                Image(
+                                                    bitmap = frameBmp.asImageBitmap(),
+                                                    contentDescription = proFilterDisplayName(lens),
+                                                    contentScale = ContentScale.Crop,
+                                                    colorFilter = cf,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
+                                                    contentDescription = proFilterDisplayName(lens),
+                                                    contentScale = ContentScale.Crop,
+                                                    colorFilter = cf,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                            if (lens.previewOverlayAlpha > 0f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Color(lens.previewOverlayColor)
+                                                                .copy(alpha = lens.previewOverlayAlpha)
+                                                        )
+                                                )
+                                            }
                                         } else {
-                                            Image(
-                                                painter = painterResource(id = R.drawable.img_sukoon_wallpaper_1797791057849),
-                                                contentDescription = proFilterDisplayName(lens),
-                                                contentScale = ContentScale.Crop,
-                                                colorFilter = cf,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                        if (lens.previewOverlayAlpha > 0f) {
                                             Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .background(
-                                                        Color(lens.previewOverlayColor)
-                                                            .copy(alpha = lens.previewOverlayAlpha)
+                                                        Brush.linearGradient(
+                                                            colors = listOf(
+                                                                Color(lens.swatchStartColor),
+                                                                Color(lens.swatchEndColor)
+                                                            )
+                                                        )
                                                     )
-                                            )
+                                            ) {
+                                                Text(
+                                                    text = lens.shortBadge,
+                                                    color = Color.White,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    letterSpacing = 0.4.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }

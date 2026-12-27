@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -38,6 +39,8 @@ data class CloudinaryUploadResult(
 )
 
 object CloudinaryVideoUploader {
+    private const val TAG = "CloudinaryUpload"
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -68,9 +71,10 @@ object CloudinaryVideoUploader {
             val multipartBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("upload_preset", "merasukoon_reels")
+                .addFormDataPart("unsigned", "true")
                 .addFormDataPart(
                     "file",
-                    tempFile.name,
+                    "reel.mp4",
                     tempFile.asRequestBody("video/mp4".toMediaType())
                 )
                 .build()
@@ -83,14 +87,24 @@ object CloudinaryVideoUploader {
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    val cldErrorHeader = response.header("X-Cld-Error").orEmpty().trim()
                     val cloudErr = runCatching {
                         JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
-                    val detail = cloudErr.ifBlank {
-                        rawBody.ifBlank { response.message.ifBlank { "Cloudinary upload failed" } }
+                    val detail = buildString {
+                        append(cloudErr.ifBlank { response.message.ifBlank { "Cloudinary upload failed" } })
+                        if (cldErrorHeader.isNotBlank()) {
+                            append(" | X-Cld-Error: ")
+                            append(cldErrorHeader)
+                        }
+                        if (rawBody.isNotBlank()) {
+                            append(" | Body: ")
+                            append(rawBody)
+                        }
                     }
-                    val partNames = listOf("upload_preset", "file").joinToString(", ")
+                    val partNames = listOf("upload_preset", "unsigned", "file").joinToString(", ")
                     val msg = "HTTP ${response.code}: $detail (URL: $uploadUrl, parts: [$partNames])"
+                    Log.e(TAG, msg)
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 val json = JSONObject(rawBody)
@@ -113,6 +127,7 @@ object CloudinaryVideoUploader {
                 )
             }
         } catch (e: Exception) {
+            Log.e(TAG, "Cloudinary upload exception for $uploadUrl", e)
             Result.failure(e)
         } finally {
             runCatching { tempFile.delete() }
