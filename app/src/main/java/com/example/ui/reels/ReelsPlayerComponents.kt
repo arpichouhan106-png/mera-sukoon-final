@@ -760,7 +760,16 @@ private fun ReelVideoPage(
                 }
             }
 
-            // Compact Single-Line Creator Row
+            // Compact Single-Line Creator Row (@username only + visible Follow/Following pill)
+            val creatorHandle = remember(reel.creatorUniqueId, reel.creatorName) {
+                val raw = reel.creatorUniqueId.trim()
+                    .ifBlank { reel.creatorName.trim().replace(Regex("\\s+"), "_").lowercase(Locale.ROOT) }
+                when {
+                    raw.isBlank() -> "@user"
+                    raw.startsWith("@") -> raw
+                    else -> "@$raw"
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -788,7 +797,7 @@ private fun ReelVideoPage(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = reel.creatorName.ifBlank { "Creator" },
+                        text = creatorHandle,
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -797,41 +806,40 @@ private fun ReelVideoPage(
                     )
                 }
 
-                if (!isOwnReel && reel.creatorId.isNotBlank()) {
-                    val followLabel = when {
-                        isFollowingCreator -> "Following"
-                        isPendingFollow -> "Requested"
-                        else -> "Follow"
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(
-                                role = Role.Button,
-                                onClick = onToggleFollowCreator
-                            )
-                            .testTag("reel_follow_button_${reel.id}")
+                val followLabel = when {
+                    isFollowingCreator -> "Following"
+                    isPendingFollow -> "Requested"
+                    else -> "Follow"
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            enabled = !isOwnReel && reel.creatorId.isNotBlank(),
+                            role = Role.Button,
+                            onClick = onToggleFollowCreator
+                        )
+                        .testTag("reel_follow_button_${reel.id}")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isFollowingCreator || isPendingFollow) {
+                            Color.White.copy(alpha = 0.16f)
+                        } else {
+                            Color.Transparent
+                        },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.80f))
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isFollowingCreator || isPendingFollow) {
-                                Color.White.copy(alpha = 0.16f)
-                            } else {
-                                Color.Transparent
-                            },
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.80f))
-                        ) {
-                            Text(
-                                text = followLabel,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = followLabel,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }

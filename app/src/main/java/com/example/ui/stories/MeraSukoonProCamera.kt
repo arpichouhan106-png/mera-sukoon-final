@@ -2,7 +2,9 @@ package com.example.ui.stories
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
@@ -87,12 +89,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,6 +107,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -1638,12 +1643,13 @@ private fun MeraSukoonProCameraContent(
         }
 
         // 2. Solid Black Bottom Bar: Gallery | POST  STORY  REEL  LIVE | Flip (safe above system nav bar)
+        val navBarFallbackDp = rememberDialogNavBarBottomFallbackDp()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black)
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp + navBarFallbackDp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1781,4 +1787,24 @@ private fun CameraSideToolButton(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivityForInsets(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityForInsets()
+    else -> null
+}
+
+@Composable
+internal fun rememberDialogNavBarBottomFallbackDp(): Dp {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val composeNavBottomPx = WindowInsets.navigationBars.getBottom(density)
+    if (composeNavBottomPx > 0) return 0.dp
+    val activityNavBottomPx = remember(context) {
+        val decor = context.findActivityForInsets()?.window?.decorView ?: return@remember 0
+        val insets = ViewCompat.getRootWindowInsets(decor) ?: return@remember 0
+        insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+    }
+    return with(density) { activityNavBottomPx.coerceAtLeast(0).toDp() }
 }

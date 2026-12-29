@@ -37,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -68,6 +69,7 @@ import com.example.R
 import com.example.data.PrivateChat
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -569,7 +571,16 @@ fun ProCameraPreviewEditor(
                         onCloseAll()
                     }
                 }.onFailure { err ->
-                    inlinePreviewToast = err.localizedMessage ?: "Post publish nahi ho saki."
+                    val rawMsg = err.localizedMessage.orEmpty()
+                    val isPermissionDenied = err is FirebaseFirestoreException &&
+                        err.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                        rawMsg.contains("Missing or insufficient permissions", ignoreCase = true)
+                    inlinePreviewToast = if (isPermissionDenied) {
+                        null
+                    } else {
+                        rawMsg.ifBlank { "Post publish nahi ho saki." }
+                    }
                 }
             }
         }
@@ -641,12 +652,12 @@ fun ProCameraPreviewEditor(
         }
     }
 
+    val navBarFallbackDp = rememberDialogNavBarBottomFallbackDp()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .statusBarsPadding()
-            .navigationBarsPadding()
             .imePadding()
             .testTag("pro_camera_preview_editor")
     ) {
@@ -657,6 +668,7 @@ fun ProCameraPreviewEditor(
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp)
                 .clip(RoundedCornerShape(24.dp))
+                .clipToBounds()
                 .background(Color(0xFF0D0F12))
                 .pointerInput(Unit) {
                     var totalDrag = 0f
@@ -1049,9 +1061,13 @@ fun ProCameraPreviewEditor(
                 }
             }
 
-            // Inline feedback pill
+            // Inline feedback pill (never render raw Firestore PERMISSION_DENIED errors)
+            val safePreviewToast = inlinePreviewToast?.takeIf { msg ->
+                !msg.contains("PERMISSION_DENIED", ignoreCase = true) &&
+                    !msg.contains("Missing or insufficient permissions", ignoreCase = true)
+            }
             androidx.compose.animation.AnimatedVisibility(
-                visible = inlinePreviewToast != null,
+                visible = safePreviewToast != null,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier
@@ -1064,7 +1080,7 @@ fun ProCameraPreviewEditor(
                     shadowElevation = 6.dp
                 ) {
                     Text(
-                        text = inlinePreviewToast.orEmpty(),
+                        text = safePreviewToast.orEmpty(),
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1192,7 +1208,8 @@ fun ProCameraPreviewEditor(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp + navBarFallbackDp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

@@ -3311,7 +3311,14 @@ class MeraSukoonViewModel(
                     "🌐 Public post Dil Ki Baat feed mein share ho gayi!"
                 }
             }.onFailure { err ->
-                _statusBannerMessage.value = err.localizedMessage ?: "Post upload nahi ho saki."
+                val rawMsg = err.localizedMessage.orEmpty()
+                val isPermissionDenied = rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                    rawMsg.contains("Missing or insufficient permissions", ignoreCase = true)
+                _statusBannerMessage.value = if (isPermissionDenied) {
+                    "Post abhi publish nahi ho saki. Kripya thodi der baad try karein."
+                } else {
+                    rawMsg.ifBlank { "Post upload nahi ho saki." }
+                }
             }
             onResult(res)
         }
