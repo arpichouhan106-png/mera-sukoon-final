@@ -191,6 +191,9 @@ fun HomeScreen(
     val fallbackHostAiStyle by viewModel.fallbackToHostAiSignal.collectAsState()
     val liveReels by viewModel.liveReels.collectAsState()
     val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
+    val followingIds by viewModel.acceptedFollowerIds.collectAsState()
+    val pendingFollowIds by viewModel.pendingFollowUserIds.collectAsState()
+    val connectedFriendChats by viewModel.connectedFriendChats.collectAsState()
     val myReelUploadsUsed by viewModel.myReelUploadsLast24h.collectAsState()
     val isPrivateAccount by viewModel.isPrivateAccount.collectAsState()
 
@@ -898,98 +901,64 @@ fun HomeScreen(
                             .testTag("home_bottom_banner_ad")
                     )
                 }
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    NavigationBarItem(
-                        selected = selectedTab == 4,
-                        onClick = { selectedTab = 4 },
-                        icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Reels") },
-                        label = {
-                            Text(
-                                text = "Reels",
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier.testTag("tab_reels")
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        icon = {
-                            val chatsBadgeCount = incomingRequests.size + unreadChatIds.size
-                            BadgedBox(
-                                badge = {
-                                    if (chatsBadgeCount > 0) {
-                                        Badge {
-                                            Text(if (chatsBadgeCount > 99) "99+" else "$chatsBadgeCount")
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Default.People, contentDescription = "Chat")
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = "Chat",
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier.testTag("tab_meri_chats")
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "दिल की बात") },
-                        label = {
-                            Text(
-                                text = "दिल की बात",
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier.testTag("tab_dil_ki_baat")
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.Favorite, contentDescription = "दिल से सुकून") },
-                        label = {
-                            Text(
-                                text = "दिल से सुकून",
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier.testTag("tab_dil_se_saathi")
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
-                        icon = { Icon(Icons.Default.Forum, contentDescription = "गपशप") },
-                        label = {
-                            Text(
-                                text = "गपशप",
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier.testTag("tab_chat_rooms")
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .height(56.dp)
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val chatsBadgeCount = incomingRequests.size + unreadChatIds.size
+                        CompactBottomNavItem(
+                            selected = selectedTab == 4,
+                            onClick = { selectedTab = 4 },
+                            icon = Icons.Default.VideoLibrary,
+                            label = "Reels",
+                            testTag = "tab_reels",
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactBottomNavItem(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            icon = Icons.Default.People,
+                            label = "Chat",
+                            badgeCount = chatsBadgeCount,
+                            testTag = "tab_meri_chats",
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactBottomNavItem(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            icon = Icons.Default.AutoAwesome,
+                            label = "दिल की बात",
+                            testTag = "tab_dil_ki_baat",
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactBottomNavItem(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            icon = Icons.Default.Favorite,
+                            label = "दिल से सुकून",
+                            testTag = "tab_dil_se_saathi",
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactBottomNavItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            icon = Icons.Default.Forum,
+                            label = "गपशप",
+                            testTag = "tab_chat_rooms",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -1000,6 +969,12 @@ fun HomeScreen(
                 likedReelIds = myLikedReelIds,
                 isOwner = viewModel.isOwner,
                 isGuestMode = viewModel.isGuestMode,
+                currentUserId = viewModel.currentUserId,
+                followingIds = followingIds,
+                pendingFollowIds = pendingFollowIds,
+                friendIds = followingIds,
+                connectedFriendChats = connectedFriendChats,
+                friendProfiles = friendProfiles,
                 onOpenUpload = {
                     if (viewModel.isGuestMode) {
                         showGuestGoogleDialog = true
@@ -1015,13 +990,24 @@ fun HomeScreen(
                 onOpenCreatorProfile = onOpenCreatorProfile,
                 onOpenAdminReview = onOpenHostPanel,
                 onToggleLike = { reel -> viewModel.toggleReelLike(reel) },
+                onToggleFollowCreator = { reel -> viewModel.toggleFollowCreatorFromReel(reel) },
                 observeComments = { reelId -> viewModel.observeReelComments(reelId) },
                 onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
+                onShareToFriend = { reel, chat, onDone -> viewModel.shareReelToFriend(reel, chat, onDone) },
+                onExternalShare = { reel -> viewModel.incrementReelShareCount(reel.id) },
+                onDeleteReel = { reel -> viewModel.deleteOwnReel(reel) },
                 onSubmitReport = { reelId, reason, note -> viewModel.reportReel(reelId, reason, note) },
+                onLoadFriendProfile = { fid ->
+                    if (!friendProfiles.containsKey(fid)) {
+                        viewModel.fetchUserProfile(fid) { loaded ->
+                            friendProfiles[fid] = loaded
+                        }
+                    }
+                },
                 onRequireGoogleLogin = { showGuestGoogleDialog = true },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .padding(bottom = padding.calculateBottomPadding())
             )
             return@Scaffold
         }
@@ -2487,3 +2473,72 @@ private fun UserSearchResultRow(
         }
     }
 }
+
+@Composable
+private fun CompactBottomNavItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    testTag: String,
+    badgeCount: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .fillMaxHeight()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .width(42.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (selected) MaterialTheme.colorScheme.secondaryContainer
+                    else Color.Transparent
+                )
+        ) {
+            BadgedBox(
+                badge = {
+                    if (badgeCount > 0) {
+                        Badge {
+                            Text(
+                                text = if (badgeCount > 99) "99+" else "$badgeCount",
+                                fontSize = 9.sp
+                            )
+                        }
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            lineHeight = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

@@ -485,6 +485,36 @@ class MeraSukoonViewModel(
         initialValue = emptySet()
     )
 
+    val pendingFollowUserIds: StateFlow<Set<String>> = chatRequests
+        .map { reqState ->
+            (reqState as? UiState.Success)?.data.orEmpty()
+                .filter { it.status == "PENDING" && it.requesterId == currentUserId && it.receiverId.isNotBlank() }
+                .map { it.receiverId }
+                .toSet()
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptySet()
+        )
+
+    val connectedFriendChats: StateFlow<List<PrivateChat>> = combine(
+        privateChats,
+        _unfollowedPairIds,
+        _deletedPrivateChatIds
+    ) { chatState, unfollowed, deleted ->
+        (chatState as? UiState.Success)?.data.orEmpty()
+            .filter { chat ->
+                chat.id !in unfollowed &&
+                    chat.id !in deleted &&
+                    !chat.listenerChat &&
+                    (chat.user1Id == currentUserId || chat.user2Id == currentUserId)
+            }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = emptyList()
+    )
+
     val visibleConfessionsFeed: StateFlow<UiState<List<DilKiBaatPost>>> = combine(
         confessions,
         acceptedFollowerIds
@@ -3941,6 +3971,94 @@ class MeraSukoonViewModel(
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Reel delete nahi ho saki."
                 }
+        }
+    }
+
+    fun deleteOwnReel(reel: ReelItem, onDone: (Boolean) -> Unit = {}) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Reel delete karne ke liye Google account se sign in karein."
+            onDone(false)
+            return
+        }
+        val canDelete = currentUserId.isNotBlank() && reel.creatorId == currentUserId
+        if (!canDelete) {
+            _statusBannerMessage.value = "Aap sirf apni banayi hui Reel hi delete kar sakte hain."
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            reelsRepository.deleteReelForAdminOrCreator(reel.id)
+                .onSuccess {
+                    _statusBannerMessage.value = "🗑️ Aapki Reel delete kar di gayi."
+                    onDone(true)
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Reel delete nahi ho saki."
+                    onDone(false)
+                }
+        }
+    }
+
+    fun incrementReelShareCount(reelId: String) {
+        if (reelId.isBlank()) return
+        viewModelScope.launch {
+            reelsRepository.incrementReelShareCount(reelId)
+        }
+    }
+
+    fun shareReelToFriend(reel: ReelItem, chat: PrivateChat, onDone: (Boolean) -> Unit = {}) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Friend ko Reel bhejne ke liye Google account se sign in karein."
+            onDone(false)
+            return
+        }
+        val participants = chat.participantIds.ifEmpty {
+            listOf(chat.user1Id, chat.user2Id).filter { it.isNotBlank() }
+        }
+        val captionSnippet = reel.caption.trim().take(120)
+        val shareMessage = buildString {
+            append("🎬 Reel by ${reel.creatorName.ifBlank { "Creator" }}")
+            if (captionSnippet.isNotBlank()) append("\n\"$captionSnippet\"")
+            if (reel.videoUrl.isNotBlank()) append("\n${reel.videoUrl}")
+        }.take(950)
+        sendPrivateMessage(
+            chatId = chat.id,
+            participantIds = participants,
+            text = shareMessage,
+            onSent = {
+                incrementReelShareCount(reel.id)
+                onDone(true)
+            }
+        )
+    }
+
+    fun toggleFollowCreatorFromReel(reel: ReelItem) {
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Follow karne ke liye Google account se sign in karein."
+            return
+        }
+        val creatorId = reel.creatorId.trim()
+        if (creatorId.isBlank() || creatorId == currentUserId) return
+        val (status, req) = connectionStateFor(creatorId)
+        val pairId = repository.pairIdFor(currentUserId, creatorId)
+        when (status) {
+            ConnectionStatus.ACCEPTED -> unfollowOnly(pairId, creatorId)
+            ConnectionStatus.PENDING_SENT -> declineOrCancelRequest(pairId)
+            ConnectionStatus.PENDING_RECEIVED -> if (req != null) acceptFollowRequest(req)
+            ConnectionStatus.NONE -> {
+                viewModelScope.launch {
+                    val fetched = repository.fetchUserPublicProfile(creatorId).getOrNull()
+                    val targetProfile = fetched ?: UserPublicProfile(
+                        id = creatorId,
+                        userId = creatorId,
+                        nickname = reel.creatorName.ifBlank { "Creator" },
+                        uniqueId = reel.creatorUniqueId,
+                        avatarIndex = reel.creatorAvatarIndex,
+                        avatarBase64 = reel.creatorAvatarBase64
+                    )
+                    sendFollowRequest(targetProfile)
+                }
+            }
         }
     }
 

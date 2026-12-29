@@ -56,6 +56,7 @@ data class ReelItem(
     val status: String = REEL_STATUS_LIVE,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
+    val sharesCount: Long = 0L,
     val reportsCount: Long = 0L,
     val createdAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null

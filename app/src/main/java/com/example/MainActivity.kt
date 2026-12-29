@@ -1490,6 +1490,10 @@ private fun AuthenticatedApp(
             val creatorReelsFlow = remember(creatorId) { viewModel.observeCreatorLiveReels(creatorId) }
             val creatorReels by creatorReelsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
             val likedReelIds by viewModel.myLikedReelIds.collectAsStateWithLifecycle()
+            val followingIds by viewModel.acceptedFollowerIds.collectAsStateWithLifecycle()
+            val pendingFollowIds by viewModel.pendingFollowUserIds.collectAsStateWithLifecycle()
+            val connectedFriendChats by viewModel.connectedFriendChats.collectAsStateWithLifecycle()
+            val friendProfiles = remember { mutableStateMapOf<String, com.example.data.UserPublicProfile?>() }
 
             val reelsToDisplay = when (mode) {
                 "creator" -> creatorReels
@@ -1507,8 +1511,15 @@ private fun AuthenticatedApp(
                 likedReelIds = likedReelIds,
                 isOwner = viewModel.isOwner,
                 isGuestMode = viewModel.isGuestMode,
+                currentUserId = viewModel.currentUserId,
+                followingIds = followingIds,
+                pendingFollowIds = pendingFollowIds,
+                friendIds = followingIds,
+                connectedFriendChats = connectedFriendChats,
+                friendProfiles = friendProfiles,
                 initialReelId = initialReelId,
                 showBackButton = true,
+                applyNavigationBarPadding = true,
                 onBack = { navController.popBackStack() },
                 onOpenUpload = { navController.navigate("reel_upload") { launchSingleTop = true } },
                 onOpenCreatorProfile = { cid ->
@@ -1523,10 +1534,21 @@ private fun AuthenticatedApp(
                     }
                 },
                 onToggleLike = { reel -> viewModel.toggleReelLike(reel) },
+                onToggleFollowCreator = { reel -> viewModel.toggleFollowCreatorFromReel(reel) },
                 observeComments = { reelId -> viewModel.observeReelComments(reelId) },
                 onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
+                onShareToFriend = { reel, chat, onDone -> viewModel.shareReelToFriend(reel, chat, onDone) },
+                onExternalShare = { reel -> viewModel.incrementReelShareCount(reel.id) },
+                onDeleteReel = { reel -> viewModel.deleteOwnReel(reel) },
                 onSubmitReport = { reelId, reason, note -> viewModel.reportReel(reelId, reason, note) },
-                modifier = Modifier.fillMaxSize().safeDrawingPadding()
+                onLoadFriendProfile = { fid ->
+                    if (!friendProfiles.containsKey(fid)) {
+                        viewModel.fetchUserProfile(fid) { loaded ->
+                            friendProfiles[fid] = loaded
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

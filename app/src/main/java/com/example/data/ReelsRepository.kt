@@ -307,6 +307,7 @@ class ReelsRepository(
             "status" to REEL_STATUS_LIVE,
             "likesCount" to 0L,
             "commentsCount" to 0L,
+            "sharesCount" to 0L,
             "reportsCount" to 0L,
             "createdAtMs" to nowMs,
             "createdAt" to FieldValue.serverTimestamp()
@@ -579,6 +580,28 @@ class ReelsRepository(
                 }
             }
             reelRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementReelShareCount(reelId: String): Result<Unit> {
+        if (reelId.isBlank()) return Result.failure(IllegalArgumentException("Invalid reel ID"))
+        val firestore = db
+        if (isGuestMode || firestore == null) {
+            guestReels.value = guestReels.value.map { r ->
+                if (r.id == reelId) r.copy(sharesCount = r.sharesCount + 1L) else r
+            }
+            return Result.success(Unit)
+        }
+        return try {
+            firestore.collection("reels")
+                .document(reelId)
+                .update("sharesCount", FieldValue.increment(1))
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
