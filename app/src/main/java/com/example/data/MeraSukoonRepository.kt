@@ -2300,7 +2300,13 @@ class MeraSukoonRepository(
                 if (cleanStoryCaption != null) msgPayload["storyPreviewCaption"] = cleanStoryCaption
                 if (cleanStoryThumb != null) msgPayload["storyThumbnailBase64"] = cleanStoryThumb
             }
-            if (cleanReplyText.isNotBlank()) {
+            if (cleanType == "call_log") {
+                msgPayload["callType"] = storyId.orEmpty().ifBlank { "audio" }
+                msgPayload["callerId"] = replyToText.orEmpty()
+                msgPayload["receiverId"] = replyToSenderName.orEmpty()
+                msgPayload["callStatus"] = storyThumbnailBase64.orEmpty().ifBlank { "calling" }
+            }
+            if (cleanReplyText.isNotBlank() && cleanType != "call_log") {
                 msgPayload["replyToText"] = cleanReplyText
                 msgPayload["replyToSenderName"] = cleanReplySender
             }

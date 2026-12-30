@@ -1526,6 +1526,49 @@ private fun PrivateMessageBubbleItem(
                                     .scale(pulseScale)
                                     .testTag("heartbeat_emoji_only_${msg.id}")
                             )
+                        } else if (msg.messageType == "call_log") {
+                            val isVideoCall = msg.callType.equals("video", ignoreCase = true)
+                            val statusLabel = when (msg.callStatus.lowercase()) {
+                                "connected" -> "Connected"
+                                "ended" -> "Ended"
+                                "missed" -> "Missed"
+                                else -> "Calling..."
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .padding(vertical = 4.dp)
+                                    .testTag("call_log_bubble_${msg.id}")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isMe) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isVideoCall) Icons.Default.Videocam else Icons.Default.Call,
+                                            contentDescription = null,
+                                            tint = if (isMe) Color.White else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (isVideoCall) "Video call" else "Voice call",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = if (isMe) Color.White else incomingText
+                                    )
+                                    Text(
+                                        text = statusLabel,
+                                        fontSize = 11.sp,
+                                        color = if (isMe) Color.White.copy(alpha = 0.82f) else incomingText.copy(alpha = 0.68f)
+                                    )
+                                }
+                            }
                         } else if (!msg.audioBase64.isNullOrBlank()) {
                             VoiceMessageBubble(
                                 messageId = msg.id,

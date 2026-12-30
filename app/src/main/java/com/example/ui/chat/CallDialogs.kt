@@ -363,6 +363,24 @@ fun LiveCallScreenDialog(
         callSession.status == "ringing" &&
         connectionState == CallConnectionUiState.RINGING
 
+    // 1. Caller Outgoing Ringback Sound ("Tring-Tring") when status == "ringing"
+    DisposableEffect(isOutgoingRinging, callSession.status, connectionState) {
+        var toneGen: android.media.ToneGenerator? = null
+        if (isOutgoingRinging) {
+            toneGen = runCatching {
+                android.media.ToneGenerator(android.media.AudioManager.STREAM_VOICE_CALL, 70).apply {
+                    startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE)
+                }
+            }.getOrNull()
+        }
+        onDispose {
+            runCatching {
+                toneGen?.stopTone()
+                toneGen?.release()
+            }
+        }
+    }
+
     val statusText = remember(connectionState, statusMessage, connectedSeconds, isOutgoingRinging, peerName) {
         when {
             connectionState == CallConnectionUiState.CONNECTED && connectedSeconds > 0L -> {

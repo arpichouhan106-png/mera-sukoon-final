@@ -4174,6 +4174,44 @@ class MeraSukoonViewModel(
         _callErrorMessage.value = null
         _activeCallSession.value = session
         observeActiveCallSession(callId)
+
+        // Write initial call_log message into chat history ("calling")
+        val callMsgId = "call_${callId}"
+        val participantIds = listOf(currentUserId, receiverId).sorted()
+        viewModelScope.launch {
+            val participantIds = listOf(currentUserId, receiverId).sorted()
+            val msgPayload = mutableMapOf<String, Any>(
+                "chatId" to chatId,
+                "participantIds" to participantIds,
+                "senderId" to currentUserId,
+                "senderName" to callerName,
+                "text" to if (callType == "video") "Video call" else "Voice call",
+                "timestamp" to nowMs,
+                "isSeen" to false,
+                "seenAt" to 0L,
+                "reaction" to "",
+                "messageType" to "call_log",
+                "callType" to callType,
+                "callerId" to currentUserId,
+                "receiverId" to receiverId,
+                "callStatus" to "calling",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            runCatching {
+                firestore.collection("private_chats").document(chatId).collection("messages").document(callMsgId)
+                    .set(msgPayload, SetOptions.merge())
+                    .await()
+                firestore.collection("private_chats").document(chatId).set(
+                    mapOf(
+                        "lastMessage" to if (callType == "video") "📹 Video call" else "📞 Voice call",
+                        "lastSenderId" to currentUserId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
+        }
+
         viewModelScope.launch {
             val payload = hashMapOf<String, Any>(
                 "id" to callId,
@@ -4253,6 +4291,14 @@ class MeraSukoonViewModel(
                         SetOptions.merge()
                     )
                     .await()
+                // Update corresponding chat call_log message status to "missed" or "ended"
+                val callDoc = firestore.collection("calls").document(callId).get().await()
+                val chatId = callDoc.getString("chatId").orEmpty()
+                if (chatId.isNotBlank()) {
+                    firestore.collection("private_chats").document(chatId).collection("messages").document("call_$callId")
+                        .set(mapOf("callStatus" to "missed"), SetOptions.merge())
+                        .await()
+                }
             }.onFailure { err ->
                 val errText = err.localizedMessage ?: err.message ?: "Call decline update failed."
                 _statusBannerMessage.value = errText
@@ -4266,25 +4312,32 @@ class MeraSukoonViewModel(
         runCatching { activeCallListener?.remove() }
         activeCallListener = null
         _activeCallSession.value = null
-        if (remoteTriggered || callId.isBlank()) return
-        viewModelScope.launch {
-            val firestore = firestoreForMedia() ?: return@launch
-            runCatching {
-                firestore.collection("calls").document(callId)
-                    .set(
-                        mapOf(
-                            "status" to "ended",
-                            "updatedAtMs" to System.currentTimeMillis()
-                        ),
-                        SetOptions.merge()
-                    )
-                    .await()
-            }.onFailure { err ->
-                val errText = err.localizedMessage ?: err.message ?: "Call end update failed."
-                _statusBannerMessage.value = errText
-                _callErrorMessage.value = errText
+        if (callId.isNotBlank()) {
+            viewModelScope.launch {
+                val firestore = firestoreForMedia()
+                if (firestore != null) {
+                    runCatching {
+                        firestore.collection("calls").document(callId)
+                            .set(
+                                mapOf(
+                                    "status" to "ended",
+                                    "updatedAtMs" to System.currentTimeMillis()
+                                ),
+                                SetOptions.merge()
+                            )
+                            .await()
+                        val callDoc = firestore.collection("calls").document(callId).get().await()
+                        val chatId = callDoc.getString("chatId").orEmpty()
+                        if (chatId.isNotBlank()) {
+                            firestore.collection("private_chats").document(chatId).collection("messages").document("call_$callId")
+                                .set(mapOf("callStatus" to "ended"), SetOptions.merge())
+                                .await()
+                        }
+                    }
+                }
             }
         }
+        if (remoteTriggered || callId.isBlank()) return
     }
 }
 

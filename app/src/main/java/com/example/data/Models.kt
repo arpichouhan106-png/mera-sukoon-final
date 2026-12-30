@@ -397,6 +397,10 @@ data class PrivateMessage(
     val storyId: String? = null,
     val storyPreviewCaption: String? = null,
     val storyThumbnailBase64: String? = null,
+    val callType: String = "", // "audio" or "video"
+    val callerId: String = "",
+    val receiverId: String = "",
+    val callStatus: String = "", // "calling", "ended", "missed"
     val replyToText: String = "",
     val replyToSenderName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
