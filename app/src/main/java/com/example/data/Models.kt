@@ -394,6 +394,7 @@ data class PrivateMessage(
     val seenAt: Long = 0L,
     val reaction: String = "",
     val messageType: String = "text", // "text", "voice", "heartbeat", "gesture", "story_reaction"
+    val type: String = "",
     val storyId: String? = null,
     val storyPreviewCaption: String? = null,
     val storyThumbnailBase64: String? = null,
@@ -401,6 +402,7 @@ data class PrivateMessage(
     val callerId: String = "",
     val receiverId: String = "",
     val callStatus: String = "", // "calling", "ended", "missed"
+    val status: String = "",
     val replyToText: String = "",
     val replyToSenderName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null

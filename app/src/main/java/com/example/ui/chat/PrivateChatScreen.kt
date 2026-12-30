@@ -1016,7 +1016,7 @@ fun PrivateChatScreen(
                     VoiceChatInputBar(
                         inputText = inputText,
                         onInputTextChange = { inputText = it },
-                        placeholder = "Apni baat likhein...",
+                        placeholder = "Msg...",
                         inputTestTag = "private_message_input",
                         sendButtonTestTag = "private_send_button",
                         micButtonTestTag = "private_mic_button",
@@ -1058,7 +1058,29 @@ fun PrivateChatScreen(
                         },
                         isTouchTrayOpen = showTouchTray,
                         onOpenTouchTray = { showTouchTray = !showTouchTray },
-                        onOpenCamera = { showProCamera = true }
+                        onOpenCamera = { showProCamera = true },
+                        onSendMedia = { base64, isVideo ->
+                            viewModel.sendDirectSnapToFriend(
+                                chat = currentChat ?: PrivateChat(
+                                    id = chatId,
+                                    user1Id = viewModel.currentUserId,
+                                    user2Id = friendId,
+                                    user2Name = resolvedFriendDisplayName,
+                                    user2AvatarIndex = friendProfile?.avatarIndex ?: friendAvatarIndex,
+                                    user2UniqueId = friendUniqueId,
+                                    participantIds = participants
+                                ),
+                                thumbnailBase64 = base64,
+                                caption = "",
+                                isVideo = isVideo,
+                                musicTitle = null,
+                                onResult = { success, err ->
+                                    if (!success && err != null) {
+                                        viewModel.showStatusBanner(err)
+                                    }
+                                }
+                            )
+                        }
                     )
                 } else {
                     Surface(
@@ -1526,9 +1548,10 @@ private fun PrivateMessageBubbleItem(
                                     .scale(pulseScale)
                                     .testTag("heartbeat_emoji_only_${msg.id}")
                             )
-                        } else if (msg.messageType == "call_log") {
-                            val isVideoCall = msg.callType.equals("video", ignoreCase = true)
-                            val statusLabel = when (msg.callStatus.lowercase()) {
+                        } else if (msg.messageType == "call_log" || msg.type == "call_log" || msg.messageType == "call" || msg.type == "call") {
+                            val isVideoCall = msg.callType.equals("video", ignoreCase = true) || msg.text.contains("Video call", ignoreCase = true)
+                            val rawStatus = msg.callStatus.ifBlank { msg.status }.lowercase()
+                            val statusLabel = when (rawStatus) {
                                 "connected" -> "Connected"
                                 "ended" -> "Ended"
                                 "missed" -> "Missed"

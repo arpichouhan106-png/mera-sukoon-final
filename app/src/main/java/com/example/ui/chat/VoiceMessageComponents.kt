@@ -52,17 +52,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -714,7 +719,8 @@ fun VoiceChatInputBar(
     previewSpeed: Float = 1.0f,
     voiceEffectLabel: String? = null,
     magicVoiceAccessory: (@Composable () -> Unit)? = null,
-    onOpenCamera: (() -> Unit)? = null
+    onOpenCamera: (() -> Unit)? = null,
+    onSendMedia: ((String, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -747,32 +753,73 @@ fun VoiceChatInputBar(
     when (val composerState = recorder.state) {
         is VoiceComposerState.Idle -> {
             var isInputFocused by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = if (isInputFocused) 1.5.dp else 1.dp,
-                        color = if (isInputFocused) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
+            var showCameraChooser by remember { mutableStateOf(false) }
+            val galleryLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                if (uri != null) {
+                    try {
+                        val cr = context.contentResolver
+                        val isVid = cr.getType(uri)?.startsWith("video") == true
+                        val stream = cr.openInputStream(uri)
+                        val bytes = stream?.readBytes()
+                        stream?.close()
+                        if (bytes != null) {
+                            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT)
+                            onSendMedia?.invoke(b64, isVid)
                         }
-                    ),
+                    } catch (e: Exception) {
+                        onShowMessage("Media load error")
+                    }
+                }
+            }
+
+            if (showCameraChooser) {
+                AlertDialog(
+                    onDismissRequest = { showCameraChooser = false },
+                    title = { Text("Camera Capture") },
+                    text = { Text("Take a photo or record a video for this private chat:") },
+                    confirmButton = {
+                        Button(onClick = {
+                            showCameraChooser = false
+                            onOpenCamera?.invoke()
+                        }) {
+                            Text("Take Photo / Record Video")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showCameraChooser = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (isInputFocused) 1.5.dp else 1.dp,
+                    color = if (isInputFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp, max = 48.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     BasicTextField(
                         value = inputText,
                         onValueChange = onInputTextChange,
-                        singleLine = true,
-                        maxLines = 1,
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 4,
                         enabled = enabled,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
@@ -792,8 +839,7 @@ fun VoiceChatInputBar(
                                 contentAlignment = Alignment.CenterStart,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 44.dp, max = 48.dp)
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
                             ) {
                                 if (inputText.isEmpty()) {
                                     Text(
@@ -808,128 +854,127 @@ fun VoiceChatInputBar(
                             }
                         },
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .onFocusChanged { isInputFocused = it.isFocused }
                             .testTag(inputTestTag)
                     )
-                }
-                if (onOpenCamera != null && enabled) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    IconButton(
-                        onClick = onOpenCamera,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .testTag("chat_camera_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PhotoCamera,
-                            contentDescription = "Open Pro Camera",
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                }
-                if (showHeartbeatButton && enabled) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    val hbTransition = rememberInfiniteTransition(label = "hbGlow")
-                    val hbGlowAlpha by hbTransition.animateFloat(
-                        initialValue = 0.14f,
-                        targetValue = 0.34f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(900),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "hbGlowAlpha"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFE91E63).copy(alpha = hbGlowAlpha))
-                            .border(
-                                1.dp,
-                                Color(0xFFE91E63).copy(alpha = 0.45f),
-                                CircleShape
-                            )
-                            .combinedClickable(
-                                role = Role.Button,
-                                onClickLabel = "Send Heartbeat Touch",
-                                onLongClickLabel = "Open Live Touch Tray",
-                                onClick = onSendHeartbeat,
-                                onLongClick = { onOpenTouchTray?.invoke() ?: onSendHeartbeat() }
-                            )
-                            .semantics { contentDescription = "Send Heartbeat Touch (Hold for more)" }
-                            .testTag("private_heartbeat_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = "💓", fontSize = 20.sp)
-                    }
-                    if (onOpenTouchTray != null) {
-                        Spacer(modifier = Modifier.width(4.dp))
+
+                    if (onOpenCamera != null && enabled) {
                         Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isTouchTrayOpen) Color(0xFF0E7C61).copy(alpha = 0.28f)
-                                    else Color(0xFFFFB300).copy(alpha = 0.18f)
+                                .size(30.dp)
+                                .clickable { showCameraChooser = true }
+                                .testTag("chat_camera_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoCamera,
+                                contentDescription = "Camera",
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (enabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        recorder.startRecording()
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                                .testTag(micButtonTestTag),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Record Voice",
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (enabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable {
+                                    galleryLauncher.launch(
+                                        androidx.activity.result.PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                        )
+                                    )
+                                }
+                                .testTag("chat_gallery_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoLibrary,
+                                contentDescription = "Gallery",
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (showHeartbeatButton && enabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClick = onSendHeartbeat,
+                                    onLongClick = { onOpenTouchTray?.invoke() ?: onSendHeartbeat() }
                                 )
-                                .border(
-                                    1.dp,
-                                    if (isTouchTrayOpen) Color(0xFF0E7C61) else Color(0xFFFFB300).copy(alpha = 0.65f),
-                                    CircleShape
-                                )
+                                .testTag("private_heartbeat_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = "💓", fontSize = 15.sp)
+                        }
+                    }
+
+                    if (onOpenTouchTray != null && enabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = "Open Live Touch Emoji Tray",
                                     onClick = onOpenTouchTray
                                 )
-                                .semantics { contentDescription = "Open Live Touch Emoji Tray" }
                                 .testTag("private_touch_tray_trigger"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = "✨", fontSize = 15.sp)
+                            Text(text = "✨", fontSize = 14.sp)
                         }
                     }
-                }
-                if (magicVoiceAccessory != null && enabled) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    magicVoiceAccessory()
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                val hasText = inputText.isNotBlank()
-                IconButton(
-                    onClick = {
-                        if (!enabled) return@IconButton
-                        if (hasText) {
-                            onSendText(inputText)
-                        } else {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                recorder.startRecording()
-                            } else {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
+
+                    if (inputText.isNotBlank() && enabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable {
+                                    onSendText(inputText)
+                                }
+                                .testTag(sendButtonTestTag),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
-                    },
-                    enabled = enabled,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .testTag(if (hasText) sendButtonTestTag else micButtonTestTag)
-                ) {
-                    Icon(
-                        imageVector = if (hasText) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
-                        contentDescription = if (hasText) "Send" else "Record Voice Message",
-                        tint = Color.White
-                    )
+                    }
                 }
             }
         }

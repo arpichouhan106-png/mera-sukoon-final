@@ -4191,10 +4191,12 @@ class MeraSukoonViewModel(
                 "seenAt" to 0L,
                 "reaction" to "",
                 "messageType" to "call_log",
+                "type" to "call_log",
                 "callType" to callType,
                 "callerId" to currentUserId,
                 "receiverId" to receiverId,
                 "callStatus" to "calling",
+                "status" to "calling",
                 "createdAt" to FieldValue.serverTimestamp()
             )
             runCatching {
@@ -4296,7 +4298,7 @@ class MeraSukoonViewModel(
                 val chatId = callDoc.getString("chatId").orEmpty()
                 if (chatId.isNotBlank()) {
                     firestore.collection("private_chats").document(chatId).collection("messages").document("call_$callId")
-                        .set(mapOf("callStatus" to "missed"), SetOptions.merge())
+                        .set(mapOf("callStatus" to "missed", "status" to "missed"), SetOptions.merge())
                         .await()
                 }
             }.onFailure { err ->
@@ -4330,7 +4332,7 @@ class MeraSukoonViewModel(
                         val chatId = callDoc.getString("chatId").orEmpty()
                         if (chatId.isNotBlank()) {
                             firestore.collection("private_chats").document(chatId).collection("messages").document("call_$callId")
-                                .set(mapOf("callStatus" to "ended"), SetOptions.merge())
+                                .set(mapOf("callStatus" to "ended", "status" to "ended"), SetOptions.merge())
                                 .await()
                         }
                     }
