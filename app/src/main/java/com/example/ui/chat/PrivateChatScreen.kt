@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.CallSession
 import com.example.data.CHAT_REACTION_EMOJIS
 import com.example.data.ChatWallpaperTheme
@@ -496,6 +497,17 @@ fun PrivateChatScreen(
                 viewModel.sendDirectSnapToFriend(
                     chat = chat,
                     thumbnailBase64 = thumbB64,
+                    caption = cap,
+                    isVideo = isVid,
+                    musicTitle = musicTitle,
+                    onResult = onRes
+                )
+            },
+            onSendMediaUriToFriend = { chat, uri, cap, isVid, musicTitle, onRes ->
+                viewModel.sendPrivateMediaFromUri(
+                    context = context,
+                    chat = chat,
+                    uri = uri,
                     caption = cap,
                     isVideo = isVid,
                     musicTitle = musicTitle,
@@ -1075,7 +1087,30 @@ fun PrivateChatScreen(
                                 isVideo = isVideo,
                                 musicTitle = null,
                                 onResult = { success, err ->
-                                    if (!success && err != null) {
+                                    if (!success && err.isNotBlank()) {
+                                        viewModel.showStatusBanner(err)
+                                    }
+                                }
+                            )
+                        },
+                        onSendMediaUri = { uri, isVideo ->
+                            viewModel.sendPrivateMediaFromUri(
+                                context = context,
+                                chat = currentChat ?: PrivateChat(
+                                    id = chatId,
+                                    user1Id = viewModel.currentUserId,
+                                    user2Id = friendId,
+                                    user2Name = resolvedFriendDisplayName,
+                                    user2AvatarIndex = friendProfile?.avatarIndex ?: friendAvatarIndex,
+                                    user2UniqueId = friendUniqueId,
+                                    participantIds = participants
+                                ),
+                                uri = uri,
+                                caption = "",
+                                isVideo = isVideo,
+                                musicTitle = null,
+                                onResult = { success, err ->
+                                    if (!success && err.isNotBlank()) {
                                         viewModel.showStatusBanner(err)
                                     }
                                 }
@@ -1285,9 +1320,22 @@ fun PrivateChatScreen(
                         }
                     }
                     is UiState.Success -> {
-                        val visible = state.data.filter {
+                        val rawVisible = state.data.filter {
                             it.id !in locallyDeletedIds &&
                                 (it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: System.currentTimeMillis()) >= clearedAfter
+                        }
+                        val supersededCallBaseIds = remember(rawVisible) {
+                            rawVisible.mapNotNull { m ->
+                                val id = m.id
+                                if (id.startsWith("call_") &&
+                                    (id.endsWith("_connected") || id.endsWith("_ended") || id.endsWith("_missed"))
+                                ) {
+                                    id.substringBeforeLast("_")
+                                } else null
+                            }.toSet()
+                        }
+                        val visible = remember(rawVisible, supersededCallBaseIds) {
+                            rawVisible.filterNot { it.id in supersededCallBaseIds }
                         }
 
                         // Automatically mark incoming unseen messages as Seen and update local read timestamp
@@ -1548,9 +1596,25 @@ private fun PrivateMessageBubbleItem(
                                     .scale(pulseScale)
                                     .testTag("heartbeat_emoji_only_${msg.id}")
                             )
-                        } else if (msg.messageType == "call_log" || msg.type == "call_log" || msg.messageType == "call" || msg.type == "call") {
-                            val isVideoCall = msg.callType.equals("video", ignoreCase = true) || msg.text.contains("Video call", ignoreCase = true)
-                            val rawStatus = msg.callStatus.ifBlank { msg.status }.lowercase()
+                        } else if (
+                            msg.messageType == "call_log" ||
+                            msg.type == "call_log" ||
+                            msg.messageType == "call" ||
+                            msg.type == "call" ||
+                            msg.storyId?.startsWith("call_log_") == true
+                        ) {
+                            val isVideoCall = msg.callType.equals("video", ignoreCase = true) ||
+                                msg.storyId?.contains("video", ignoreCase = true) == true ||
+                                msg.text.contains("Video call", ignoreCase = true)
+                            val storyStatusSuffix = msg.storyId
+                                ?.takeIf { it.startsWith("call_log_") }
+                                ?.substringAfterLast("_", "")
+                                .orEmpty()
+                            val rawStatus = msg.callStatus
+                                .ifBlank { msg.status }
+                                .ifBlank { msg.storyPreviewCaption.orEmpty() }
+                                .ifBlank { storyStatusSuffix }
+                                .lowercase()
                             val statusLabel = when (rawStatus) {
                                 "connected" -> "Connected"
                                 "ended" -> "Ended"
@@ -1602,14 +1666,31 @@ private fun PrivateMessageBubbleItem(
                             contentColor = if (isMe || isHeartbeat) Color.White else incomingText,
                             modifier = Modifier.widthIn(min = 200.dp, max = 248.dp)
                         )
-                    } else if (isStoryReaction) {
-                        val isDirectSnap = msg.storyId == "direct_snap" || msg.storyId == "direct_snap_video"
-                        val thumbBitmap = remember(msg.storyThumbnailBase64) {
-                            com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
+                    } else if (
+                        isStoryReaction ||
+                        msg.messageType == "image" ||
+                        msg.messageType == "video" ||
+                        !msg.mediaUrl.isNullOrBlank() ||
+                        msg.storyThumbnailBase64?.startsWith("http", ignoreCase = true) == true
+                    ) {
+                        val remoteMediaUrl = msg.mediaUrl?.trim()?.takeIf {
+                            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                        } ?: msg.storyThumbnailBase64?.trim()?.takeIf {
+                            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                        }
+                        val isVideoMedia = msg.messageType == "video" || msg.storyId == "direct_snap_video"
+                        val isDirectSnap = msg.messageType == "image" ||
+                            msg.messageType == "video" ||
+                            msg.storyId == "direct_snap" ||
+                            msg.storyId == "direct_snap_video" ||
+                            remoteMediaUrl != null
+                        val thumbBitmap = remember(msg.storyThumbnailBase64, remoteMediaUrl) {
+                            if (remoteMediaUrl == null) com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
+                            else null
                         }
                         var showFullSnapDialog by remember { mutableStateOf(false) }
 
-                        if (showFullSnapDialog && thumbBitmap != null) {
+                        if (showFullSnapDialog && (remoteMediaUrl != null || thumbBitmap != null)) {
                             Dialog(
                                 onDismissRequest = { showFullSnapDialog = false },
                                 properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1620,14 +1701,25 @@ private fun PrivateMessageBubbleItem(
                                         .background(Color.Black)
                                         .clickable { showFullSnapDialog = false }
                                 ) {
-                                    androidx.compose.foundation.Image(
-                                        bitmap = thumbBitmap.asImageBitmap(),
-                                        contentDescription = "Full Snap Preview",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(16.dp)
-                                    )
+                                    if (remoteMediaUrl != null) {
+                                        AsyncImage(
+                                            model = remoteMediaUrl,
+                                            contentDescription = "Full Media Preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(16.dp)
+                                        )
+                                    } else if (thumbBitmap != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = thumbBitmap.asImageBitmap(),
+                                            contentDescription = "Full Snap Preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(16.dp)
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { showFullSnapDialog = false },
                                         modifier = Modifier
@@ -1637,7 +1729,7 @@ private fun PrivateMessageBubbleItem(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Close snap",
+                                            contentDescription = "Close photo",
                                             tint = Color.White
                                         )
                                     }
@@ -1662,39 +1754,76 @@ private fun PrivateMessageBubbleItem(
                             }
                         }
 
-                        if (isDirectSnap && thumbBitmap != null) {
+                        if (isDirectSnap && (remoteMediaUrl != null || thumbBitmap != null)) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.testTag("direct_snap_bubble_${msg.id}")
                             ) {
                                 Text(
-                                    text = if (msg.storyId == "direct_snap_video") "🎥 Video Snap" else "📸 Snap",
+                                    text = if (isVideoMedia) "🎥 Video" else "📸 Photo",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isMe) Color.White.copy(alpha = 0.88f) else MaterialTheme.colorScheme.primary
                                 )
-                                androidx.compose.foundation.Image(
-                                    bitmap = thumbBitmap.asImageBitmap(),
-                                    contentDescription = "Snap photo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 190.dp, height = 240.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { showFullSnapDialog = true }
-                                )
-                                if (msg.storyPreviewCaption?.isNotBlank() == true && !msg.storyPreviewCaption.startsWith("📸 Snap") && !msg.storyPreviewCaption.startsWith("🎥 Video Snap")) {
+                                if (remoteMediaUrl != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 190.dp, height = 240.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color.Black.copy(alpha = 0.25f))
+                                            .clickable { showFullSnapDialog = true }
+                                    ) {
+                                        AsyncImage(
+                                            model = remoteMediaUrl,
+                                            contentDescription = "Chat media",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (isVideoMedia) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.6f),
+                                                modifier = Modifier
+                                                    .align(Alignment.Center)
+                                                    .size(44.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayArrow,
+                                                        contentDescription = "Play video",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(26.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (thumbBitmap != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = thumbBitmap.asImageBitmap(),
+                                        contentDescription = "Snap photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 190.dp, height = 240.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { showFullSnapDialog = true }
+                                    )
+                                }
+                                if (msg.storyPreviewCaption?.isNotBlank() == true && !msg.storyPreviewCaption.startsWith("📸") && !msg.storyPreviewCaption.startsWith("🎥")) {
                                     Text(
                                         text = msg.storyPreviewCaption,
                                         fontSize = 11.sp,
                                         color = if (isMe) Color.White.copy(alpha = 0.85f) else incomingText.copy(alpha = 0.78f)
                                     )
                                 }
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isMe) Color.White else incomingText
-                                )
+                                if (msg.text.isNotBlank()) {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isMe) Color.White else incomingText
+                                    )
+                                }
                             }
                         } else {
                             Column(

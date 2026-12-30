@@ -393,8 +393,9 @@ data class PrivateMessage(
     val isSeen: Boolean = false,
     val seenAt: Long = 0L,
     val reaction: String = "",
-    val messageType: String = "text", // "text", "voice", "heartbeat", "gesture", "story_reaction"
+    val messageType: String = "text", // "text", "voice", "heartbeat", "gesture", "story_reaction", "image", "video", "call_log"
     val type: String = "",
+    val mediaUrl: String? = null,
     val storyId: String? = null,
     val storyPreviewCaption: String? = null,
     val storyThumbnailBase64: String? = null,

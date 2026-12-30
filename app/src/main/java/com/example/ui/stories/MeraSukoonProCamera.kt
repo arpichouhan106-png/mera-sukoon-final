@@ -194,7 +194,17 @@ fun MeraSukoonProCamera(
             onResult: (Result<String>) -> Unit
         ) -> Unit
     )? = null,
-    onMediaPostPublished: (() -> Unit)? = null
+    onMediaPostPublished: (() -> Unit)? = null,
+    onSendMediaUriToFriend: (
+        (
+            chat: PrivateChat,
+            mediaUri: Uri,
+            caption: String,
+            isVideo: Boolean,
+            musicTitle: String?,
+            onResult: (Boolean, String) -> Unit
+        ) -> Unit
+    )? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -249,7 +259,8 @@ fun MeraSukoonProCamera(
             onReelPublished = onReelPublished,
             isPrivateAccount = isPrivateAccount,
             onPublishMediaPost = onPublishMediaPost,
-            onMediaPostPublished = onMediaPostPublished
+            onMediaPostPublished = onMediaPostPublished,
+            onSendMediaUriToFriend = onSendMediaUriToFriend
         )
     }
 }
@@ -444,7 +455,17 @@ private fun MeraSukoonProCameraContent(
             onResult: (Result<String>) -> Unit
         ) -> Unit
     )?,
-    onMediaPostPublished: (() -> Unit)?
+    onMediaPostPublished: (() -> Unit)?,
+    onSendMediaUriToFriend: (
+        (
+            chat: PrivateChat,
+            mediaUri: Uri,
+            caption: String,
+            isVideo: Boolean,
+            musicTitle: String?,
+            onResult: (Boolean, String) -> Unit
+        ) -> Unit
+    )? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -611,7 +632,8 @@ private fun MeraSukoonProCameraContent(
             onReelPublished = onReelPublished,
             isPrivateAccount = isPrivateAccount,
             onPublishMediaPost = onPublishMediaPost,
-            onMediaPostPublished = onMediaPostPublished
+            onMediaPostPublished = onMediaPostPublished,
+            onSendMediaUriToFriend = onSendMediaUriToFriend
         )
         return
     }
@@ -1651,13 +1673,13 @@ private fun MeraSukoonProCameraContent(
         }
 
         // 2. Solid Black Bottom Bar: Gallery | POST  STORY  REEL  LIVE | Flip (safe above system nav bar)
-        val navBarFallbackDp = rememberDialogNavBarBottomFallbackDp()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black)
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp + navBarFallbackDp),
+                .padding(bottom = 48.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -234,7 +236,8 @@ fun IncomingCallDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 24.dp),
+                        .navigationBarsPadding()
+                        .padding(bottom = 48.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -521,8 +524,9 @@ fun LiveCallScreenDialog(
                 shape = RoundedCornerShape(32.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .safeDrawingPadding()
-                    .padding(horizontal = 20.dp, vertical = 22.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 48.dp)
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
                     .fillMaxWidth()
             ) {
                 Row(
@@ -584,7 +588,8 @@ fun LiveCallScreenDialog(
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.widthIn(min = 66.dp)
                     ) {
                         IconButton(
                             onClick = {
@@ -607,8 +612,10 @@ fun LiveCallScreenDialog(
                             Text(
                                 text = "Cancel",
                                 color = Color.White.copy(alpha = 0.9f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

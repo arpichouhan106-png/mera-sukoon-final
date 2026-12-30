@@ -158,7 +158,17 @@ fun ProCameraPreviewEditor(
             onResult: (Result<String>) -> Unit
         ) -> Unit
     )? = null,
-    onMediaPostPublished: (() -> Unit)? = null
+    onMediaPostPublished: (() -> Unit)? = null,
+    onSendMediaUriToFriend: (
+        (
+            chat: PrivateChat,
+            mediaUri: Uri,
+            caption: String,
+            isVideo: Boolean,
+            musicTitle: String?,
+            onResult: (Boolean, String) -> Unit
+        ) -> Unit
+    )? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -639,16 +649,10 @@ fun ProCameraPreviewEditor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val rawMsg = e.localizedMessage.orEmpty()
-                val isPermissionDenied = e is FirebaseFirestoreException &&
-                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
-                    rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
-                    rawMsg.contains("Missing or insufficient permissions", ignoreCase = true)
-                publishError = if (isPermissionDenied) {
-                    "Post could not be saved right now. Please try again later."
-                } else {
-                    rawMsg.ifBlank { "Publish failed" }
-                }
+                val rawMsg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "Publish failed"
+                publishError = rawMsg
                 inlinePreviewToast = null
             } finally {
                 runCatching { tempFile?.delete() }
@@ -689,6 +693,28 @@ fun ProCameraPreviewEditor(
         if (isBusy) return
         showFriendPickerDialog = false
         showEditVideoSheet = false
+        val directUriSender = onSendMediaUriToFriend
+        if (directUriSender != null) {
+            isBusy = true
+            busyLabel = "Sending Photo..."
+            musicPlayer.stop()
+            exoPlayer?.pause()
+            directUriSender(
+                chat,
+                mediaUri,
+                caption.trim(),
+                mediaType == "VIDEO",
+                selectedMusic?.title
+            ) { ok, errMsg ->
+                isBusy = false
+                if (ok) {
+                    onCloseAll()
+                } else {
+                    inlinePreviewToast = errMsg.ifBlank { "Photo send failed." }
+                }
+            }
+            return
+        }
         isBusy = true
         busyLabel = "Sending Snap..."
         scope.launch {
@@ -1450,7 +1476,8 @@ fun ProCameraPreviewEditor(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp + navBarFallbackDp),
+                .padding(bottom = 48.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

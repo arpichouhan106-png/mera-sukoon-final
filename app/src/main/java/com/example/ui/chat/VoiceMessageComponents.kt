@@ -720,7 +720,8 @@ fun VoiceChatInputBar(
     voiceEffectLabel: String? = null,
     magicVoiceAccessory: (@Composable () -> Unit)? = null,
     onOpenCamera: (() -> Unit)? = null,
-    onSendMedia: ((String, Boolean) -> Unit)? = null
+    onSendMedia: ((String, Boolean) -> Unit)? = null,
+    onSendMediaUri: ((android.net.Uri, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val recorder = remember(context) {
@@ -758,18 +759,22 @@ fun VoiceChatInputBar(
                 contract = ActivityResultContracts.PickVisualMedia()
             ) { uri ->
                 if (uri != null) {
-                    try {
-                        val cr = context.contentResolver
-                        val isVid = cr.getType(uri)?.startsWith("video") == true
-                        val stream = cr.openInputStream(uri)
-                        val bytes = stream?.readBytes()
-                        stream?.close()
-                        if (bytes != null) {
-                            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT)
-                            onSendMedia?.invoke(b64, isVid)
+                    val cr = context.contentResolver
+                    val isVid = cr.getType(uri)?.startsWith("video") == true
+                    if (onSendMediaUri != null) {
+                        onSendMediaUri(uri, isVid)
+                    } else {
+                        try {
+                            val stream = cr.openInputStream(uri)
+                            val bytes = stream?.readBytes()
+                            stream?.close()
+                            if (bytes != null) {
+                                val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT)
+                                onSendMedia?.invoke(b64, isVid)
+                            }
+                        } catch (e: Exception) {
+                            onShowMessage("Media load error")
                         }
-                    } catch (e: Exception) {
-                        onShowMessage("Media load error")
                     }
                 }
             }
@@ -805,6 +810,7 @@ fun VoiceChatInputBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .padding(bottom = 48.dp)
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Row(
@@ -995,6 +1001,8 @@ fun VoiceChatInputBar(
                 shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 48.dp)
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Row(

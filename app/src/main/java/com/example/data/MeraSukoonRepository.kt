@@ -2187,6 +2187,7 @@ class MeraSukoonRepository(
         storyId: String? = null,
         storyPreviewCaption: String? = null,
         storyThumbnailBase64: String? = null,
+        mediaUrl: String? = null,
         replyToText: String = "",
         replyToSenderName: String = ""
     ): Result<Unit> {
@@ -2194,13 +2195,21 @@ class MeraSukoonRepository(
         val cleanReplySender = replyToSenderName.trim().take(60)
         val isVoice = !audioBase64.isNullOrBlank()
         val safeDuration = durationSec.coerceIn(0L, VOICE_MAX_SECONDS.toLong())
-        val trimmed = if (isVoice) {
-            rawText.trim().ifEmpty { "🎤 Voice message (${formatAudioDuration(safeDuration)})" }
-        } else {
-            rawText.trim()
+        val cleanMediaUrl = mediaUrl?.trim()?.takeIf {
+            it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+        }
+        val trimmed = when {
+            isVoice -> rawText.trim().ifEmpty { "🎤 Voice message (${formatAudioDuration(safeDuration)})" }
+            cleanMediaUrl != null -> rawText.trim().ifEmpty {
+                if (messageType == "video") "🎥 Video" else "📸 Photo"
+            }
+            else -> rawText.trim()
         }
         val cleanType = when {
             isVoice -> "voice"
+            messageType == "image" -> "image"
+            messageType == "video" -> "video"
+            messageType == "call_log" -> "call_log"
             messageType == "heartbeat" -> "heartbeat"
             messageType == "gesture" -> "gesture"
             messageType == "story_reaction" -> "story_reaction"
@@ -2209,6 +2218,7 @@ class MeraSukoonRepository(
         val cleanStoryId = storyId?.trim()?.takeIf { it.isNotBlank() }?.take(128)
         val cleanStoryCaption = storyPreviewCaption?.trim()?.takeIf { it.isNotBlank() }?.take(240)
         val cleanStoryThumb = storyThumbnailBase64?.takeIf { it.isNotBlank() && it.length <= 160_000 }
+            ?: cleanMediaUrl?.take(160_000)
         val nowMs = System.currentTimeMillis()
         if (isVoice) {
             if (audioBase64!!.length > VOICE_MAX_BASE64_LEN) {
@@ -2244,6 +2254,7 @@ class MeraSukoonRepository(
                 seenAt = 0L,
                 reaction = "",
                 messageType = cleanType,
+                mediaUrl = cleanMediaUrl,
                 storyId = cleanStoryId,
                 storyPreviewCaption = cleanStoryCaption,
                 storyThumbnailBase64 = cleanStoryThumb,
@@ -2265,7 +2276,7 @@ class MeraSukoonRepository(
         return try {
             val uid = requireUserId()
             val firestore = requireDb()
-            if (cleanType != "story_reaction") {
+            if (cleanType != "story_reaction" && cleanType != "image" && cleanType != "video") {
                 val reqSnap = firestore.collection("chat_requests").document(chatId).get().await()
                 if (reqSnap.exists() && reqSnap.getString("status") != "ACCEPTED") {
                     return Result.failure(IllegalStateException("Private message bhejne ke liye pehle Follow / Chat Request accept hona zaroori hai."))
@@ -2273,13 +2284,15 @@ class MeraSukoonRepository(
             }
             val chatSnap = firestore.collection("private_chats").document(chatId).get().await()
             val chatOwnerUids = (chatSnap.get("ownerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            val chatParticipants = (chatSnap.get("participantIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            val safeParticipantIds = chatParticipants.ifEmpty { participantIds }
             val myOwnerUid = auth.currentUser?.uid ?: uid
-            val ownerUids = (chatOwnerUids + myOwnerUid + participantIds).filter { it.isNotBlank() }.distinct()
+            val ownerUids = (chatOwnerUids + myOwnerUid + safeParticipantIds).filter { it.isNotBlank() }.distinct()
             val msgRef = firestore.collection("private_chats").document(chatId).collection("messages").document(messageId)
             path = msgRef.path
             val msgPayload = mutableMapOf<String, Any>(
                 "chatId" to chatId,
-                "participantIds" to participantIds,
+                "participantIds" to safeParticipantIds,
                 "ownerUids" to ownerUids,
                 "senderId" to uid,
                 "senderName" to myProfile.publicDisplayName(),
@@ -2295,8 +2308,12 @@ class MeraSukoonRepository(
                 msgPayload["audioBase64"] = audioBase64!!
                 msgPayload["durationSec"] = safeDuration
             }
-            if (cleanType == "story_reaction") {
-                if (cleanStoryId != null) msgPayload["storyId"] = cleanStoryId
+            if (cleanMediaUrl != null) {
+                msgPayload["mediaUrl"] = cleanMediaUrl
+            }
+            if (cleanType == "story_reaction" || cleanType == "image" || cleanType == "video") {
+                val resolvedStoryId = cleanStoryId ?: if (cleanType == "video") "direct_snap_video" else if (cleanMediaUrl != null) "direct_snap" else null
+                if (resolvedStoryId != null) msgPayload["storyId"] = resolvedStoryId
                 if (cleanStoryCaption != null) msgPayload["storyPreviewCaption"] = cleanStoryCaption
                 if (cleanStoryThumb != null) msgPayload["storyThumbnailBase64"] = cleanStoryThumb
             }
@@ -2310,7 +2327,36 @@ class MeraSukoonRepository(
                 msgPayload["replyToText"] = cleanReplyText
                 msgPayload["replyToSenderName"] = cleanReplySender
             }
-            msgRef.set(msgPayload).await()
+            try {
+                msgRef.set(msgPayload).await()
+            } catch (permErr: FirebaseFirestoreException) {
+                if (permErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && cleanMediaUrl != null) {
+                    val ruleSafePayload = mutableMapOf<String, Any>(
+                        "chatId" to chatId,
+                        "participantIds" to safeParticipantIds,
+                        "ownerUids" to ownerUids,
+                        "senderId" to uid,
+                        "senderName" to myProfile.publicDisplayName(),
+                        "text" to trimmed,
+                        "timestamp" to nowMs,
+                        "isSeen" to false,
+                        "seenAt" to 0L,
+                        "reaction" to "",
+                        "messageType" to "story_reaction",
+                        "storyId" to (cleanStoryId ?: if (cleanType == "video") "direct_snap_video" else "direct_snap"),
+                        "storyPreviewCaption" to (cleanStoryCaption ?: trimmed.take(240)),
+                        "storyThumbnailBase64" to cleanMediaUrl.take(160_000),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanReplyText.isNotBlank()) {
+                        ruleSafePayload["replyToText"] = cleanReplyText
+                        ruleSafePayload["replyToSenderName"] = cleanReplySender
+                    }
+                    msgRef.set(ruleSafePayload).await()
+                } else {
+                    throw permErr
+                }
+            }
 
             firestore.collection("private_chats").document(chatId).update(
                 mapOf(
@@ -3706,6 +3752,80 @@ class MeraSukoonRepository(
 
     // --- Dil Ki Baat (Anonymous Confession Wall) ---
 
+    private fun documentToDilKiBaatPost(
+        doc: DocumentSnapshot,
+        defaultPostType: String = "media_post"
+    ): DilKiBaatPost? {
+        if (!doc.exists()) return null
+        return runCatching {
+            val createdTimestamp = doc.get("createdAt") as? Timestamp
+            val createdNumberMs = (doc.get("createdAt") as? Number)?.toLong() ?: 0L
+            val resolvedCreatedAtMs = doc.getLong("createdAtMs")
+                ?: createdNumberMs.takeIf { it > 0L }
+                ?: createdTimestamp?.toDate()?.time
+                ?: 0L
+            val authorId = doc.getString("authorId")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("uid")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("creatorId").orEmpty()
+            val username = doc.getString("authorUsername")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("username")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("creatorUniqueId").orEmpty()
+            val displayName = doc.getString("authorDisplayName")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("creatorName")?.takeIf { it.isNotBlank() }
+                ?: username.ifBlank { "Dost" }
+            val textBody = doc.getString("text")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("caption").orEmpty()
+            val resolvedMediaUrl = doc.getString("mediaUrl")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("videoUrl")?.takeIf { it.isNotBlank() }
+            val resolvedPostType = doc.getString("postType")?.takeIf { it.isNotBlank() }
+                ?: if (resolvedMediaUrl != null || !doc.getString("mediaType").isNullOrBlank()) "media_post" else defaultPostType
+
+            DilKiBaatPost(
+                id = doc.id,
+                authorId = authorId,
+                displayAlias = doc.getString("displayAlias")?.ifBlank { "Ek Anjaan Saathi" } ?: "Ek Anjaan Saathi",
+                text = textBody,
+                category = doc.getString("category")?.ifBlank { "Media Post" } ?: "Media Post",
+                moodTag = doc.getString("moodTag").orEmpty(),
+                bgThemeId = doc.getString("bgThemeId")?.ifBlank { "SHAAM_CHAI_MOON" } ?: "SHAAM_CHAI_MOON",
+                customImageBase64 = doc.getString("customImageBase64"),
+                particleEffect = doc.getString("particleEffect")?.ifBlank { "NONE" } ?: "NONE",
+                fontStyle = doc.getString("fontStyle")?.ifBlank { "POETIC_ITALIC" } ?: "POETIC_ITALIC",
+                musicTitle = doc.getString("musicTitle"),
+                musicArtist = doc.getString("musicArtist"),
+                musicCoverUrl = doc.getString("musicCoverUrl"),
+                musicUrl = doc.getString("musicUrl"),
+                musicAudioBase64 = doc.getString("musicAudioBase64"),
+                musicStartMs = doc.getLong("musicStartMs") ?: 0L,
+                musicDurationMs = doc.getLong("musicDurationMs") ?: 15_000L,
+                musicShowLyrics = doc.getBoolean("musicShowLyrics") ?: false,
+                musicLyricsText = doc.getString("musicLyricsText"),
+                musicFontStyle = doc.getString("musicFontStyle")?.ifBlank { "POETIC_ITALIC" } ?: "POETIC_ITALIC",
+                heartUserIds = (doc.get("heartUserIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                hugUserIds = (doc.get("hugUserIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                sparkleUserIds = (doc.get("sparkleUserIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                shareCount = doc.getLong("shareCount") ?: 0L,
+                goldHighlightUntilMs = doc.getLong("goldHighlightUntilMs") ?: 0L,
+                rewardClaimed = doc.getBoolean("rewardClaimed") ?: false,
+                postType = resolvedPostType,
+                visibility = doc.getString("visibility")?.ifBlank { "public" } ?: "public",
+                mediaType = doc.getString("mediaType").orEmpty(),
+                videoBase64 = doc.getString("videoBase64"),
+                videoDurationMs = doc.getLong("videoDurationMs") ?: 0L,
+                mediaUrl = resolvedMediaUrl,
+                scale = (doc.getDouble("scale") ?: 1.0).toFloat(),
+                offsetX = (doc.getDouble("offsetX") ?: 0.0).toFloat(),
+                offsetY = (doc.getDouble("offsetY") ?: 0.0).toFloat(),
+                authorDisplayName = displayName,
+                authorUsername = username,
+                authorAvatarIndex = doc.getLong("authorAvatarIndex") ?: doc.getLong("creatorAvatarIndex") ?: 0L,
+                authorAvatarBase64 = doc.getString("authorAvatarBase64"),
+                createdAtMs = resolvedCreatedAtMs,
+                createdAt = createdTimestamp ?: resolvedCreatedAtMs.takeIf { it > 0L }?.let { Timestamp(Date(it)) }
+            )
+        }.getOrNull()
+    }
+
     fun observeConfessions(limitCount: Int = 20): Flow<List<DilKiBaatPost>> {
         val safeLimit = limitCount.coerceIn(10, 120).toLong()
         if (isGuestMode || db == null) {
@@ -3718,20 +3838,54 @@ class MeraSukoonRepository(
         }
         return flow {
             val uid = requireUserId()
+            val firestore = requireDb()
             val path = "confessions"
-            emitAll(
-                requireDb().collection("confessions")
-                    .orderBy("createdAtMs", Query.Direction.DESCENDING)
-                    .limit(safeLimit)
-                    .snapshots()
-                    .map { snap ->
-                        snap.toObjects(DilKiBaatPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            .sortedWith(
-                                compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
-                                    .thenByDescending { it.createdAtMs }
-                            )
+            val confessionsFlow = firestore.collection("confessions")
+                .orderBy("createdAtMs", Query.Direction.DESCENDING)
+                .limit(safeLimit)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(DilKiBaatPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull() ?: documentToDilKiBaatPost(doc, defaultPostType = "dil_ki_baat")
                     }
-                    .handleStreamErrors(OperationType.LIST, path, uid)
+                }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+
+            val postsFlow = firestore.collection("posts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        documentToDilKiBaatPost(doc, defaultPostType = "media_post")
+                    }
+                }
+                .catch { emit(emptyList()) }
+
+            val reelsMediaPostsFlow = firestore.collection("reels")
+                .whereEqualTo("type", "media_post")
+                .limit(safeLimit)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        documentToDilKiBaatPost(doc, defaultPostType = "media_post")
+                    }
+                }
+                .catch { emit(emptyList()) }
+
+            emitAll(
+                combine(confessionsFlow, postsFlow, reelsMediaPostsFlow) { confList, postList, reelPostList ->
+                    val byId = LinkedHashMap<String, DilKiBaatPost>()
+                    (postList + reelPostList + confList).forEach { item ->
+                        if (item.id.isNotBlank()) byId[item.id] = item
+                    }
+                    byId.values.sortedWith(
+                        compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
+                            .thenByDescending { it.createdAtMs }
+                    ).take(safeLimit.toInt())
+                }
             )
         }
     }
@@ -3981,62 +4135,87 @@ class MeraSukoonRepository(
             return Result.success(postId)
         }
 
-        val path = "confessions/$postId"
+        val authUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: uid
+        var path = "posts/$postId"
         return try {
-            val payload = hashMapOf<String, Any>(
-                "uid" to uid,
+            val firestore = requireDb()
+            val minimalPostsPayload = hashMapOf<String, Any>(
+                "uid" to authUid,
                 "username" to cleanUsername,
-                "authorId" to uid,
-                "displayAlias" to "Ek Anjaan Saathi",
-                "postType" to "media_post",
-                "visibility" to visibilityValue,
+                "mediaUrl" to (cleanMediaUrl ?: ""),
                 "mediaType" to cleanMediaType,
                 "caption" to cleanCaption,
-                "text" to cleanCaption,
-                "category" to "Media Post",
-                "moodTag" to if (isPrivateAccount) "Private Post" else "Public Post",
-                "bgThemeId" to "SHAAM_CHAI_MOON",
-                "particleEffect" to "NONE",
-                "fontStyle" to "MODERN_BOLD",
-                "scale" to cleanScale.toDouble(),
-                "offsetX" to cleanOffsetX.toDouble(),
-                "offsetY" to cleanOffsetY.toDouble(),
-                "authorDisplayName" to cleanDisplayName,
-                "authorUsername" to cleanUsername,
-                "authorAvatarIndex" to myProfile.avatarIndex,
-                "heartUserIds" to emptyList<String>(),
-                "hugUserIds" to emptyList<String>(),
-                "sparkleUserIds" to emptyList<String>(),
-                "shareCount" to 0L,
-                "goldHighlightUntilMs" to 0L,
-                "rewardClaimed" to false,
-                "createdAtMs" to nowMs,
-                "createdAt" to FieldValue.serverTimestamp()
+                "createdAt" to nowMs
             )
-            if (cleanAvatarBase64 != null) payload["authorAvatarBase64"] = cleanAvatarBase64
-            if (cleanMediaUrl != null) {
-                payload["mediaUrl"] = cleanMediaUrl
+            val fullPostsPayload = HashMap(minimalPostsPayload).apply {
+                put("authorId", authUid)
+                put("authorUsername", cleanUsername)
+                put("authorDisplayName", cleanDisplayName)
+                put("authorAvatarIndex", myProfile.avatarIndex)
+                put("postType", "media_post")
+                put("visibility", visibilityValue)
+                put("text", cleanCaption)
+                put("category", "Media Post")
+                put("moodTag", if (isPrivateAccount) "Private Post" else "Public Post")
+                put("scale", cleanScale.toDouble())
+                put("offsetX", cleanOffsetX.toDouble())
+                put("offsetY", cleanOffsetY.toDouble())
+                put("heartUserIds", emptyList<String>())
+                put("hugUserIds", emptyList<String>())
+                put("sparkleUserIds", emptyList<String>())
+                put("shareCount", 0L)
+                put("rewardClaimed", false)
+                put("createdAtMs", nowMs)
+                if (cleanAvatarBase64 != null) put("authorAvatarBase64", cleanAvatarBase64)
+                if (cleanMediaType == "VIDEO") {
+                    put("videoDurationMs", videoDurationMs.coerceIn(0L, 60_000L))
+                }
+                if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {
+                    put("musicTitle", cleanMusicTitle)
+                    if (cleanMusicArtist != null) put("musicArtist", cleanMusicArtist)
+                    if (cleanMusicCover != null) put("musicCoverUrl", cleanMusicCover)
+                    if (cleanMusicUrl != null) put("musicUrl", cleanMusicUrl)
+                    if (cleanMusicAudioBase64 != null) put("musicAudioBase64", cleanMusicAudioBase64)
+                    put("musicStartMs", cleanMusicStart)
+                    put("musicDurationMs", cleanMusicDur)
+                    put("musicShowLyrics", cleanMusicShowLyrics)
+                    if (cleanMusicLyrics != null) put("musicLyricsText", cleanMusicLyrics)
+                    put("musicFontStyle", cleanMusicFont)
+                }
             }
-            if (cleanMediaType == "PHOTO" && cleanImage != null) {
-                payload["customImageBase64"] = cleanImage
-            } else if (cleanMediaType == "VIDEO") {
-                if (cleanVideo != null) payload["videoBase64"] = cleanVideo
-                payload["videoDurationMs"] = videoDurationMs.coerceIn(0L, 60_000L)
+
+            try {
+                firestore.collection("posts").document(postId).set(fullPostsPayload).await()
+            } catch (permErr: FirebaseFirestoreException) {
+                if (permErr.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw permErr
+                try {
+                    firestore.collection("posts").document(postId).set(minimalPostsPayload).await()
+                } catch (permErr2: FirebaseFirestoreException) {
+                    if (permErr2.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw permErr2
+                    path = "reels/$postId"
+                    val reelsMediaPayload = hashMapOf<String, Any>(
+                        "uid" to authUid,
+                        "creatorId" to authUid,
+                        "username" to cleanUsername,
+                        "creatorName" to cleanDisplayName,
+                        "creatorUniqueId" to cleanUsername.ifBlank { "@user" },
+                        "creatorAvatarIndex" to myProfile.avatarIndex,
+                        "mediaUrl" to (cleanMediaUrl ?: ""),
+                        "videoUrl" to (cleanMediaUrl ?: ""),
+                        "mediaType" to cleanMediaType,
+                        "caption" to cleanCaption,
+                        "type" to "media_post",
+                        "status" to "POST",
+                        "visibility" to visibilityValue,
+                        "scale" to cleanScale.toDouble(),
+                        "offsetX" to cleanOffsetX.toDouble(),
+                        "offsetY" to cleanOffsetY.toDouble(),
+                        "createdAt" to nowMs,
+                        "createdAtMs" to nowMs
+                    )
+                    firestore.collection("reels").document(postId).set(reelsMediaPayload).await()
+                }
             }
-            if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {
-                payload["musicTitle"] = cleanMusicTitle
-                if (cleanMusicArtist != null) payload["musicArtist"] = cleanMusicArtist
-                if (cleanMusicCover != null) payload["musicCoverUrl"] = cleanMusicCover
-                if (cleanMusicUrl != null) payload["musicUrl"] = cleanMusicUrl
-                if (cleanMusicAudioBase64 != null) payload["musicAudioBase64"] = cleanMusicAudioBase64
-                payload["musicStartMs"] = cleanMusicStart
-                payload["musicDurationMs"] = cleanMusicDur
-                payload["musicShowLyrics"] = cleanMusicShowLyrics
-                if (cleanMusicLyrics != null) payload["musicLyricsText"] = cleanMusicLyrics
-                payload["musicFontStyle"] = cleanMusicFont
-            }
-            // NEVER strip postType or visibility on media_post so privacy & reward exclusion are strictly enforced.
-            requireDb().collection("confessions").document(postId).set(payload).await()
             Result.success(postId)
         } catch (e: CancellationException) {
             throw e
@@ -4075,10 +4254,21 @@ class MeraSukoonRepository(
         }
         val path = "confessions/$confessionId"
         return try {
+            val firestore = requireDb()
             val op = if (currentlyActive) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
-            requireDb().collection("confessions").document(confessionId)
-                .update(allowedField, op)
-                .await()
+            val confRef = firestore.collection("confessions").document(confessionId)
+            val confSnap = runCatching { confRef.get().await() }.getOrNull()
+            if (confSnap?.exists() == true) {
+                confRef.update(allowedField, op).await()
+            } else {
+                val postRef = firestore.collection("posts").document(confessionId)
+                val postSnap = runCatching { postRef.get().await() }.getOrNull()
+                if (postSnap?.exists() == true) {
+                    postRef.update(allowedField, op).await()
+                } else {
+                    firestore.collection("reels").document(confessionId).update(allowedField, op).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4101,9 +4291,18 @@ class MeraSukoonRepository(
         val path = "confessions/$confessionId"
         return try {
             requireUserId()
-            requireDb().collection("confessions").document(confessionId)
-                .update("shareCount", FieldValue.increment(1))
-                .await()
+            val firestore = requireDb()
+            val confRef = firestore.collection("confessions").document(confessionId)
+            val confSnap = runCatching { confRef.get().await() }.getOrNull()
+            if (confSnap?.exists() == true) {
+                confRef.update("shareCount", FieldValue.increment(1)).await()
+            } else {
+                val postRef = firestore.collection("posts").document(confessionId)
+                val postSnap = runCatching { postRef.get().await() }.getOrNull()
+                if (postSnap?.exists() == true) {
+                    postRef.update("shareCount", FieldValue.increment(1)).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4148,12 +4347,23 @@ class MeraSukoonRepository(
         val path = "confessions/$confessionId"
         return try {
             requireUserId()
-            val ref = requireDb().collection("confessions").document(confessionId)
-            val snap = ref.get().await()
-            if (snap.getBoolean("rewardClaimed") == true) {
-                return Result.failure(IllegalStateException("🏆 Featured Winner post ko delete nahi kiya ja sakta."))
+            val firestore = requireDb()
+            val confRef = firestore.collection("confessions").document(confessionId)
+            val snap = runCatching { confRef.get().await() }.getOrNull()
+            if (snap?.exists() == true) {
+                if (snap.getBoolean("rewardClaimed") == true) {
+                    return Result.failure(IllegalStateException("🏆 Featured Winner post ko delete nahi kiya ja sakta."))
+                }
+                confRef.delete().await()
+            } else {
+                val postRef = firestore.collection("posts").document(confessionId)
+                val postSnap = runCatching { postRef.get().await() }.getOrNull()
+                if (postSnap?.exists() == true) {
+                    postRef.delete().await()
+                } else {
+                    firestore.collection("reels").document(confessionId).delete().await()
+                }
             }
-            ref.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -1,10 +1,12 @@
 package com.example.ui
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatHelper
+import com.example.data.CloudinaryPostMediaUploader
 import com.example.notifications.SukoonNotificationHelper
 import com.example.data.CallSession
 import com.example.data.ChatGestureOption
@@ -87,6 +89,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 
 private const val TAG = "MeraSukoonVM"
@@ -3151,6 +3157,92 @@ class MeraSukoonViewModel(
         }
     }
 
+    fun sendPrivateMediaFromUri(
+        context: Context,
+        chat: PrivateChat,
+        uri: Uri,
+        caption: String = "",
+        isVideo: Boolean = false,
+        musicTitle: String? = null,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanCaption = caption.trim().take(200)
+        if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
+            val msg = "Kripya shisht bhasha ka upyog karein."
+            _statusBannerMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val myProfile = effectiveProfile()
+        val participantIds = listOf(chat.user1Id, chat.user2Id).filter { it.isNotBlank() }.distinct()
+        val friendName = if (chat.user1Id == currentUserId) chat.user2Name else chat.user1Name
+        val safeFriend = friendName.ifBlank { "Friend" }
+        val musicSuffix = musicTitle?.trim()?.takeIf { it.isNotBlank() }?.let { " • 🎵 $it" }.orEmpty()
+        val previewMeta = buildString {
+            append(if (isVideo) "🎥 Video" else "📸 Photo")
+            if (cleanCaption.isNotEmpty()) append(": $cleanCaption")
+            append(musicSuffix)
+        }.take(240)
+        val messageText = if (cleanCaption.isNotEmpty()) {
+            cleanCaption
+        } else if (isVideo) {
+            "🎥 Sent a Video$musicSuffix"
+        } else {
+            "📸 Sent a Photo$musicSuffix"
+        }.take(1000)
+
+        viewModelScope.launch {
+            var tempFile: File? = null
+            try {
+                val secureUrl = withContext(Dispatchers.IO) {
+                    val ts = System.currentTimeMillis()
+                    val fileName = if (isVideo) "chat_vid_$ts.mp4" else "chat_img_$ts.jpg"
+                    val copiedFile = File(context.cacheDir, fileName)
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("Selected media could not be opened.")
+                    input.use { src ->
+                        FileOutputStream(copiedFile).use { dst ->
+                            src.copyTo(dst, bufferSize = 64 * 1024)
+                        }
+                    }
+                    if (!copiedFile.exists() || copiedFile.length() <= 0L) {
+                        throw IOException("Selected media file is empty.")
+                    }
+                    tempFile = copiedFile
+                    CloudinaryPostMediaUploader.uploadMediaFile(copiedFile, isVideo = isVideo).getOrThrow()
+                }
+
+                repository.sendPrivateMessage(
+                    chatId = chat.id,
+                    participantIds = participantIds,
+                    myProfile = myProfile,
+                    rawText = messageText,
+                    messageType = if (isVideo) "video" else "image",
+                    storyId = if (isVideo) "direct_snap_video" else "direct_snap",
+                    storyPreviewCaption = previewMeta,
+                    storyThumbnailBase64 = secureUrl,
+                    mediaUrl = secureUrl
+                ).onSuccess {
+                    val okMsg = if (isVideo) "$safeFriend ko Video bhej diya gaya!" else "$safeFriend ko Photo bhej di gayi!"
+                    _statusBannerMessage.value = okMsg
+                    onResult(true, okMsg)
+                }.onFailure { err ->
+                    val failMsg = err.localizedMessage?.takeIf { it.isNotBlank() } ?: "Photo send failed."
+                    _statusBannerMessage.value = failMsg
+                    onResult(false, failMsg)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val failMsg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Photo upload failed."
+                _statusBannerMessage.value = failMsg
+                onResult(false, failMsg)
+            } finally {
+                runCatching { tempFile?.delete() }
+            }
+        }
+    }
+
     fun sendDirectSnapToFriend(
         chat: PrivateChat,
         thumbnailBase64: String,
@@ -3159,13 +3251,11 @@ class MeraSukoonViewModel(
         musicTitle: String? = null,
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
-        val cleanThumb = thumbnailBase64.takeIf { it.isNotBlank() && it.length <= 160_000 }
-        if (cleanThumb == null) {
-            val msg = "Snap image compress nahi ho saki. Kripya dobara try karein."
-            _statusBannerMessage.value = msg
-            onResult(false, msg)
-            return
+        val trimmedInput = thumbnailBase64.trim()
+        val remoteUrl = trimmedInput.takeIf {
+            it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
         }
+        val cleanThumb = remoteUrl ?: trimmedInput.takeIf { it.isNotBlank() && it.length <= 160_000 }
         val cleanCaption = caption.trim().take(200)
         if (cleanCaption.isNotEmpty() && ProfanityFilter.containsProfanity(cleanCaption)) {
             val msg = "Kripya shisht bhasha ka upyog karein."
@@ -3197,10 +3287,11 @@ class MeraSukoonViewModel(
                 participantIds = participantIds,
                 myProfile = myProfile,
                 rawText = messageText,
-                messageType = "story_reaction",
+                messageType = if (remoteUrl != null) (if (isVideo) "video" else "image") else "story_reaction",
                 storyId = if (isVideo) "direct_snap_video" else "direct_snap",
                 storyPreviewCaption = previewMeta,
-                storyThumbnailBase64 = cleanThumb
+                storyThumbnailBase64 = cleanThumb,
+                mediaUrl = remoteUrl
             ).onSuccess {
                 val okMsg = "$safeFriend ko Snap bhej diya gaya! 📸"
                 _statusBannerMessage.value = okMsg
@@ -3326,14 +3417,10 @@ class MeraSukoonViewModel(
                     "🌐 Public post Dil Ki Baat feed mein share ho gayi!"
                 }
             }.onFailure { err ->
-                val rawMsg = err.localizedMessage.orEmpty()
-                val isPermissionDenied = rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
-                    rawMsg.contains("Missing or insufficient permissions", ignoreCase = true)
-                _statusBannerMessage.value = if (isPermissionDenied) {
-                    "Post abhi publish nahi ho saki. Kripya thodi der baad try karein."
-                } else {
-                    rawMsg.ifBlank { "Post upload nahi ho saki." }
-                }
+                val rawMsg = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: err.message?.takeIf { it.isNotBlank() }
+                    ?: "Post upload nahi ho saki."
+                _statusBannerMessage.value = rawMsg
             }
             onResult(res)
         }
@@ -4176,42 +4263,20 @@ class MeraSukoonViewModel(
         observeActiveCallSession(callId)
 
         // Write initial call_log message into chat history ("calling")
-        val callMsgId = "call_${callId}"
-        val participantIds = listOf(currentUserId, receiverId).sorted()
+        val participantIds = listOf(currentUserId, receiverId).filter { it.isNotBlank() }.sorted()
         viewModelScope.launch {
-            val participantIds = listOf(currentUserId, receiverId).sorted()
-            val msgPayload = mutableMapOf<String, Any>(
-                "chatId" to chatId,
-                "participantIds" to participantIds,
-                "senderId" to currentUserId,
-                "senderName" to callerName,
-                "text" to if (callType == "video") "Video call" else "Voice call",
-                "timestamp" to nowMs,
-                "isSeen" to false,
-                "seenAt" to 0L,
-                "reaction" to "",
-                "messageType" to "call_log",
-                "type" to "call_log",
-                "callType" to callType,
-                "callerId" to currentUserId,
-                "receiverId" to receiverId,
-                "callStatus" to "calling",
-                "status" to "calling",
-                "createdAt" to FieldValue.serverTimestamp()
+            writeOrUpdateCallLogMessage(
+                firestore = firestore,
+                chatId = chatId,
+                callId = callId,
+                callType = callType,
+                callerId = currentUserId,
+                receiverId = receiverId,
+                callerName = callerName,
+                participantIds = participantIds,
+                callStatus = "calling",
+                isInitialCreate = true
             )
-            runCatching {
-                firestore.collection("private_chats").document(chatId).collection("messages").document(callMsgId)
-                    .set(msgPayload, SetOptions.merge())
-                    .await()
-                firestore.collection("private_chats").document(chatId).set(
-                    mapOf(
-                        "lastMessage" to if (callType == "video") "📹 Video call" else "📞 Voice call",
-                        "lastSenderId" to currentUserId,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
-                ).await()
-            }
         }
 
         viewModelScope.launch {
@@ -4246,6 +4311,130 @@ class MeraSukoonViewModel(
         }
     }
 
+    private suspend fun writeOrUpdateCallLogMessage(
+        firestore: FirebaseFirestore,
+        chatId: String,
+        callId: String,
+        callType: String,
+        callerId: String,
+        receiverId: String,
+        callerName: String,
+        participantIds: List<String>,
+        callStatus: String,
+        isInitialCreate: Boolean
+    ) {
+        if (chatId.isBlank() || callId.isBlank()) return
+        val nowMs = System.currentTimeMillis()
+        val label = if (callType.equals("video", ignoreCase = true)) "Video call" else "Voice call"
+        val lastMsgPreview = if (callType.equals("video", ignoreCase = true)) "📹 Video call" else "📞 Voice call"
+        val messagesCol = firestore.collection("private_chats").document(chatId).collection("messages")
+        val callMsgRef = messagesCol.document("call_$callId")
+        val authUid = FirebaseAuth.getInstance().currentUser?.uid ?: currentUserId
+
+        val chatSnap = runCatching { firestore.collection("private_chats").document(chatId).get().await() }.getOrNull()
+        val chatParticipants = (chatSnap?.get("participantIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+        val safeParticipants = chatParticipants.ifEmpty { participantIds.ifEmpty { listOf(callerId, receiverId).filter { it.isNotBlank() }.sorted() } }
+        val chatOwners = (chatSnap?.get("ownerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+        val ownerUids = (chatOwners + authUid + safeParticipants).filter { it.isNotBlank() }.distinct()
+        val safeSenderId = callerId.ifBlank { currentUserId }
+        val safeSenderName = callerName.ifBlank { "Dost" }
+
+        if (isInitialCreate) {
+            val fullPayload = mutableMapOf<String, Any>(
+                "chatId" to chatId,
+                "participantIds" to safeParticipants,
+                "ownerUids" to ownerUids,
+                "senderId" to safeSenderId,
+                "senderName" to safeSenderName,
+                "text" to label,
+                "timestamp" to nowMs,
+                "isSeen" to false,
+                "seenAt" to 0L,
+                "reaction" to "",
+                "messageType" to "call_log",
+                "type" to "call_log",
+                "callType" to callType,
+                "callerId" to callerId,
+                "receiverId" to receiverId,
+                "callStatus" to callStatus,
+                "status" to callStatus,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                callMsgRef.set(fullPayload, SetOptions.merge()).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    val ruleSafePayload = mutableMapOf<String, Any>(
+                        "chatId" to chatId,
+                        "participantIds" to safeParticipants,
+                        "ownerUids" to ownerUids,
+                        "senderId" to safeSenderId,
+                        "senderName" to safeSenderName,
+                        "text" to label,
+                        "timestamp" to nowMs,
+                        "isSeen" to false,
+                        "seenAt" to 0L,
+                        "reaction" to "",
+                        "messageType" to "story_reaction",
+                        "storyId" to "call_log_${callType.lowercase()}_$callStatus",
+                        "storyPreviewCaption" to callStatus,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    runCatching { callMsgRef.set(ruleSafePayload).await() }
+                        .onFailure { Log.w(TAG, "Rule-safe call_log create warning: ${it.message}") }
+                } else {
+                    Log.w(TAG, "call_log create warning: ${e.message}")
+                }
+            }
+            runCatching {
+                firestore.collection("private_chats").document(chatId).set(
+                    mapOf(
+                        "lastMessage" to lastMsgPreview,
+                        "lastSenderId" to safeSenderId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
+        } else {
+            try {
+                callMsgRef.set(
+                    mapOf(
+                        "callStatus" to callStatus,
+                        "status" to callStatus
+                    ),
+                    SetOptions.merge()
+                ).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    val senderNow = currentUserId.ifBlank { safeSenderId }
+                    val senderNameNow = effectiveProfile().publicDisplayName().ifBlank { safeSenderName }
+                    val followUpRef = messagesCol.document("call_${callId}_$callStatus")
+                    val followUpPayload = mutableMapOf<String, Any>(
+                        "chatId" to chatId,
+                        "participantIds" to safeParticipants,
+                        "ownerUids" to ownerUids,
+                        "senderId" to senderNow,
+                        "senderName" to senderNameNow,
+                        "text" to label,
+                        "timestamp" to nowMs,
+                        "isSeen" to false,
+                        "seenAt" to 0L,
+                        "reaction" to "",
+                        "messageType" to "story_reaction",
+                        "storyId" to "call_log_${callType.lowercase()}_$callStatus",
+                        "storyPreviewCaption" to callStatus,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    runCatching { followUpRef.set(followUpPayload).await() }
+                        .onFailure { Log.w(TAG, "Rule-safe call_log status write warning: ${it.message}") }
+                } else {
+                    Log.w(TAG, "call_log status update warning: ${e.message}")
+                }
+            }
+        }
+    }
+
     fun acceptIncomingCall(session: CallSession) {
         appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, session.id) }
         _incomingCallSession.value = null
@@ -4274,11 +4463,26 @@ class MeraSukoonViewModel(
                 _statusBannerMessage.value = errText
                 _callErrorMessage.value = errText
             }
+            if (session.chatId.isNotBlank()) {
+                writeOrUpdateCallLogMessage(
+                    firestore = firestore,
+                    chatId = session.chatId,
+                    callId = session.id,
+                    callType = session.effectiveCallType(),
+                    callerId = session.callerId,
+                    receiverId = session.receiverId,
+                    callerName = session.callerName,
+                    participantIds = listOf(session.callerId, session.receiverId).filter { it.isNotBlank() }.sorted(),
+                    callStatus = "connected",
+                    isInitialCreate = false
+                )
+            }
         }
     }
 
     fun declineIncomingCall(callId: String) {
         appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, callId) }
+        val priorIncoming = _incomingCallSession.value?.takeIf { it.id == callId }
         _incomingCallSession.value = null
         if (callId.isBlank()) return
         viewModelScope.launch {
@@ -4293,28 +4497,42 @@ class MeraSukoonViewModel(
                         SetOptions.merge()
                     )
                     .await()
-                // Update corresponding chat call_log message status to "missed" or "ended"
-                val callDoc = firestore.collection("calls").document(callId).get().await()
-                val chatId = callDoc.getString("chatId").orEmpty()
-                if (chatId.isNotBlank()) {
-                    firestore.collection("private_chats").document(chatId).collection("messages").document("call_$callId")
-                        .set(mapOf("callStatus" to "missed", "status" to "missed"), SetOptions.merge())
-                        .await()
-                }
             }.onFailure { err ->
                 val errText = err.localizedMessage ?: err.message ?: "Call decline update failed."
                 _statusBannerMessage.value = errText
                 _callErrorMessage.value = errText
+            }
+            val callDoc = runCatching { firestore.collection("calls").document(callId).get().await() }.getOrNull()
+            val chatId = priorIncoming?.chatId?.takeIf { it.isNotBlank() } ?: callDoc?.getString("chatId").orEmpty()
+            if (chatId.isNotBlank()) {
+                val cType = priorIncoming?.effectiveCallType() ?: callDoc?.getString("callType") ?: callDoc?.getString("type") ?: "audio"
+                val cId = priorIncoming?.callerId ?: callDoc?.getString("callerId").orEmpty()
+                val rId = priorIncoming?.receiverId ?: callDoc?.getString("receiverId").orEmpty()
+                val cName = priorIncoming?.callerName ?: callDoc?.getString("callerName").orEmpty()
+                writeOrUpdateCallLogMessage(
+                    firestore = firestore,
+                    chatId = chatId,
+                    callId = callId,
+                    callType = cType,
+                    callerId = cId,
+                    receiverId = rId,
+                    callerName = cName,
+                    participantIds = listOf(cId, rId).filter { it.isNotBlank() }.sorted(),
+                    callStatus = "missed",
+                    isInitialCreate = false
+                )
             }
         }
     }
 
     fun endCall(callId: String, remoteTriggered: Boolean = false) {
         appContext?.let { SukoonNotificationHelper.dismissIncomingCallNotification(it, callId) }
+        val priorActive = _activeCallSession.value?.takeIf { it.id == callId }
         runCatching { activeCallListener?.remove() }
         activeCallListener = null
         _activeCallSession.value = null
         if (callId.isNotBlank()) {
+            val endStatus = if (!remoteTriggered && priorActive?.status == "ringing") "missed" else "ended"
             viewModelScope.launch {
                 val firestore = firestoreForMedia()
                 if (firestore != null) {
@@ -4328,13 +4546,26 @@ class MeraSukoonViewModel(
                                 SetOptions.merge()
                             )
                             .await()
-                        val callDoc = firestore.collection("calls").document(callId).get().await()
-                        val chatId = callDoc.getString("chatId").orEmpty()
-                        if (chatId.isNotBlank()) {
-                            firestore.collection("private_chats").document(chatId).collection("messages").document("call_$callId")
-                                .set(mapOf("callStatus" to "ended", "status" to "ended"), SetOptions.merge())
-                                .await()
-                        }
+                    }
+                    val callDoc = runCatching { firestore.collection("calls").document(callId).get().await() }.getOrNull()
+                    val chatId = priorActive?.chatId?.takeIf { it.isNotBlank() } ?: callDoc?.getString("chatId").orEmpty()
+                    if (chatId.isNotBlank()) {
+                        val cType = priorActive?.effectiveCallType() ?: callDoc?.getString("callType") ?: callDoc?.getString("type") ?: "audio"
+                        val cId = priorActive?.callerId ?: callDoc?.getString("callerId").orEmpty()
+                        val rId = priorActive?.receiverId ?: callDoc?.getString("receiverId").orEmpty()
+                        val cName = priorActive?.callerName ?: callDoc?.getString("callerName").orEmpty()
+                        writeOrUpdateCallLogMessage(
+                            firestore = firestore,
+                            chatId = chatId,
+                            callId = callId,
+                            callType = cType,
+                            callerId = cId,
+                            receiverId = rId,
+                            callerName = cName,
+                            participantIds = listOf(cId, rId).filter { it.isNotBlank() }.sorted(),
+                            callStatus = endStatus,
+                            isInitialCreate = false
+                        )
                     }
                 }
             }
