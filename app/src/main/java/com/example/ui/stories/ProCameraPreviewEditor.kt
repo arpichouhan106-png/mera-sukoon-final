@@ -3,9 +3,9 @@ package com.example.ui.stories
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.net.Uri
-import android.view.MotionEvent
 import android.view.TextureView
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -18,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -38,13 +40,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -66,12 +71,21 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.CloudinaryPostMediaUploader
 import com.example.data.PrivateChat
 import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -136,6 +150,10 @@ fun ProCameraPreviewEditor(
             imageBase64: String?,
             videoBase64: String?,
             videoDurationMs: Long,
+            mediaUrl: String?,
+            scale: Float,
+            offsetX: Float,
+            offsetY: Float,
             music: StoryMusicSelection?,
             onResult: (Result<String>) -> Unit
         ) -> Unit
@@ -185,7 +203,15 @@ fun ProCameraPreviewEditor(
     var pendingQuotaAdAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     var isBusy by remember { mutableStateOf(false) }
+    var isPublishing by remember { mutableStateOf(false) }
+    var publishError by remember { mutableStateOf<String?>(null) }
     var busyLabel by remember { mutableStateOf("") }
+
+    var cropAspect by remember(mediaUri) { mutableStateOf(PreviewCropAspect.ORIGINAL) }
+    var mediaScale by remember(mediaUri) { mutableFloatStateOf(1f) }
+    var mediaOffset by remember(mediaUri) { mutableStateOf(Offset.Zero) }
+    var frameWidthPx by remember { mutableFloatStateOf(0f) }
+    var frameHeightPx by remember { mutableFloatStateOf(0f) }
 
     var loadedPhoto by remember(mediaUri) { mutableStateOf<Bitmap?>(null) }
     var videoMeta by remember(mediaUri) { mutableStateOf<VideoMetaInfo?>(null) }
@@ -407,14 +433,25 @@ fun ProCameraPreviewEditor(
     }.distinct()
 
     fun publishToStory() {
-        if (isBusy) return
+        if (isBusy || isPublishing) return
         isBusy = true
         busyLabel = if (mediaType == "VIDEO") "Preparing Video..." else "Posting Story..."
         scope.launch {
             val request = if (mediaType == "PHOTO") {
-                val filteredBmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
-                val b64 = filteredBmp?.let {
-                    encodeBitmapForStoryBase64(it).also { runCatching { filteredBmp.recycle() } }
+                val framedBmp = renderFramedFilteredBitmap(
+                    context = context,
+                    uri = mediaUri,
+                    filter = selectedFilter,
+                    stickers = stickers,
+                    aspect = cropAspect,
+                    scale = mediaScale,
+                    offsetX = mediaOffset.x,
+                    offsetY = mediaOffset.y,
+                    frameWidthPx = frameWidthPx,
+                    frameHeightPx = frameHeightPx
+                )
+                val b64 = framedBmp?.let {
+                    encodeBitmapForStoryBase64(it).also { runCatching { framedBmp.recycle() } }
                 }
                 if (b64 == null) {
                     isBusy = false
@@ -518,70 +555,104 @@ fun ProCameraPreviewEditor(
 
     fun publishMediaPost() {
         val publisher = onPublishMediaPost ?: return
-        if (isBusy) return
+        if (isPublishing || isBusy) return
+        isPublishing = true
         isBusy = true
+        publishError = null
         busyLabel = if (isPrivateAccount) "Publishing Private Post..." else "Publishing Public Post..."
+        musicPlayer.stop()
+        exoPlayer?.pause()
+
         scope.launch {
-            var imgB64: String? = null
-            var vidB64: String? = null
-            var vidDur = 0L
-            if (mediaType == "PHOTO") {
-                val filteredBmp = renderFilteredSnapBitmap(context, mediaUri, selectedFilter, stickers)
-                imgB64 = filteredBmp?.let {
-                    encodeBitmapForStoryBase64(it).also { runCatching { filteredBmp.recycle() } }
+            var tempFile: File? = null
+            try {
+                val savedPostId = withTimeout(35_000L) {
+                    val (uploadFile, mimeType, durationMs) = if (mediaType == "PHOTO") {
+                        val framedFile = renderFramedImageToTempFile(
+                            context = context,
+                            uri = mediaUri,
+                            filter = selectedFilter,
+                            stickers = stickers,
+                            aspect = cropAspect,
+                            scale = mediaScale,
+                            offsetX = mediaOffset.x,
+                            offsetY = mediaOffset.y,
+                            frameWidthPx = frameWidthPx,
+                            frameHeightPx = frameHeightPx
+                        ) ?: throw IllegalStateException("Photo export failed. Please try again.")
+                        Triple(framedFile, "image/jpeg", 0L)
+                    } else {
+                        val copiedFile = CloudinaryPostMediaUploader.copyUriToTempFile(
+                            context = context,
+                            uri = mediaUri,
+                            isVideo = true
+                        )
+                        val mime = withContext(Dispatchers.IO) {
+                            context.contentResolver.getType(mediaUri)?.takeIf { it.isNotBlank() }
+                        } ?: "video/mp4"
+                        val dur = (videoMeta?.durationMs ?: 0L).coerceIn(0L, 60_000L)
+                        Triple(copiedFile, mime, dur)
+                    }
+                    tempFile = uploadFile
+
+                    val secureUrl = CloudinaryPostMediaUploader
+                        .uploadMediaFile(file = uploadFile, mimeType = mimeType)
+                        .getOrThrow()
+
+                    val postResult = suspendCancellableCoroutine<Result<String>> { cont ->
+                        publisher(
+                            mediaType,
+                            caption.trim().ifBlank { overlayText.trim() },
+                            null,
+                            null,
+                            durationMs,
+                            secureUrl,
+                            mediaScale,
+                            mediaOffset.x,
+                            mediaOffset.y,
+                            selectedMusic
+                        ) { result ->
+                            if (cont.isActive) {
+                                cont.resume(result)
+                            }
+                        }
+                    }
+                    postResult.getOrThrow()
                 }
-                if (imgB64 == null) {
-                    isBusy = false
-                    onShowMessage("Photo export nahi ho saki. Dobara try karein.")
-                    return@launch
-                }
-            } else {
-                exoPlayer?.pause()
-                val dur = (videoMeta?.durationMs ?: 15_000L).coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
-                val trimmed = trimAndCompressStoryVideo(
-                    context = context,
-                    sourceUri = mediaUri,
-                    startMs = 0L,
-                    endMs = dur,
-                    muteOriginalAudio = selectedMusic != null || muteOriginalAudio
-                )
-                if (trimmed == null || trimmed.inlineBase64.isNullOrBlank()) {
-                    isBusy = false
-                    onShowMessage("Video compress nahi ho saki (max 60s). Chhoti clip try karein.")
-                    return@launch
-                }
-                vidB64 = trimmed.inlineBase64
-                vidDur = trimmed.durationMs
-            }
-            musicPlayer.stop()
-            exoPlayer?.pause()
-            publisher(
-                mediaType,
-                caption.trim().ifBlank { overlayText.trim() },
-                imgB64,
-                vidB64,
-                vidDur,
-                selectedMusic
-            ) { result ->
-                isBusy = false
-                result.onSuccess {
+
+                if (savedPostId.isNotBlank()) {
+                    Toast.makeText(
+                        context,
+                        if (isPrivateAccount) "Private post published!" else "Public post published!",
+                        Toast.LENGTH_SHORT
+                    ).show()
                     if (onMediaPostPublished != null) {
                         onMediaPostPublished()
                     } else {
                         onCloseAll()
                     }
-                }.onFailure { err ->
-                    val rawMsg = err.localizedMessage.orEmpty()
-                    val isPermissionDenied = err is FirebaseFirestoreException &&
-                        err.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
-                        rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
-                        rawMsg.contains("Missing or insufficient permissions", ignoreCase = true)
-                    inlinePreviewToast = if (isPermissionDenied) {
-                        null
-                    } else {
-                        rawMsg.ifBlank { "Post publish nahi ho saki." }
-                    }
                 }
+            } catch (e: TimeoutCancellationException) {
+                publishError = "Publish timed out. Please check your connection and try again."
+                inlinePreviewToast = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val rawMsg = e.localizedMessage.orEmpty()
+                val isPermissionDenied = e is FirebaseFirestoreException &&
+                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                    rawMsg.contains("Missing or insufficient permissions", ignoreCase = true)
+                publishError = if (isPermissionDenied) {
+                    "Post could not be saved right now. Please try again later."
+                } else {
+                    rawMsg.ifBlank { "Publish failed" }
+                }
+                inlinePreviewToast = null
+            } finally {
+                runCatching { tempFile?.delete() }
+                isPublishing = false
+                isBusy = false
             }
         }
     }
@@ -669,105 +740,154 @@ fun ProCameraPreviewEditor(
                 .padding(horizontal = 4.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .clipToBounds()
-                .background(Color(0xFF0D0F12))
-                .pointerInput(Unit) {
-                    var totalDrag = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onDragEnd = {
-                            if (totalDrag < -72f) showEditVideoSheet = true
-                        },
-                        onVerticalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                        }
-                    )
-                },
+                .background(Color(0xFF0D0F12)),
             contentAlignment = Alignment.Center
         ) {
             val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
             val density = LocalDensity.current
 
-            if (mediaType == "PHOTO") {
-                val bmp = loadedPhoto
-                if (bmp != null) {
-                    val colorFilter = remember(selectedFilter) {
-                        if (selectedFilter == CameraLensFilter.ORIGINAL) null
-                        else ColorFilter.colorMatrix(buildComposeColorMatrix(selectedFilter))
-                    }
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Captured snap preview",
-                        contentScale = ContentScale.Crop,
-                        colorFilter = colorFilter,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    CircularProgressIndicator(color = Color.White)
-                }
+            val targetRatio = cropAspect.ratio
+            val (frameW, frameH) = if (targetRatio == null) {
+                canvasW to canvasH
             } else {
-                val player = exoPlayer
-                if (player != null) {
-                    val videoTextureView = remember {
-                        TextureView(context).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
+                val containerRatio = canvasW / canvasH
+                if (containerRatio > targetRatio) {
+                    (canvasH * targetRatio) to canvasH
+                } else {
+                    canvasW to (canvasW / targetRatio)
+                }
+            }
+            val frameShape = if (cropAspect == PreviewCropAspect.ORIGINAL) {
+                RoundedCornerShape(24.dp)
+            } else {
+                RoundedCornerShape(12.dp)
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(
+                        width = with(density) { frameW.toDp() },
+                        height = with(density) { frameH.toDp() }
+                    )
+                    .clip(frameShape)
+                    .clipToBounds()
+                    .background(Color.Black)
+                    .border(
+                        width = if (cropAspect == PreviewCropAspect.ORIGINAL) 0.dp else 1.5.dp,
+                        color = if (cropAspect == PreviewCropAspect.ORIGINAL) Color.Transparent else Color.White.copy(alpha = 0.78f),
+                        shape = frameShape
+                    )
+                    .onSizeChanged { sz ->
+                        frameWidthPx = sz.width.toFloat()
+                        frameHeightPx = sz.height.toFloat()
+                    }
+                    .pointerInput(mediaUri, mediaType) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (mediaScale * zoom).coerceIn(0.5f, 3.5f)
+                            mediaScale = nextScale
+                            val maxX = frameWidthPx.coerceAtLeast(600f)
+                            val maxY = frameHeightPx.coerceAtLeast(800f)
+                            mediaOffset = Offset(
+                                x = (mediaOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                y = (mediaOffset.y + pan.y).coerceIn(-maxY, maxY)
                             )
                         }
                     }
-                    var latestVideoSize by remember { mutableStateOf<VideoSize?>(null) }
-
-                    fun updateVideoCropTransform(tv: TextureView, vs: VideoSize?) {
-                        val size = vs ?: return
-                        if (size.width <= 0 || size.height <= 0 || tv.width <= 0 || tv.height <= 0) return
-                        val viewW = tv.width.toFloat()
-                        val viewH = tv.height.toFloat()
-                        val videoAspect = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
-                        val viewAspect = viewW / viewH
-                        val sx = if (videoAspect > viewAspect) videoAspect / viewAspect else 1f
-                        val sy = if (videoAspect < viewAspect) viewAspect / videoAspect else 1f
-                        val matrix = Matrix().apply {
-                            setScale(sx, sy, viewW / 2f, viewH / 2f)
-                        }
-                        tv.setTransform(matrix)
-                    }
-
-                    DisposableEffect(player, videoTextureView) {
-                        val listener = object : Player.Listener {
-                            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                                latestVideoSize = videoSize
-                                updateVideoCropTransform(videoTextureView, videoSize)
+                    .pointerInput(exoPlayer, mediaType) {
+                        if (mediaType == "VIDEO" && exoPlayer != null) {
+                            detectTapGestures {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             }
                         }
-                        player.addListener(listener)
-                        player.setVideoTextureView(videoTextureView)
-                        onDispose {
-                            player.removeListener(listener)
-                            player.clearVideoTextureView(videoTextureView)
-                        }
                     }
-
-                    LaunchedEffect(selectedFilter, videoTextureView) {
-                        applyFilterToTextureView(videoTextureView, selectedFilter)
-                    }
-
-                    AndroidView(
-                        factory = {
-                            videoTextureView.apply {
-                                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                                    updateVideoCropTransform(this, latestVideoSize)
-                                }
-                                setOnTouchListener { _, ev ->
-                                    if (ev.action == MotionEvent.ACTION_UP) {
-                                        if (player.isPlaying) player.pause() else player.play()
-                                    }
-                                    true
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
+                    .testTag("camera_preview_media_frame"),
+                contentAlignment = Alignment.Center
+            ) {
+                val transformModifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = mediaScale,
+                        scaleY = mediaScale,
+                        translationX = mediaOffset.x,
+                        translationY = mediaOffset.y
                     )
+
+                if (mediaType == "PHOTO") {
+                    val bmp = loadedPhoto
+                    if (bmp != null) {
+                        val colorFilter = remember(selectedFilter) {
+                            if (selectedFilter == CameraLensFilter.ORIGINAL) null
+                            else ColorFilter.colorMatrix(buildComposeColorMatrix(selectedFilter))
+                        }
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Captured snap preview",
+                            contentScale = ContentScale.Crop,
+                            colorFilter = colorFilter,
+                            modifier = transformModifier
+                        )
+                    } else {
+                        CircularProgressIndicator(color = Color.White)
+                    }
+                } else {
+                    val player = exoPlayer
+                    if (player != null) {
+                        val videoTextureView = remember {
+                            TextureView(context).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        }
+                        var latestVideoSize by remember { mutableStateOf<VideoSize?>(null) }
+
+                        fun updateVideoCropTransform(tv: TextureView, vs: VideoSize?) {
+                            val size = vs ?: return
+                            if (size.width <= 0 || size.height <= 0 || tv.width <= 0 || tv.height <= 0) return
+                            val viewW = tv.width.toFloat()
+                            val viewH = tv.height.toFloat()
+                            val videoAspect = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
+                            val viewAspect = viewW / viewH
+                            val sx = if (videoAspect > viewAspect) videoAspect / viewAspect else 1f
+                            val sy = if (videoAspect < viewAspect) viewAspect / videoAspect else 1f
+                            val matrix = Matrix().apply {
+                                setScale(sx, sy, viewW / 2f, viewH / 2f)
+                            }
+                            tv.setTransform(matrix)
+                        }
+
+                        DisposableEffect(player, videoTextureView) {
+                            val listener = object : Player.Listener {
+                                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                                    latestVideoSize = videoSize
+                                    updateVideoCropTransform(videoTextureView, videoSize)
+                                }
+                            }
+                            player.addListener(listener)
+                            player.setVideoTextureView(videoTextureView)
+                            onDispose {
+                                player.removeListener(listener)
+                                player.clearVideoTextureView(videoTextureView)
+                            }
+                        }
+
+                        LaunchedEffect(selectedFilter, videoTextureView) {
+                            applyFilterToTextureView(videoTextureView, selectedFilter)
+                        }
+
+                        AndroidView(
+                            factory = {
+                                videoTextureView.apply {
+                                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                                        updateVideoCropTransform(this, latestVideoSize)
+                                    }
+                                }
+                            },
+                            modifier = transformModifier
+                        )
+                    }
                 }
             }
 
@@ -1061,13 +1181,133 @@ fun ProCameraPreviewEditor(
                 }
             }
 
+            // Compact Crop / Reset framing controls for Post, Story & Reel previews
+            val controlsBottomPad = when {
+                showStickersRow && showCaptionBar -> 136.dp
+                showStickersRow || showCaptionBar -> 74.dp
+                else -> 12.dp
+            }
+            val isTransformModified = cropAspect != PreviewCropAspect.ORIGINAL ||
+                kotlin.math.abs(mediaScale - 1f) > 0.01f ||
+                mediaOffset != Offset.Zero
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = controlsBottomPad),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isTransformModified) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable {
+                                cropAspect = PreviewCropAspect.ORIGINAL
+                                mediaScale = 1f
+                                mediaOffset = Offset.Zero
+                            }
+                            .testTag("preview_reset_frame_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reset zoom and crop",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Reset",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (cropAspect != PreviewCropAspect.ORIGINAL) {
+                        Color.White.copy(alpha = 0.90f)
+                    } else {
+                        Color.Black.copy(alpha = 0.62f)
+                    },
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            cropAspect = cropAspect.next()
+                        }
+                        .testTag("preview_crop_aspect_button")
+                ) {
+                    val contentTint = if (cropAspect != PreviewCropAspect.ORIGINAL) Color.Black else Color.White
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Crop,
+                            contentDescription = "Cycle crop frame",
+                            tint = contentTint,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (cropAspect == PreviewCropAspect.ORIGINAL) "Crop" else cropAspect.label,
+                            color = contentTint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Dismissible publish error pill (never hangs, never displays raw PERMISSION_DENIED)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = publishError != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 68.dp, start = 20.dp, end = 20.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFD32F2F),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { publishError = null }
+                        .testTag("preview_publish_error_banner")
+                ) {
+                    Text(
+                        text = publishError.orEmpty(),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             // Inline feedback pill (never render raw Firestore PERMISSION_DENIED errors)
             val safePreviewToast = inlinePreviewToast?.takeIf { msg ->
                 !msg.contains("PERMISSION_DENIED", ignoreCase = true) &&
                     !msg.contains("Missing or insufficient permissions", ignoreCase = true)
             }
             androidx.compose.animation.AnimatedVisibility(
-                visible = safePreviewToast != null,
+                visible = safePreviewToast != null && publishError == null,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier

@@ -34,8 +34,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
 import com.example.ui.components.AvatarBadge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -629,7 +633,10 @@ private fun ConfessionCard(
     onDeleteClick: () -> Unit
 ) {
     val isMediaPost = post.isMediaPost()
-    val isVideoMediaPost = isMediaPost && post.mediaType.equals("VIDEO", ignoreCase = true) && !post.videoBase64.isNullOrBlank()
+    val hasMediaUrl = !post.mediaUrl.isNullOrBlank()
+    val isVideoMediaPost = isMediaPost &&
+        post.mediaType.equals("VIDEO", ignoreCase = true) &&
+        (hasMediaUrl || !post.videoBase64.isNullOrBlank())
     val isGold = !isMediaPost && post.isGoldHighlighted()
     val isAuthor = post.authorId.isNotBlank() && post.authorId == currentUid
     // Media posts are strictly excluded from ₹51 reward winner badge
@@ -664,14 +671,40 @@ private fun ConfessionCard(
             .heightIn(min = 380.dp, max = 560.dp)
             .testTag("confession_card_${post.id}")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
             if (isVideoMediaPost) {
                 MediaPostVideoBackground(
                     postId = post.id,
+                    videoUrl = post.mediaUrl,
                     videoBase64 = post.videoBase64.orEmpty(),
+                    scale = post.scale.coerceIn(0.5f, 3.5f),
+                    offsetX = post.offsetX,
+                    offsetY = post.offsetY,
                     isActive = isActivePage,
                     muted = isWallMuted || post.hasMusic(),
                     modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.48f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.62f)
+                                )
+                            )
+                        )
+                )
+            } else if (isMediaPost && hasMediaUrl) {
+                AsyncImage(
+                    model = post.mediaUrl,
+                    contentDescription = post.text.ifBlank { "Shared photo" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black)
                 )
                 Box(
                     modifier = Modifier
@@ -1043,15 +1076,24 @@ private fun ConfessionCard(
 @Composable
 private fun MediaPostVideoBackground(
     postId: String,
-    videoBase64: String,
+    videoUrl: String? = null,
+    videoBase64: String = "",
+    scale: Float = 1f,
+    offsetX: Float = 0f,
+    offsetY: Float = 0f,
     isActive: Boolean,
     muted: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var cachedVideoFile by remember(postId, videoBase64) { mutableStateOf<File?>(null) }
+    val remoteUrl = videoUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    var cachedVideoFile by remember(postId, remoteUrl, videoBase64) { mutableStateOf<File?>(null) }
 
-    LaunchedEffect(postId, videoBase64) {
+    LaunchedEffect(postId, remoteUrl, videoBase64) {
+        if (remoteUrl != null) {
+            cachedVideoFile = null
+            return@LaunchedEffect
+        }
         cachedVideoFile = withContext(Dispatchers.IO) {
             runCatching {
                 val dir = File(context.cacheDir, "media_post_video_cache").apply { mkdirs() }
@@ -1066,15 +1108,22 @@ private fun MediaPostVideoBackground(
         }
     }
 
-    val file = cachedVideoFile
-    if (file == null) {
+    val mediaUri = remember(remoteUrl, cachedVideoFile?.absolutePath) {
+        when {
+            remoteUrl != null -> Uri.parse(remoteUrl)
+            cachedVideoFile != null -> Uri.fromFile(cachedVideoFile)
+            else -> null
+        }
+    }
+
+    if (mediaUri == null) {
         Box(modifier = modifier.background(Color.Black))
         return
     }
 
-    val exoPlayer = remember(file.absolutePath) {
+    val exoPlayer = remember(mediaUri.toString()) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            setMediaItem(MediaItem.fromUri(mediaUri))
             repeatMode = Player.REPEAT_MODE_ONE
             volume = if (muted) 0f else 1f
             prepare()
@@ -1106,7 +1155,15 @@ private fun MediaPostVideoBackground(
         update = { tv ->
             exoPlayer.setVideoTextureView(tv)
         },
-        modifier = modifier.background(Color.Black)
+        modifier = modifier
+            .background(Color.Black)
+            .clipToBounds()
+            .graphicsLayer(
+                scaleX = scale,
+                scaleY = scale,
+                translationX = offsetX,
+                translationY = offsetY
+            )
     )
 }
 

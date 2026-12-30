@@ -3876,6 +3876,10 @@ class MeraSukoonRepository(
         imageBase64: String? = null,
         videoBase64: String? = null,
         videoDurationMs: Long = 0L,
+        mediaUrl: String? = null,
+        scale: Float = 1f,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
         musicTitle: String? = null,
         musicArtist: String? = null,
         musicCoverUrl: String? = null,
@@ -3889,14 +3893,20 @@ class MeraSukoonRepository(
     ): Result<String> {
         val cleanMediaType = mediaType.trim().uppercase().takeIf { it == "PHOTO" || it == "VIDEO" }
             ?: return Result.failure(IllegalArgumentException("Invalid media type."))
+        val cleanMediaUrl = mediaUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val cleanImage = imageBase64?.takeIf { it.isNotBlank() && it.length <= 320_000 }
         val cleanVideo = videoBase64?.takeIf { it.isNotBlank() && it.length <= 760_000 }
-        if (cleanMediaType == "PHOTO" && cleanImage == null) {
-            return Result.failure(IllegalArgumentException("Photo size bahut bada hai ya load nahi hui."))
+        if (cleanMediaUrl == null) {
+            if (cleanMediaType == "PHOTO" && cleanImage == null) {
+                return Result.failure(IllegalArgumentException("Photo size bahut bada hai ya load nahi hui."))
+            }
+            if (cleanMediaType == "VIDEO" && cleanVideo == null) {
+                return Result.failure(IllegalArgumentException("Video compress nahi ho saki. Chhoti clip try karein."))
+            }
         }
-        if (cleanMediaType == "VIDEO" && cleanVideo == null) {
-            return Result.failure(IllegalArgumentException("Video compress nahi ho saki. Chhoti clip try karein."))
-        }
+        val cleanScale = scale.coerceIn(0.5f, 3.5f)
+        val cleanOffsetX = if (offsetX.isFinite()) offsetX.coerceIn(-2000f, 2000f) else 0f
+        val cleanOffsetY = if (offsetY.isFinite()) offsetY.coerceIn(-2000f, 2000f) else 0f
         val cleanCaption = caption.trim().take(600).ifBlank {
             if (cleanMediaType == "VIDEO") "Shared a video" else "Shared a photo"
         }
@@ -3950,6 +3960,10 @@ class MeraSukoonRepository(
                 mediaType = cleanMediaType,
                 videoBase64 = if (cleanMediaType == "VIDEO") cleanVideo else null,
                 videoDurationMs = if (cleanMediaType == "VIDEO") videoDurationMs.coerceIn(0L, 60_000L) else 0L,
+                mediaUrl = cleanMediaUrl,
+                scale = cleanScale,
+                offsetX = cleanOffsetX,
+                offsetY = cleanOffsetY,
                 authorDisplayName = cleanDisplayName,
                 authorUsername = cleanUsername,
                 authorAvatarIndex = myProfile.avatarIndex,
@@ -3964,17 +3978,23 @@ class MeraSukoonRepository(
         val path = "confessions/$postId"
         return try {
             val payload = hashMapOf<String, Any>(
+                "uid" to uid,
+                "username" to cleanUsername,
                 "authorId" to uid,
                 "displayAlias" to "Ek Anjaan Saathi",
                 "postType" to "media_post",
                 "visibility" to visibilityValue,
                 "mediaType" to cleanMediaType,
+                "caption" to cleanCaption,
                 "text" to cleanCaption,
                 "category" to "Media Post",
                 "moodTag" to if (isPrivateAccount) "Private Post" else "Public Post",
                 "bgThemeId" to "SHAAM_CHAI_MOON",
                 "particleEffect" to "NONE",
                 "fontStyle" to "MODERN_BOLD",
+                "scale" to cleanScale.toDouble(),
+                "offsetX" to cleanOffsetX.toDouble(),
+                "offsetY" to cleanOffsetY.toDouble(),
                 "authorDisplayName" to cleanDisplayName,
                 "authorUsername" to cleanUsername,
                 "authorAvatarIndex" to myProfile.avatarIndex,
@@ -3988,10 +4008,13 @@ class MeraSukoonRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (cleanAvatarBase64 != null) payload["authorAvatarBase64"] = cleanAvatarBase64
+            if (cleanMediaUrl != null) {
+                payload["mediaUrl"] = cleanMediaUrl
+            }
             if (cleanMediaType == "PHOTO" && cleanImage != null) {
                 payload["customImageBase64"] = cleanImage
-            } else if (cleanMediaType == "VIDEO" && cleanVideo != null) {
-                payload["videoBase64"] = cleanVideo
+            } else if (cleanMediaType == "VIDEO") {
+                if (cleanVideo != null) payload["videoBase64"] = cleanVideo
                 payload["videoDurationMs"] = videoDurationMs.coerceIn(0L, 60_000L)
             }
             if (cleanMusicTitle != null && (cleanMusicUrl != null || cleanMusicAudioBase64 != null)) {

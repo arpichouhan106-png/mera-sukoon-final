@@ -444,13 +444,17 @@ fun HomeScreen(
                 selectedTab = 4
             },
             isPrivateAccount = isPrivateAccount,
-            onPublishMediaPost = { mType, cap, imgB64, vidB64, vidDur, music, onRes ->
+            onPublishMediaPost = { mType, cap, imgB64, vidB64, vidDur, mediaUrl, scale, offsetX, offsetY, music, onRes ->
                 viewModel.postMediaPost(
                     mediaType = mType,
                     caption = cap,
                     imageBase64 = imgB64,
                     videoBase64 = vidB64,
                     videoDurationMs = vidDur,
+                    mediaUrl = mediaUrl,
+                    scale = scale,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
                     musicTitle = music?.title,
                     musicArtist = music?.artist,
                     musicCoverUrl = music?.coverUrl,

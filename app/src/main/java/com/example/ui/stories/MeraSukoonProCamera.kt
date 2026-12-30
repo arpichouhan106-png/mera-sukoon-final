@@ -186,6 +186,10 @@ fun MeraSukoonProCamera(
             imageBase64: String?,
             videoBase64: String?,
             videoDurationMs: Long,
+            mediaUrl: String?,
+            scale: Float,
+            offsetX: Float,
+            offsetY: Float,
             music: StoryMusicSelection?,
             onResult: (Result<String>) -> Unit
         ) -> Unit
@@ -432,6 +436,10 @@ private fun MeraSukoonProCameraContent(
             imageBase64: String?,
             videoBase64: String?,
             videoDurationMs: Long,
+            mediaUrl: String?,
+            scale: Float,
+            offsetX: Float,
+            offsetY: Float,
             music: StoryMusicSelection?,
             onResult: (Result<String>) -> Unit
         ) -> Unit
