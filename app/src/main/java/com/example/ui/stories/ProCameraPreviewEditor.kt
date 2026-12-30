@@ -595,8 +595,9 @@ fun ProCameraPreviewEditor(
                     }
                     tempFile = uploadFile
 
+                    val isVideo = mediaType == "VIDEO"
                     val secureUrl = CloudinaryPostMediaUploader
-                        .uploadMediaFile(file = uploadFile, mimeType = mimeType)
+                        .uploadMediaFile(file = uploadFile, isVideo = isVideo)
                         .getOrThrow()
 
                     val postResult = suspendCancellableCoroutine<Result<String>> { cont ->
