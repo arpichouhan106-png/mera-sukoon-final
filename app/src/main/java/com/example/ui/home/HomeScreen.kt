@@ -284,7 +284,12 @@ fun HomeScreen(
         }
     }
 
-    val friendProfiles = remember { mutableStateMapOf<String, UserPublicProfile?>() }
+    val friendProfiles = remember(context) {
+        mutableStateMapOf<String, UserPublicProfile?>().apply {
+            putAll(com.example.data.FriendProfileCache.getAllProfiles(context))
+        }
+    }
+    val refreshedFriendIds = remember { mutableSetOf<String>() }
 
     if (showGuestGoogleDialog) {
         GuestGoogleGateDialog(onDismiss = { showGuestGoogleDialog = false })
@@ -1002,9 +1007,14 @@ fun HomeScreen(
                 onDeleteReel = { reel -> viewModel.deleteOwnReel(reel) },
                 onSubmitReport = { reelId, reason, note -> viewModel.reportReel(reelId, reason, note) },
                 onLoadFriendProfile = { fid ->
-                    if (!friendProfiles.containsKey(fid)) {
+                    if (refreshedFriendIds.add(fid)) {
                         viewModel.fetchUserProfile(fid) { loaded ->
-                            friendProfiles[fid] = loaded
+                            if (loaded != null) {
+                                com.example.data.FriendProfileCache.putFromProfile(context, fid, loaded)
+                                friendProfiles[fid] = loaded
+                            } else if (!friendProfiles.containsKey(fid)) {
+                                friendProfiles[fid] = null
+                            }
                         }
                     }
                 },
@@ -1945,9 +1955,14 @@ fun HomeScreen(
                                                 isFollowing = isFollowing,
                                                 cachedFriendProfile = friendProfiles[fidForRow],
                                                 onLoadFriendStatus = { fid ->
-                                                    if (!friendProfiles.containsKey(fid)) {
+                                                    if (refreshedFriendIds.add(fid)) {
                                                         viewModel.fetchUserProfile(fid) { loaded ->
-                                                            friendProfiles[fid] = loaded
+                                                            if (loaded != null) {
+                                                                com.example.data.FriendProfileCache.putFromProfile(context, fid, loaded)
+                                                                friendProfiles[fid] = loaded
+                                                            } else if (!friendProfiles.containsKey(fid)) {
+                                                                friendProfiles[fid] = null
+                                                            }
                                                         }
                                                     }
                                                 },
@@ -2160,25 +2175,31 @@ private fun PrivateChatRow(
 ) {
     val isUser1 = chat.user1Id == myUid
     val friendId = if (isUser1) chat.user2Id else chat.user1Id
-    val storedFriendName = if (isUser1) chat.user2Name else chat.user1Name
     val storedFriendUnique = if (isUser1) chat.user2UniqueId else chat.user1UniqueId
     val hideFriendIdentity = chat.listenerChat && (
         cachedFriendProfile?.hideIdInSukoon == true ||
             storedFriendUnique == ANONYMOUS_SESSION_HANDLE
         )
-    val friendIsListenerRole = chat.listenerChat && chat.listenerId == friendId
-    val friendName = if (hideFriendIdentity) {
-        if (friendIsListenerRole) ANONYMOUS_LISTENER_SESSION_NAME else ANONYMOUS_USER_SESSION_NAME
+    // Username-only privacy: NEVER fall back to Google/Auth displayName, cached Gmail name, or nickname.
+    val resolvedUsernameHandle = if (hideFriendIdentity) {
+        ANONYMOUS_SESSION_HANDLE
     } else {
-        cachedFriendProfile?.nickname ?: storedFriendName
+        cachedFriendProfile?.let { profile ->
+            com.example.data.formatFriendUsernameHandle(profile.username)
+                .ifBlank { com.example.data.formatFriendUsernameHandle(profile.uniqueId) }
+        }.orEmpty().ifBlank {
+            com.example.data.formatFriendUsernameHandle(storedFriendUnique)
+        }
     }
     val friendAvatar = if (hideFriendIdentity) 0L else {
         cachedFriendProfile?.avatarIndex ?: if (isUser1) chat.user2AvatarIndex else chat.user1AvatarIndex
     }
-    val friendUniqueId = if (hideFriendIdentity) ANONYMOUS_SESSION_HANDLE else storedFriendUnique
-    val showOnlineDot = cachedFriendProfile?.showOnlineStatus == true
+    val friendNavLabel = resolvedUsernameHandle.ifBlank { storedFriendUnique.takeIf { it.startsWith("@") }.orEmpty() }
+    val showOnlineDot = !hideFriendIdentity && cachedFriendProfile?.showOnlineStatus == true
     val isOnline = cachedFriendProfile?.effectiveIsOnline() == true
     val showGoldenVip = !hideFriendIdentity && cachedFriendProfile?.hasGoldenVipLook() == true
+    val showAvatarPlaceholder = !hideFriendIdentity &&
+        (cachedFriendProfile == null || !cachedFriendProfile.avatarBase64.isNullOrBlank())
     var showRowMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(friendId) {
@@ -2190,7 +2211,7 @@ private fun PrivateChatRow(
             .fillMaxWidth()
             .testTag("private_chat_card_$friendId")
             .combinedClickable(
-                onClick = { onClick(friendId, friendName, friendAvatar, friendUniqueId) },
+                onClick = { onClick(friendId, friendNavLabel, friendAvatar, resolvedUsernameHandle) },
                 onLongClick = { showRowMenu = true }
             ),
         shape = RoundedCornerShape(16.dp),
@@ -2216,7 +2237,9 @@ private fun PrivateChatRow(
                 size = 48.dp,
                 showOnlineDot = showOnlineDot,
                 isOnline = isOnline,
-                isVip = showGoldenVip
+                isVip = showGoldenVip,
+                cacheKey = friendId,
+                showLoadingPlaceholder = showAvatarPlaceholder
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2230,14 +2253,24 @@ private fun PrivateChatRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        Text(
-                            text = friendName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+                        if (resolvedUsernameHandle.isNotBlank()) {
+                            Text(
+                                text = resolvedUsernameHandle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(104.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                            )
+                        }
                         if (!hideFriendIdentity && cachedFriendProfile?.isFoundingVip == true) {
                             FoundingVipBadge(
                                 vipNumber = cachedFriendProfile.vipNumber,
@@ -2258,12 +2291,6 @@ private fun PrivateChatRow(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                    } else {
-                        Text(
-                            text = friendUniqueId,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                     }
                 }
                 if (!hideFriendIdentity && cachedFriendProfile?.isSundayVipWinner == true) {
@@ -2309,7 +2336,7 @@ private fun PrivateChatRow(
                             text = { Text("Unfollow") },
                             onClick = {
                                 showRowMenu = false
-                                onUnfollow(friendId, friendName)
+                                onUnfollow(friendId, friendNavLabel.ifBlank { "this user" })
                             },
                             modifier = Modifier.testTag("chat_menu_unfollow_$friendId")
                         )
@@ -2318,7 +2345,7 @@ private fun PrivateChatRow(
                             text = { Text("Remove") },
                             onClick = {
                                 showRowMenu = false
-                                onRemove(friendId, friendName)
+                                onRemove(friendId, friendNavLabel.ifBlank { "this user" })
                             },
                             modifier = Modifier.testTag("chat_menu_remove_$friendId")
                         )
@@ -2327,7 +2354,7 @@ private fun PrivateChatRow(
                         text = { Text("Delete Conversation") },
                         onClick = {
                             showRowMenu = false
-                            onDeleteConversation(friendName)
+                            onDeleteConversation(friendNavLabel.ifBlank { "this user" })
                         },
                         modifier = Modifier.testTag("chat_menu_delete_$friendId")
                     )
@@ -2335,7 +2362,7 @@ private fun PrivateChatRow(
                         text = { Text("Block User", color = MaterialTheme.colorScheme.error) },
                         onClick = {
                             showRowMenu = false
-                            onBlock(friendId, friendName)
+                            onBlock(friendId, friendNavLabel.ifBlank { "this user" })
                         },
                         modifier = Modifier.testTag("chat_menu_block_$friendId")
                     )

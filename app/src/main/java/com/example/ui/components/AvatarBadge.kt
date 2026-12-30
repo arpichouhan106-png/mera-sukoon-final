@@ -28,10 +28,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -41,6 +45,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OnlineGreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class BuiltInAvatar(
     val index: Long,
@@ -70,6 +76,9 @@ object Base64BitmapCache {
         }
     }
 
+    // Memoized ImageBitmap thumbnails (<= 160x160) keyed by `uid + dpHash`
+    private val imageBitmapCache = LruCache<String, ImageBitmap>(180)
+
     fun get(key: String): Bitmap? = cache.get(key)
 
     fun put(key: String, bitmap: Bitmap) {
@@ -78,11 +87,57 @@ object Base64BitmapCache {
         }
     }
 
+    fun getImageBitmap(key: String): ImageBitmap? = imageBitmapCache.get(key)
+
+    fun putImageBitmap(key: String, imageBitmap: ImageBitmap) {
+        imageBitmapCache.put(key, imageBitmap)
+    }
+
     fun keyFor(base64: String): String {
         val len = base64.length
         val prefix = base64.take(24)
         val suffix = if (len > 24) base64.takeLast(24) else ""
         return "${len}_${base64.hashCode()}_${prefix}_$suffix"
+    }
+
+    fun thumbnailKey(ownerUid: String, base64: String): String {
+        val dpHash = keyFor(base64)
+        return if (ownerUid.isNotBlank()) "${ownerUid}_$dpHash" else dpHash
+    }
+}
+
+private fun calculateInSampleSize(rawWidth: Int, rawHeight: Int, maxDim: Int): Int {
+    var inSampleSize = 1
+    while (rawWidth / inSampleSize > maxDim * 2 || rawHeight / inSampleSize > maxDim * 2) {
+        inSampleSize *= 2
+    }
+    return inSampleSize.coerceAtLeast(1)
+}
+
+private fun decodeScaledThumbnailBitmap(base64: String, maxSizePx: Int = 160): Bitmap? {
+    return try {
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        if (bytes.isEmpty()) return null
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val sampleSize = calculateInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxSizePx)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        if (decoded.width > maxSizePx || decoded.height > maxSizePx) {
+            val ratio = maxSizePx.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+            val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+            val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+            if (scaled !== decoded) runCatching { decoded.recycle() }
+            scaled
+        } else {
+            decoded
+        }
+    } catch (_: Exception) {
+        null
     }
 }
 
@@ -92,13 +147,24 @@ fun decodeBase64Bitmap(base64: String?): Bitmap? {
     Base64BitmapCache.get(cacheKey)?.let { cached ->
         if (!cached.isRecycled) return cached
     }
-    return try {
-        val bytes = Base64.decode(base64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { decoded ->
-            Base64BitmapCache.put(cacheKey, decoded)
-        }
-    } catch (_: Exception) {
-        null
+    return decodeScaledThumbnailBitmap(base64, maxSizePx = 160)?.also { decoded ->
+        Base64BitmapCache.put(cacheKey, decoded)
+    }
+}
+
+suspend fun decodeBase64ThumbnailImageBitmap(
+    ownerUid: String,
+    base64: String,
+    maxSizePx: Int = 160
+): ImageBitmap? {
+    val thumbKey = Base64BitmapCache.thumbnailKey(ownerUid, base64)
+    Base64BitmapCache.getImageBitmap(thumbKey)?.let { return it }
+    return withContext(Dispatchers.Default) {
+        Base64BitmapCache.getImageBitmap(thumbKey)?.let { return@withContext it }
+        val bmp = decodeScaledThumbnailBitmap(base64, maxSizePx = maxSizePx) ?: return@withContext null
+        val img = bmp.asImageBitmap()
+        Base64BitmapCache.putImageBitmap(thumbKey, img)
+        img
     }
 }
 
@@ -110,20 +176,30 @@ fun AvatarBadge(
     showOnlineDot: Boolean = false,
     isOnline: Boolean = true,
     isVip: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cacheKey: String = "",
+    showLoadingPlaceholder: Boolean = false
 ) {
-    val bitmap = remember(avatarBase64) { decodeBase64Bitmap(avatarBase64) }
+    val thumbKey = remember(cacheKey, avatarBase64) {
+        avatarBase64?.takeIf { it.isNotBlank() }?.let { Base64BitmapCache.thumbnailKey(cacheKey, it) }
+    }
+    var decodedImage by remember(thumbKey) {
+        mutableStateOf(thumbKey?.let { Base64BitmapCache.getImageBitmap(it) })
+    }
+    LaunchedEffect(thumbKey, avatarBase64) {
+        val raw = avatarBase64?.takeIf { it.isNotBlank() }
+        if (raw == null || thumbKey == null) {
+            decodedImage = null
+            return@LaunchedEffect
+        }
+        Base64BitmapCache.getImageBitmap(thumbKey)?.let {
+            decodedImage = it
+            return@LaunchedEffect
+        }
+        decodedImage = decodeBase64ThumbnailImageBitmap(cacheKey, raw, maxSizePx = 160)
+    }
+
     val preset = BUILT_IN_AVATARS.firstOrNull { it.index == avatarIndex }
-    val infiniteTransition = rememberInfiniteTransition(label = "vip_rotation")
-    val angle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "vip_ring_angle"
-    )
 
     Box(
         modifier = modifier.size(size),
@@ -134,12 +210,19 @@ fun AvatarBadge(
             .size(size - innerPadding * 2)
             .clip(CircleShape)
 
-        if (bitmap != null) {
+        val readyBitmap = decodedImage
+        if (readyBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = readyBitmap,
                 contentDescription = "User avatar",
                 contentScale = ContentScale.Crop,
                 modifier = imageModifier
+            )
+        } else if (showLoadingPlaceholder) {
+            Box(
+                modifier = imageModifier.background(
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                )
             )
         } else {
             val brush = if (preset != null) {
@@ -159,6 +242,16 @@ fun AvatarBadge(
         }
 
         if (isVip) {
+            val infiniteTransition = rememberInfiniteTransition(label = "vip_rotation")
+            val angle by infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 6500, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "vip_ring_angle"
+            )
             val vipSweepBrush = remember {
                 Brush.sweepGradient(
                     listOf(

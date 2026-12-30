@@ -547,28 +547,31 @@ private fun ReelVideoPage(
     var hasPlaybackError by remember(reel.id) { mutableStateOf(false) }
     var isCaptionExpanded by remember(reel.id) { mutableStateOf(false) }
 
-    val exoPlayer = remember(reel.id, reel.videoUrl) {
-        ExoPlayer.Builder(context)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                true
-            )
-            .build()
-            .apply {
-                repeatMode = Player.REPEAT_MODE_ONE
-                if (reel.videoUrl.isNotBlank()) {
+    val exoPlayer = remember(reel.id, reel.videoUrl, isActive) {
+        if (!isActive || reel.videoUrl.isBlank()) {
+            null
+        } else {
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    true
+                )
+                .build()
+                .apply {
+                    repeatMode = Player.REPEAT_MODE_ONE
                     setMediaItem(MediaItem.fromUri(reel.videoUrl))
                     prepare()
+                    volume = if (isMuted) 0f else 1f
+                    playWhenReady = !userPaused
                 }
-                volume = if (isMuted) 0f else 1f
-                playWhenReady = false
-            }
+        }
     }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
@@ -580,26 +583,28 @@ private fun ReelVideoPage(
                 isBuffering = false
             }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.stop()
-            exoPlayer.release()
+            player.removeListener(listener)
+            player.stop()
+            player.clearMediaItems()
+            player.release()
         }
     }
 
     LaunchedEffect(exoPlayer, isActive, userPaused) {
+        val player = exoPlayer ?: return@LaunchedEffect
         if (isActive && !userPaused) {
-            exoPlayer.playWhenReady = true
-            exoPlayer.play()
+            player.playWhenReady = true
+            player.play()
         } else {
-            exoPlayer.playWhenReady = false
-            exoPlayer.pause()
+            player.playWhenReady = false
+            player.pause()
         }
     }
 
     LaunchedEffect(exoPlayer, isMuted) {
-        exoPlayer.volume = if (isMuted) 0f else 1f
+        exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
     val navPaddingModifier = if (applyNavigationBarPadding) {
@@ -620,7 +625,7 @@ private fun ReelVideoPage(
             }
             .testTag("reel_page_${reel.id}")
     ) {
-        if (reel.thumbnailUrl.isNotBlank() && (isBuffering || hasPlaybackError)) {
+        if (reel.thumbnailUrl.isNotBlank() && (exoPlayer == null || isBuffering || hasPlaybackError)) {
             AsyncImage(
                 model = reel.thumbnailUrl,
                 contentDescription = reel.caption.ifBlank { "Reel Thumbnail" },
@@ -629,22 +634,23 @@ private fun ReelVideoPage(
             )
         }
 
-        if (!hasPlaybackError && reel.videoUrl.isNotBlank()) {
+        val activePlayer = exoPlayer
+        if (activePlayer != null && !hasPlaybackError && reel.videoUrl.isNotBlank()) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        player = exoPlayer
+                        player = activePlayer
                     }
                 },
                 update = { view ->
                     if (view.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
                         view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     }
-                    if (view.player !== exoPlayer) {
-                        view.player = exoPlayer
+                    if (view.player !== activePlayer) {
+                        view.player = activePlayer
                     }
                 },
                 modifier = Modifier.fillMaxSize()

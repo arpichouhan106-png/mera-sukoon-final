@@ -1976,7 +1976,14 @@ class MeraSukoonViewModel(
     fun fetchUserProfile(userId: String, onLoaded: (UserPublicProfile?) -> Unit) {
         viewModelScope.launch {
             repository.fetchUserPublicProfile(userId)
-                .onSuccess { onLoaded(it) }
+                .onSuccess { profile ->
+                    if (profile != null) {
+                        appContext?.let { ctx ->
+                            com.example.data.FriendProfileCache.putFromProfile(ctx, userId, profile)
+                        }
+                    }
+                    onLoaded(profile)
+                }
                 .onFailure { onLoaded(null) }
         }
     }
