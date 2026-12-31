@@ -304,7 +304,7 @@ fun HostPanelScreen(
                             OwnerEmptyCard("Abhi koi naya listener escalation request nahi hai.")
                         }
                     } else {
-                        items(escalations, key = { "esc_${it.id}" }) { esc ->
+                        items(escalations, key = { "esc_${it.id}" }, contentType = { "owner_escalation" }) { esc ->
                             OwnerEscalationCard(
                                 escalation = esc,
                                 onMarkRead = { viewModel.markOwnerEscalationRead(esc.id) },
@@ -342,7 +342,7 @@ fun HostPanelScreen(
                             OwnerEmptyCard("Abhi tak kisi user ne Dil Se Sukoon ko message nahi kiya hai.")
                         }
                     } else {
-                        items(threads, key = { "thread_${it.userId}" }) { thread ->
+                        items(threads, key = { "thread_${it.userId}" }, contentType = { "owner_thread" }) { thread ->
                             OwnerHostThreadCard(
                                 thread = thread,
                                 onOpen = {
@@ -374,7 +374,7 @@ fun HostPanelScreen(
                             OwnerEmptyCard("Abhi koi UPI payout request pending ya recorded nahi hai.")
                         }
                     } else {
-                        items(allClaims, key = { "claim_${it.id}" }) { claim ->
+                        items(allClaims, key = { "claim_${it.id}" }, contentType = { "owner_claim" }) { claim ->
                             OwnerRewardClaimCard(
                                 claim = claim,
                                 onCopyUpi = {
@@ -500,7 +500,7 @@ fun HostPanelScreen(
                             OwnerEmptyCard("Koi matching user nahi mila.")
                         }
                     } else {
-                        items(filteredUsers, key = { "usr_${it.userId}" }) { userItem ->
+                        items(filteredUsers, key = { "usr_${it.userId}" }, contentType = { "owner_user" }) { userItem ->
                             OwnerUserModerationCard(
                                 user = userItem,
                                 onToggleBlock = {
@@ -1121,7 +1121,7 @@ internal fun HostChatDetailScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 10.dp)
         ) {
-            items(messages, key = { it.id }) { msg ->
+            items(messages, key = { it.id }, contentType = { it.senderRole.ifBlank { "host_msg" } }) { msg ->
                 val isFromHostSide = msg.senderRole == "OWNER" || msg.senderRole == "AI"
                 Row(
                     modifier = Modifier.fillMaxWidth(),

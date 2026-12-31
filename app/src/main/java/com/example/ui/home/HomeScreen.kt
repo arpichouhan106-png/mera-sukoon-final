@@ -80,10 +80,13 @@ import com.example.ui.reels.ReelsFeedView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.stories.AuthorStoryGroup
 import com.example.ui.stories.MeraSukoonProCamera
 import com.example.ui.stories.StoriesBar
 import com.example.ui.stories.StoryViewerDialog
 import com.example.ui.stories.groupStoriesByAuthor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -181,27 +184,17 @@ fun HomeScreen(
     val unreadChatIds by viewModel.unreadChatIds.collectAsState()
     val unfollowedPairIds by viewModel.unfollowedPairIds.collectAsState()
 
-    val onlineListeners by viewModel.onlineListeners.collectAsState()
     val sukoonHideMyId by viewModel.sukoonHideMyId.collectAsState()
-    val waitingListenerRequests by viewModel.waitingListenerRequests.collectAsState()
     val selectedListenerMood by viewModel.selectedListenerMood.collectAsState()
     val isSearchingLiveListener by viewModel.isSearchingLiveListener.collectAsState()
     val liveCountdownSec by viewModel.liveCountdownSec.collectAsState()
     val matchedNavTarget by viewModel.matchedListenerNavigation.collectAsState()
     val fallbackHostAiStyle by viewModel.fallbackToHostAiSignal.collectAsState()
-    val liveReels by viewModel.liveReels.collectAsState()
-    val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
     val followingIds by viewModel.acceptedFollowerIds.collectAsState()
     val pendingFollowIds by viewModel.pendingFollowUserIds.collectAsState()
     val connectedFriendChats by viewModel.connectedFriendChats.collectAsState()
     val myReelUploadsUsed by viewModel.myReelUploadsLast24h.collectAsState()
     val isPrivateAccount by viewModel.isPrivateAccount.collectAsState()
-
-    LaunchedEffect(selectedTab, liveReels.map { it.id }) {
-        if (selectedTab == 4 && liveReels.isNotEmpty()) {
-            viewModel.refreshLikedReelIds(liveReels)
-        }
-    }
 
     LaunchedEffect(matchedNavTarget) {
         val target = matchedNavTarget ?: return@LaunchedEffect
@@ -285,8 +278,16 @@ fun HomeScreen(
     }
 
     val friendProfiles = remember(context) {
-        mutableStateMapOf<String, UserPublicProfile?>().apply {
-            putAll(com.example.data.FriendProfileCache.getAllProfiles(context))
+        mutableStateMapOf<String, UserPublicProfile?>()
+    }
+    LaunchedEffect(context) {
+        val cached = withContext(Dispatchers.IO) {
+            com.example.data.FriendProfileCache.getAllProfiles(context)
+        }
+        cached.forEach { (k, v) ->
+            if (!friendProfiles.containsKey(k)) {
+                friendProfiles[k] = v
+            }
         }
     }
     val refreshedFriendIds = remember { mutableSetOf<String>() }
@@ -319,10 +320,17 @@ fun HomeScreen(
         )
     }
 
-    val visibleStories = ((activeStoriesState as? UiState.Success)?.data.orEmpty())
-        .filter { it.authorId !in blockedIds }
-    val storyGroups = remember(visibleStories, viewModel.currentUserId) {
-        groupStoriesByAuthor(visibleStories, viewModel.currentUserId)
+    val storyGroups by produceState<List<AuthorStoryGroup>>(
+        initialValue = emptyList(),
+        activeStoriesState,
+        blockedIds,
+        viewModel.currentUserId
+    ) {
+        val rawStories = (activeStoriesState as? UiState.Success)?.data.orEmpty()
+        value = withContext(Dispatchers.Default) {
+            val visibleStories = rawStories.filter { it.authorId !in blockedIds }
+            groupStoriesByAuthor(visibleStories, viewModel.currentUserId)
+        }
     }
 
     val acceptedChats = remember(privateChatsState, blockedIds, viewModel.currentUserId) {
@@ -973,6 +981,13 @@ fun HomeScreen(
         }
     ) { padding ->
         if (selectedTab == 4) {
+            val liveReels by viewModel.liveReels.collectAsState()
+            val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
+            LaunchedEffect(liveReels.map { it.id }) {
+                if (liveReels.isNotEmpty()) {
+                    viewModel.refreshLikedReelIds(liveReels)
+                }
+            }
             ReelsFeedView(
                 reels = liveReels,
                 likedReelIds = myLikedReelIds,
@@ -1018,6 +1033,7 @@ fun HomeScreen(
                         }
                     }
                 },
+                onLoadMoreReels = { viewModel.loadMoreReels() },
                 onRequireGoogleLogin = { showGuestGoogleDialog = true },
                 modifier = Modifier
                     .fillMaxSize()
@@ -1038,12 +1054,15 @@ fun HomeScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            if (!viewModel.isGuestMode && myProfile?.listenerMode == true && waitingListenerRequests.isNotEmpty()) {
-                val topLiveReq = waitingListenerRequests.first()
-                IncomingLiveListenerBanner(
-                    request = topLiveReq,
-                    onAccept = { viewModel.acceptIncomingLiveRequest(topLiveReq) }
-                )
+            if (!viewModel.isGuestMode && myProfile?.listenerMode == true) {
+                val waitingListenerRequests by viewModel.waitingListenerRequests.collectAsState()
+                if (waitingListenerRequests.isNotEmpty()) {
+                    val topLiveReq = waitingListenerRequests.first()
+                    IncomingLiveListenerBanner(
+                        request = topLiveReq,
+                        onAccept = { viewModel.acceptIncomingLiveRequest(topLiveReq) }
+                    )
+                }
             }
 
             Box(
@@ -1186,6 +1205,7 @@ fun HomeScreen(
 
                 2 -> {
                     // Tab 2: Dil Se Sukoon ❤️ (Soothing Sukoon wallpaper, 24x7 Live status, 6 clean English topics, Connect Live CTA)
+                    val onlineListeners by viewModel.onlineListeners.collectAsState()
                     val matchingListeners = remember(onlineListeners, selectedListenerMood, viewModel.currentUserId) {
                         onlineListeners.filter { listener ->
                             val uid = listener.userId.ifBlank { listener.id }
@@ -1757,8 +1777,10 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        val filteredSearchUsers = searchResults.filter {
-                            it.userId !in blockedIds && !it.isOwnerAccount()
+                        val filteredSearchUsers = remember(searchResults, blockedIds) {
+                            searchResults.filter {
+                                it.userId !in blockedIds && !it.isOwnerAccount()
+                            }
                         }
 
                         if (hasExecutedSearch && searchIdQuery.isNotBlank()) {
@@ -1886,16 +1908,25 @@ fun HomeScreen(
                                 }
                             }
                             is UiState.Success -> {
-                                val visibleChats = state.data.filter { chat ->
-                                    val friendId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
-                                    friendId !in blockedIds
+                                val visibleChats by produceState<List<PrivateChat>>(
+                                    initialValue = emptyList(),
+                                    state.data,
+                                    blockedIds,
+                                    viewModel.currentUserId
+                                ) {
+                                    value = withContext(Dispatchers.Default) {
+                                        state.data.filter { chat ->
+                                            val friendId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
+                                            friendId !in blockedIds
+                                        }
+                                    }
                                 }
 
                                 LazyColumn(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    item {
+                                    item(key = "stories_bar", contentType = "stories_bar") {
                                         StoriesBar(
                                             myProfile = myProfile,
                                             storyGroups = storyGroups,
@@ -1906,7 +1937,7 @@ fun HomeScreen(
                                         )
                                     }
 
-                                    item {
+                                    item(key = "meri_chats_friends_title", contentType = "section_title") {
                                         Text(
                                             text = strings.meriChatsFriendsTitle,
                                             style = MaterialTheme.typography.titleMedium,
@@ -1917,7 +1948,7 @@ fun HomeScreen(
                                     }
 
                                     if (visibleChats.isEmpty()) {
-                                        item {
+                                        item(key = "meri_chats_empty", contentType = "empty_state") {
                                             Surface(
                                                 shape = RoundedCornerShape(16.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -1944,7 +1975,11 @@ fun HomeScreen(
                                             }
                                         }
                                     } else {
-                                        items(visibleChats, key = { it.id }) { chat ->
+                                        items(
+                                            items = visibleChats,
+                                            key = { it.id },
+                                            contentType = { "private_chat_row" }
+                                        ) { chat ->
                                             val isUnread = chat.id in unreadChatIds
                                             val fidForRow = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
                                             val isFollowing = (chat.id !in unfollowedPairIds) && viewModel.isFollowingFriend(fidForRow)

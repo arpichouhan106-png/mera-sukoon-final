@@ -126,7 +126,7 @@ fun DilKiBaatTab(
     val pagerState = rememberPagerState(pageCount = { postsList.size })
 
     LaunchedEffect(pagerState.currentPage, postsList.size) {
-        if (postsList.size >= 15 && pagerState.currentPage >= postsList.size - 3) {
+        if (postsList.size >= 10 && pagerState.currentPage >= postsList.size - 3) {
             viewModel.loadMoreConfessions()
         }
     }
@@ -449,6 +449,7 @@ fun DilKiBaatTab(
                     } else {
                         VerticalPager(
                             state = pagerState,
+                            key = { page -> state.data.getOrNull(page)?.id ?: "post_page_$page" },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 6.dp)

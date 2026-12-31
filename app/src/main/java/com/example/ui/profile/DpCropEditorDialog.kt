@@ -525,7 +525,11 @@ fun FullHdDpViewerDialog(
     onDismiss: () -> Unit
 ) {
     BackHandler { onDismiss() }
-    val bitmap = remember(avatarBase64) { decodeBase64Bitmap(avatarBase64) }
+    val bitmap = produceState<Bitmap?>(initialValue = null, avatarBase64) {
+        value = if (!avatarBase64.isNullOrBlank()) {
+            withContext(Dispatchers.Default) { decodeBase64Bitmap(avatarBase64) }
+        } else null
+    }.value
     var zoom by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }

@@ -6,6 +6,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
@@ -13,9 +15,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val LIVE_REELS_PAGE_SIZE = 15L
 
 /**
  * Isolated Firestore repository strictly for the new `reels` and `reel_reports` collections.
@@ -31,40 +40,115 @@ class ReelsRepository(
     private val guestComments = MutableStateFlow<Map<String, List<ReelComment>>>(emptyMap())
     private val guestReports = MutableStateFlow<List<ReelReport>>(emptyList())
 
-    fun observeLiveReels(limitCount: Long = 60L): Flow<List<ReelItem>> {
+    private val extraLiveReels = MutableStateFlow<List<ReelItem>>(emptyList())
+    @Volatile private var lastLiveReelDoc: DocumentSnapshot? = null
+    @Volatile private var hasMoreLiveReels: Boolean = true
+    private val isLoadingMoreLiveReels = AtomicBoolean(false)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeLiveReels(limitCount: Long = LIVE_REELS_PAGE_SIZE): Flow<List<ReelItem>> {
+        val safeLimit = limitCount.coerceIn(1L, LIVE_REELS_PAGE_SIZE)
         if (isGuestMode || db == null) {
             return guestReels.map { list ->
                 list.filter { it.status == REEL_STATUS_LIVE }.sortedByDescending { it.createdAtMs }
-            }
+            }.flowOn(Dispatchers.Default)
         }
-        return callbackFlow {
+        lastLiveReelDoc = null
+        hasMoreLiveReels = true
+        extraLiveReels.value = emptyList()
+        val firstPageFlow = callbackFlow {
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = db.collection("reels")
                 .whereEqualTo("status", REEL_STATUS_LIVE)
-                .limit(limitCount)
+                .limit(safeLimit)
                 .addSnapshotListener { snap, err ->
                     if (err != null) {
                         trySend(emptyList())
                         return@addSnapshotListener
                     }
-                    val parsed = snap?.toObjects(
-                        ReelItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).orEmpty().sortedByDescending { it.createdAtMs }
-                    trySend(parsed)
+                    launch(worker) {
+                        val docs = snap?.documents.orEmpty()
+                        if (lastLiveReelDoc == null && docs.isNotEmpty()) {
+                            lastLiveReelDoc = docs.lastOrNull()
+                            hasMoreLiveReels = docs.size >= safeLimit.toInt()
+                        } else if (docs.isEmpty()) {
+                            hasMoreLiveReels = false
+                        }
+                        val parsed = snap?.toObjects(
+                            ReelItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).orEmpty()
+                        trySend(parsed)
+                    }
                 }
             awaitClose { registration.remove() }
         }
+        return combine(firstPageFlow, extraLiveReels) { firstPage, extraPage ->
+            val byId = LinkedHashMap<String, ReelItem>(extraPage.size + firstPage.size)
+            extraPage.forEach { reel ->
+                if (reel.id.isNotBlank() && reel.status == REEL_STATUS_LIVE) {
+                    byId[reel.id] = reel
+                }
+            }
+            firstPage.forEach { reel ->
+                if (reel.id.isNotBlank() && reel.status == REEL_STATUS_LIVE) {
+                    byId[reel.id] = reel
+                }
+            }
+            byId.values.sortedByDescending { it.createdAtMs }
+        }.flowOn(Dispatchers.Default)
     }
 
+    suspend fun loadMoreLiveReels(): Boolean {
+        if (isGuestMode || db == null || !hasMoreLiveReels) return false
+        val cursor = lastLiveReelDoc ?: return false
+        if (!isLoadingMoreLiveReels.compareAndSet(false, true)) return false
+        return try {
+            val snap = db.collection("reels")
+                .whereEqualTo("status", REEL_STATUS_LIVE)
+                .startAfter(cursor)
+                .limit(LIVE_REELS_PAGE_SIZE)
+                .get()
+                .await()
+            val docs = snap.documents
+            lastLiveReelDoc = docs.lastOrNull()
+            hasMoreLiveReels = docs.size >= LIVE_REELS_PAGE_SIZE.toInt()
+            if (docs.isNotEmpty()) {
+                val parsed = withContext(Dispatchers.Default) {
+                    snap.toObjects(
+                        ReelItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).filter { it.id.isNotBlank() && it.status == REEL_STATUS_LIVE }
+                }
+                if (parsed.isNotEmpty()) {
+                    val existing = extraLiveReels.value
+                    val merged = LinkedHashMap<String, ReelItem>(existing.size + parsed.size)
+                    existing.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                    parsed.forEach { merged[it.id] = it }
+                    extraLiveReels.value = merged.values.toList()
+                }
+            }
+            docs.isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } finally {
+            isLoadingMoreLiveReels.set(false)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeCreatorLiveReels(creatorId: String): Flow<List<ReelItem>> {
         if (creatorId.isBlank()) return MutableStateFlow(emptyList())
         if (isGuestMode || db == null) {
             return guestReels.map { list ->
                 list.filter { it.creatorId == creatorId && it.status == REEL_STATUS_LIVE }
                     .sortedByDescending { it.createdAtMs }
-            }
+            }.flowOn(Dispatchers.Default)
         }
         return callbackFlow {
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = db.collection("reels")
                 .whereEqualTo("creatorId", creatorId)
                 .addSnapshotListener { snap, err ->
@@ -72,23 +156,28 @@ class ReelsRepository(
                         trySend(emptyList())
                         return@addSnapshotListener
                     }
-                    val parsed = snap?.toObjects(
-                        ReelItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).orEmpty()
-                        .filter { it.status == REEL_STATUS_LIVE }
-                        .sortedByDescending { it.createdAtMs }
-                    trySend(parsed)
+                    launch(worker) {
+                        val parsed = snap?.toObjects(
+                            ReelItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).orEmpty()
+                            .filter { it.status == REEL_STATUS_LIVE }
+                            .sortedByDescending { it.createdAtMs }
+                        trySend(parsed)
+                    }
                 }
             awaitClose { registration.remove() }
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAllReelsForAdmin(limitCount: Long = 100L): Flow<List<ReelItem>> {
         if (isGuestMode || db == null) {
             return guestReels.map { list -> list.sortedByDescending { it.createdAtMs } }
+                .flowOn(Dispatchers.Default)
         }
         return callbackFlow {
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = db.collection("reels")
                 .limit(limitCount)
                 .addSnapshotListener { snap, err ->
@@ -96,26 +185,31 @@ class ReelsRepository(
                         trySend(emptyList())
                         return@addSnapshotListener
                     }
-                    val parsed = snap?.toObjects(
-                        ReelItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).orEmpty().sortedWith(
-                        compareByDescending<ReelItem> { it.isHiddenForReview() }
-                            .thenByDescending { it.reportsCount }
-                            .thenByDescending { it.isAiGenerated }
-                            .thenByDescending { it.createdAtMs }
-                    )
-                    trySend(parsed)
+                    launch(worker) {
+                        val parsed = snap?.toObjects(
+                            ReelItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).orEmpty().sortedWith(
+                            compareByDescending<ReelItem> { it.isHiddenForReview() }
+                                .thenByDescending { it.reportsCount }
+                                .thenByDescending { it.isAiGenerated }
+                                .thenByDescending { it.createdAtMs }
+                        )
+                        trySend(parsed)
+                    }
                 }
             awaitClose { registration.remove() }
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAllReelReportsForAdmin(limitCount: Long = 200L): Flow<List<ReelReport>> {
         if (isGuestMode || db == null) {
             return guestReports.map { list -> list.sortedByDescending { it.createdAtMs } }
+                .flowOn(Dispatchers.Default)
         }
         return callbackFlow {
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = db.collection("reel_reports")
                 .limit(limitCount)
                 .addSnapshotListener { snap, err ->
@@ -123,24 +217,28 @@ class ReelsRepository(
                         trySend(emptyList())
                         return@addSnapshotListener
                     }
-                    val parsed = snap?.toObjects(
-                        ReelReport::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).orEmpty().sortedByDescending { it.createdAtMs }
-                    trySend(parsed)
+                    launch(worker) {
+                        val parsed = snap?.toObjects(
+                            ReelReport::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).orEmpty().sortedByDescending { it.createdAtMs }
+                        trySend(parsed)
+                    }
                 }
             awaitClose { registration.remove() }
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeReelComments(reelId: String): Flow<List<ReelComment>> {
         if (reelId.isBlank()) return MutableStateFlow(emptyList())
         if (isGuestMode || db == null) {
             return guestComments.map { map ->
                 map[reelId].orEmpty().sortedByDescending { it.createdAtMs }
-            }
+            }.flowOn(Dispatchers.Default)
         }
         return callbackFlow {
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = db.collection("reels")
                 .document(reelId)
                 .collection("comments")
@@ -151,11 +249,13 @@ class ReelsRepository(
                         trySend(emptyList())
                         return@addSnapshotListener
                     }
-                    val parsed = snap?.toObjects(
-                        ReelComment::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).orEmpty()
-                    trySend(parsed)
+                    launch(worker) {
+                        val parsed = snap?.toObjects(
+                            ReelComment::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).orEmpty()
+                        trySend(parsed)
+                    }
                 }
             awaitClose { registration.remove() }
         }

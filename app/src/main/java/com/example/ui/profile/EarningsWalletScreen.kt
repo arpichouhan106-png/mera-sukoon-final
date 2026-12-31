@@ -371,7 +371,11 @@ fun EarningsWalletScreen(
                         }
                     }
                 } else {
-                    items(myDilKiBaatPosts, key = { "progress_${it.id}" }) { post ->
+                    items(
+                        items = myDilKiBaatPosts,
+                        key = { "progress_${it.id}" },
+                        contentType = { "post_coin_progress" }
+                    ) { post ->
                         PostCoinProgressCard(post = post, likeGoal = likeGoal, rewardRs = rewardsConfig.postRewardRs.toLong())
                     }
                 }
@@ -615,7 +619,11 @@ fun EarningsWalletScreen(
                         }
                     }
                 } else {
-                    items(myRewardClaims, key = { it.id.ifBlank { "${it.upiId}_${it.amount}_${it.timestamp?.seconds ?: 0L}" } }) { claim ->
+                    items(
+                        items = myRewardClaims,
+                        key = { it.id.ifBlank { "${it.upiId}_${it.amount}_${it.timestamp?.seconds ?: 0L}" } },
+                        contentType = { "reward_claim" }
+                    ) { claim ->
                         val statusUpper = claim.status.uppercase(Locale.US)
                         val (badgeBg, badgeFg) = when (statusUpper) {
                             "PAID", "APPROVED" -> Color(0xFF0E7C61).copy(alpha = 0.16f) to Color(0xFF0E7C61)

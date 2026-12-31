@@ -59,6 +59,8 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
+import com.example.data.cache.FirestoreCacheConfig
+import com.example.data.cache.SukoonOfflineCacheRepository
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -84,7 +86,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -202,6 +206,8 @@ class MeraSukoonViewModel(
     private var humanFallbackJob: Job? = null
 
     private val themePrefs: ThemePreferences? = appContext?.let { ThemePreferences(it.applicationContext) }
+    private val offlineCache: SukoonOfflineCacheRepository? =
+        appContext?.let { SukoonOfflineCacheRepository.getInstance(it.applicationContext) }
     private val _chatReadTimestamps = MutableStateFlow(themePrefs?.loadChatReadTimestamps(currentUserId).orEmpty())
     val chatReadTimestamps: StateFlow<Map<String, Long>> = _chatReadTimestamps.asStateFlow()
 
@@ -243,6 +249,7 @@ class MeraSukoonViewModel(
 
     private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
+            .flowOn(Dispatchers.Default)
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -269,13 +276,50 @@ class MeraSukoonViewModel(
     val myPrivateInfo: StateFlow<UiState<UserPrivateInfo?>> =
         repository.observePrivateInfo(currentUserId).toUiStateFlow()
 
-    val privateChats: StateFlow<UiState<List<PrivateChat>>> =
+    val privateChats: StateFlow<UiState<List<PrivateChat>>> = run {
+        var cachedChats: List<PrivateChat> = emptyList()
         combine(
             repository.observeMyPrivateChats(),
             _deletedPrivateChatIds
         ) { chats, deletedIds ->
-            if (deletedIds.isEmpty()) chats else chats.filterNot { it.id in deletedIds }
-        }.toUiStateFlow()
+            val filtered = if (deletedIds.isEmpty()) chats else chats.filterNot { it.id in deletedIds }
+            if (!isGuestMode && offlineCache != null && filtered.isNotEmpty()) {
+                cachedChats = filtered
+                viewModelScope.launch(Dispatchers.IO) {
+                    offlineCache.savePrivateChats(currentUserId, filtered.take(15))
+                }
+            }
+            UiState.Success(filtered) as UiState<List<PrivateChat>>
+        }
+            .flowOn(Dispatchers.Default)
+            .onStart {
+                if (!isGuestMode && offlineCache != null) {
+                    val cached = offlineCache.getLatestPrivateChats(currentUserId)
+                    if (cached.isNotEmpty()) {
+                        cachedChats = cached
+                        emit(UiState.Success(cached))
+                    }
+                }
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                if (cachedChats.isNotEmpty()) {
+                    emit(UiState.Success(cachedChats))
+                } else {
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Stream error", rootError)
+                    emit(UiState.Error(rootError.localizedMessage ?: "Data load error"))
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
+    }
 
     val chatRequests: StateFlow<UiState<List<ChatRequest>>> =
         repository.observeChatRequests().toUiStateFlow()
@@ -284,7 +328,7 @@ class MeraSukoonViewModel(
     private val _isStoriesFeedActive = MutableStateFlow(true)
     private var cachedStories: List<StoryItem> = emptyList()
 
-    private val _confessionsPageLimit = MutableStateFlow(20)
+    private val _confessionsPageLimit = MutableStateFlow(15)
     private val _isConfessionsFeedActive = MutableStateFlow(false)
     private var cachedConfessions: List<DilKiBaatPost> = emptyList()
 
@@ -323,14 +367,29 @@ class MeraSukoonViewModel(
             .distinctUntilChanged()
             .flatMapLatest { (active, limit) ->
                 if (!active) {
-                    flowOf(UiState.Success(cachedConfessions))
+                    flow {
+                        if (cachedConfessions.isEmpty() && !isGuestMode && offlineCache != null) {
+                            val cached = offlineCache.getLatestFeedPosts()
+                            if (cached.isNotEmpty()) cachedConfessions = cached
+                        }
+                        emit(UiState.Success(cachedConfessions))
+                    }
                 } else {
                     repository.observeConfessions(limitCount = limit)
                         .map { list ->
                             cachedConfessions = list
+                            if (!isGuestMode && offlineCache != null && list.isNotEmpty()) {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    offlineCache.saveFeedPosts(list.take(15))
+                                }
+                            }
                             UiState.Success(list) as UiState<List<DilKiBaatPost>>
                         }
                         .onStart {
+                            if (cachedConfessions.isEmpty() && !isGuestMode && offlineCache != null) {
+                                val cached = offlineCache.getLatestFeedPosts()
+                                if (cached.isNotEmpty()) cachedConfessions = cached
+                            }
                             emit(
                                 if (cachedConfessions.isNotEmpty()) UiState.Success(cachedConfessions)
                                 else UiState.Loading
@@ -338,7 +397,11 @@ class MeraSukoonViewModel(
                         }
                         .catch { error ->
                             if (error is CancellationException) throw error
-                            emit(UiState.Error(error.localizedMessage ?: "Posts load nahi ho sake."))
+                            if (cachedConfessions.isNotEmpty()) {
+                                emit(UiState.Success(cachedConfessions))
+                            } else {
+                                emit(UiState.Error(error.localizedMessage ?: "Posts load nahi ho sake."))
+                            }
                         }
                 }
             }
@@ -364,9 +427,9 @@ class MeraSukoonViewModel(
     }
 
     fun loadMoreConfessions() {
-        val current = _confessionsPageLimit.value
-        if (current < 120 && cachedConfessions.size >= (current - 3).coerceAtLeast(1)) {
-            _confessionsPageLimit.value = (current + 20).coerceAtMost(120)
+        if (isGuestMode) return
+        viewModelScope.launch {
+            repository.loadMoreConfessionsPage()
         }
     }
 
@@ -374,6 +437,7 @@ class MeraSukoonViewModel(
         if (_isRefreshingHome.value) return
         viewModelScope.launch {
             _isRefreshingHome.value = true
+            repository.resetFeedPagination()
             _homeRefreshNonce.value = _homeRefreshNonce.value + 1
             runCatching { repository.fetchUserPublicProfile(currentUserId) }
             delay(650L)
@@ -485,11 +549,12 @@ class MeraSukoonViewModel(
             }
         }
         ids
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = emptySet()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptySet()
+        )
 
     val pendingFollowUserIds: StateFlow<Set<String>> = chatRequests
         .map { reqState ->
@@ -497,7 +562,9 @@ class MeraSukoonViewModel(
                 .filter { it.status == "PENDING" && it.requesterId == currentUserId && it.receiverId.isNotBlank() }
                 .map { it.receiverId }
                 .toSet()
-        }.stateIn(
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptySet()
@@ -515,11 +582,12 @@ class MeraSukoonViewModel(
                     !chat.listenerChat &&
                     (chat.user1Id == currentUserId || chat.user2Id == currentUserId)
             }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = emptyList()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
 
     val visibleConfessionsFeed: StateFlow<UiState<List<DilKiBaatPost>>> = combine(
         confessions,
@@ -537,11 +605,12 @@ class MeraSukoonViewModel(
             )
             else -> state
         }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = UiState.Loading
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading
+        )
 
     val officialHostPhotoBase64: StateFlow<String?> =
         repository.observeOfficialHostPhotoBase64()
@@ -563,6 +632,7 @@ class MeraSukoonViewModel(
                 ?.sortedByDescending { it.heartUserIds.size }
                 .orEmpty()
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -576,6 +646,7 @@ class MeraSukoonViewModel(
                 ?.sortedByDescending { it.createdAtMs }
                 .orEmpty()
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -624,27 +695,31 @@ class MeraSukoonViewModel(
             initialValue = 0L
         )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val waitingListenerRequests: StateFlow<List<LiveListenerRequest>> =
-        combine(
-            repository.observeWaitingListenerRequests().catch { emit(emptyList()) },
-            myPublicProfile
-        ) { requests, profState ->
-            val profile = (profState as? UiState.Success)?.data
-            if (profile == null || !profile.listenerMode || profile.listenerStatus == "BUSY") {
-                emptyList()
-            } else {
-                val myTopics = profile.listenerTopics
-                if (myTopics.isEmpty()) requests
-                else {
-                    val matched = requests.filter { it.mood in myTopics }
-                    if (matched.isNotEmpty()) matched else requests
+        myPublicProfile
+            .flatMapLatest { profState ->
+                val profile = (profState as? UiState.Success)?.data
+                if (profile == null || !profile.listenerMode || profile.listenerStatus == "BUSY") {
+                    flowOf(emptyList())
+                } else {
+                    val myTopics = profile.listenerTopics
+                    repository.observeWaitingListenerRequests()
+                        .map { requests ->
+                            if (myTopics.isEmpty()) requests
+                            else {
+                                val matched = requests.filter { it.mood in myTopics }
+                                if (matched.isNotEmpty()) matched else requests
+                            }
+                        }
+                        .catch { emit(emptyList()) }
                 }
             }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val unreadNotificationCount: StateFlow<Int> = combine(
         notificationsList,
@@ -669,11 +744,12 @@ class MeraSukoonViewModel(
             }
         }
         pendingRequests.size + visibleUnreadNotifs.size
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = 0
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = 0
+        )
 
     val unreadChatIds: StateFlow<Set<String>> = combine(
         privateChats,
@@ -693,11 +769,12 @@ class MeraSukoonViewModel(
             val readMs = readMap[chat.id] ?: 0L
             if (msgMs > readMs) chat.id else null
         }.toSet()
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = emptySet()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptySet()
+        )
 
     val globalNotice: StateFlow<GlobalNotice?> = combine(
         repository.observeGlobalNotice(),
@@ -858,15 +935,42 @@ class MeraSukoonViewModel(
         combine(
             _activePrivateChatId.flatMapLatest { chatId ->
                 if (chatId == null) flowOf<UiState<List<PrivateMessage>>>(UiState.Success(emptyList()))
-                else repository.observePrivateMessages(chatId)
-                    .map<List<PrivateMessage>, UiState<List<PrivateMessage>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
-                    }
+                else {
+                    var hasCachedChatMessages = false
+                    var cachedChatMessages: List<PrivateMessage> = emptyList()
+                    repository.observePrivateMessages(chatId)
+                        .map<List<PrivateMessage>, UiState<List<PrivateMessage>>> { msgs ->
+                            if (!isGuestMode && offlineCache != null && msgs.isNotEmpty()) {
+                                cachedChatMessages = msgs
+                                hasCachedChatMessages = true
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    offlineCache.savePrivateMessages(chatId, currentUserId, msgs.takeLast(15))
+                                }
+                            }
+                            UiState.Success(msgs)
+                        }
+                        .onStart {
+                            if (!isGuestMode && offlineCache != null) {
+                                val cached = offlineCache.getLatestPrivateMessages(chatId, currentUserId)
+                                if (cached.isNotEmpty()) {
+                                    cachedChatMessages = cached
+                                    hasCachedChatMessages = true
+                                    emit(UiState.Success(cached))
+                                }
+                            }
+                        }
+                        .catch { error ->
+                            val firestoreError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (firestoreError == null && error is CancellationException) throw error
+                            if (hasCachedChatMessages) {
+                                emit(UiState.Success(cachedChatMessages))
+                            } else {
+                                emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                            }
+                        }
+                }
             },
             _activePrivateChatId,
             _optimisticPrivateMessages
@@ -887,6 +991,13 @@ class MeraSukoonViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = UiState.Loading
         )
+
+    fun loadMorePrivateMessages(chatId: String) {
+        if (isGuestMode || chatId.isBlank()) return
+        viewModelScope.launch {
+            repository.loadMorePrivateMessages(chatId)
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val selectedHostThread: StateFlow<UiState<HostChatThread?>> =
@@ -920,10 +1031,19 @@ class MeraSukoonViewModel(
             initialValue = UiState.Loading
         )
 
+    @Volatile
+    private var isViewModelCleared: Boolean = false
+
     init {
         runBootstrapCheck()
         if (!isGuestMode && appContext != null) {
-            startRealTimeNotificationObservers(appContext.applicationContext)
+            val ctx = appContext.applicationContext
+            viewModelScope.launch(Dispatchers.IO) {
+                delay(350L)
+                if (!isViewModelCleared) {
+                    startRealTimeNotificationObservers(ctx)
+                }
+            }
         }
         viewModelScope.launch {
             myPublicProfile.collect { state ->
@@ -1039,15 +1159,32 @@ class MeraSukoonViewModel(
     private var activeCallListener: ListenerRegistration? = null
 
     private fun clearNotificationListeners() {
-        notificationListenerRegistrations.forEach { reg ->
-            runCatching { reg.remove() }
+        synchronized(notificationListenerRegistrations) {
+            notificationListenerRegistrations.forEach { reg ->
+                runCatching { reg.remove() }
+            }
+            notificationListenerRegistrations.clear()
         }
-        notificationListenerRegistrations.clear()
         runCatching { activeCallListener?.remove() }
         activeCallListener = null
     }
 
+    private fun registerNotificationListener(reg: ListenerRegistration) {
+        val shouldRemoveImmediately = synchronized(notificationListenerRegistrations) {
+            if (isViewModelCleared) {
+                true
+            } else {
+                notificationListenerRegistrations.add(reg)
+                false
+            }
+        }
+        if (shouldRemoveImmediately) {
+            runCatching { reg.remove() }
+        }
+    }
+
     override fun onCleared() {
+        isViewModelCleared = true
         clearNotificationListeners()
         super.onCleared()
     }
@@ -1061,6 +1198,8 @@ class MeraSukoonViewModel(
         val authUid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
             .ifBlank { currentUserId }
         val prefs = ThemePreferences(context)
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val observerWorker = Dispatchers.Default.limitedParallelism(1)
 
         // 1. Instant direct snapshot listener for personal chat messages & voice notes (routed to Meri Chats, never Bell)
         val chatsQuery = if (currentUserId == authUid) {
@@ -1070,62 +1209,64 @@ class MeraSukoonViewModel(
         }
         var chatsInitialized = false
         val lastKnownChats = mutableMapOf<String, Pair<Long, String>>()
-        notificationListenerRegistrations += chatsQuery.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+        registerNotificationListener(chatsQuery.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
             if (error != null) {
                 Log.w(TAG, "Instant private chats listener error: ${error.message}")
                 return@addSnapshotListener
             }
-            val chats = snap?.toObjects(PrivateChat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .orEmpty()
-                .filter { currentUserId in it.participantIds }
-                .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            viewModelScope.launch(observerWorker) {
+                val chats = snap?.toObjects(PrivateChat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .orEmpty()
+                    .filter { currentUserId in it.participantIds }
+                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
 
-            val blockedIds = runCatching {
-                (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
-            }.getOrDefault(emptyList())
+                val blockedIds = runCatching {
+                    (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+                }.getOrDefault(emptyList())
 
-            if (!chatsInitialized) {
+                if (!chatsInitialized) {
+                    chats.forEach { chat ->
+                        val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
+                        lastKnownChats[chat.id] = updatedMs to chat.lastMessage
+                    }
+                    chatsInitialized = true
+                    return@launch
+                }
+
                 chats.forEach { chat ->
                     val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
+                    val prev = lastKnownChats[chat.id]
+                    val isIncoming = chat.lastSenderId.isNotBlank() &&
+                        chat.lastSenderId != currentUserId &&
+                        chat.lastSenderId !in blockedIds &&
+                        chat.lastMessage.isNotBlank()
+                    val hasChanged = prev == null ||
+                        updatedMs > prev.first ||
+                        (chat.lastMessage != prev.second && updatedMs >= prev.first)
+
                     lastKnownChats[chat.id] = updatedMs to chat.lastMessage
-                }
-                chatsInitialized = true
-                return@addSnapshotListener
-            }
 
-            chats.forEach { chat ->
-                val updatedMs = chat.updatedAt?.toDate()?.time ?: 0L
-                val prev = lastKnownChats[chat.id]
-                val isIncoming = chat.lastSenderId.isNotBlank() &&
-                    chat.lastSenderId != currentUserId &&
-                    chat.lastSenderId !in blockedIds &&
-                    chat.lastMessage.isNotBlank()
-                val hasChanged = prev == null ||
-                    updatedMs > prev.first ||
-                    (chat.lastMessage != prev.second && updatedMs >= prev.first)
-
-                lastKnownChats[chat.id] = updatedMs to chat.lastMessage
-
-                if (isIncoming && hasChanged) {
-                    val isViewingThisChat = isAppInForeground && _activePrivateChatId.value == chat.id
-                    if (!isViewingThisChat) {
-                        val isUser1Sender = chat.user1Id == chat.lastSenderId
-                        val senderName = if (isUser1Sender) chat.user1Name else chat.user2Name
-                        val senderUniqueId = if (isUser1Sender) chat.user1UniqueId else chat.user2UniqueId
-                        val senderAvatar = if (isUser1Sender) chat.user1AvatarIndex else chat.user2AvatarIndex
-                        SukoonNotificationHelper.showPrivateMessageNotification(
-                            context = context,
-                            chatId = chat.id,
-                            friendId = chat.lastSenderId,
-                            senderName = senderName,
-                            senderUniqueId = senderUniqueId,
-                            friendAvatarIndex = senderAvatar,
-                            rawPreview = chat.lastMessage
-                        )
+                    if (isIncoming && hasChanged) {
+                        val isViewingThisChat = isAppInForeground && _activePrivateChatId.value == chat.id
+                        if (!isViewingThisChat) {
+                            val isUser1Sender = chat.user1Id == chat.lastSenderId
+                            val senderName = if (isUser1Sender) chat.user1Name else chat.user2Name
+                            val senderUniqueId = if (isUser1Sender) chat.user1UniqueId else chat.user2UniqueId
+                            val senderAvatar = if (isUser1Sender) chat.user1AvatarIndex else chat.user2AvatarIndex
+                            SukoonNotificationHelper.showPrivateMessageNotification(
+                                context = context,
+                                chatId = chat.id,
+                                friendId = chat.lastSenderId,
+                                senderName = senderName,
+                                senderUniqueId = senderUniqueId,
+                                friendAvatarIndex = senderAvatar,
+                                rawPreview = chat.lastMessage
+                            )
+                        }
                     }
                 }
             }
-        }
+        })
 
         // 2. Instant direct snapshot listener for incoming Follow / Chat Requests
         val requestsQuery = if (currentUserId == authUid) {
@@ -1135,46 +1276,48 @@ class MeraSukoonViewModel(
         }
         val alertedReqIds = prefs.getAlertedNotificationIds("${currentUserId}_req").toMutableSet()
         var requestsInitialized = false
-        notificationListenerRegistrations += requestsQuery.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
+        registerNotificationListener(requestsQuery.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
             if (error != null) {
                 Log.w(TAG, "Instant chat requests listener error: ${error.message}")
                 return@addSnapshotListener
             }
-            val blockedIds = runCatching {
-                (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
-            }.getOrDefault(emptyList())
-            val incoming = snap?.toObjects(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .orEmpty()
-                .filter {
-                    it.status == "PENDING" &&
-                        it.receiverId == currentUserId &&
-                        it.requesterId !in blockedIds
+            viewModelScope.launch(observerWorker) {
+                val blockedIds = runCatching {
+                    (myPrivateInfo.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
+                }.getOrDefault(emptyList())
+                val incoming = snap?.toObjects(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .orEmpty()
+                    .filter {
+                        it.status == "PENDING" &&
+                            it.receiverId == currentUserId &&
+                            it.requesterId !in blockedIds
+                    }
+                if (!requestsInitialized) {
+                    incoming.forEach { req ->
+                        if (req.id.isNotBlank() && alertedReqIds.add(req.id)) {
+                            prefs.markNotificationAlerted("${currentUserId}_req", req.id)
+                        }
+                    }
+                    requestsInitialized = true
+                    return@launch
                 }
-            if (!requestsInitialized) {
                 incoming.forEach { req ->
                     if (req.id.isNotBlank() && alertedReqIds.add(req.id)) {
                         prefs.markNotificationAlerted("${currentUserId}_req", req.id)
+                        SukoonNotificationHelper.showFollowRequestNotification(
+                            context = context,
+                            pairId = req.id,
+                            requesterName = req.requesterName.ifBlank { "Dost" },
+                            requesterUniqueId = req.requesterUniqueId
+                        )
                     }
                 }
-                requestsInitialized = true
-                return@addSnapshotListener
             }
-            incoming.forEach { req ->
-                if (req.id.isNotBlank() && alertedReqIds.add(req.id)) {
-                    prefs.markNotificationAlerted("${currentUserId}_req", req.id)
-                    SukoonNotificationHelper.showFollowRequestNotification(
-                        context = context,
-                        pairId = req.id,
-                        requesterName = req.requesterName.ifBlank { "Dost" },
-                        requesterUniqueId = req.requesterUniqueId
-                    )
-                }
-            }
-        }
+        })
 
         // 3. Instant direct snapshot listener for Bell alerts (Follow Requests & Post Likes ONLY)
         val handledNotifIds = prefs.getAlertedNotificationIds(currentUserId).toMutableSet()
-        notificationListenerRegistrations += firestore.collection("notifications")
+        registerNotificationListener(firestore.collection("notifications")
             .document(currentUserId)
             .collection("items")
             .whereEqualTo("isRead", false)
@@ -1183,59 +1326,63 @@ class MeraSukoonViewModel(
                     Log.w(TAG, "Instant central notifications listener error: ${error.message}")
                     return@addSnapshotListener
                 }
-                val docs = snap?.documents.orEmpty()
-                    .sortedByDescending { it.getTimestamp("timestamp")?.toDate()?.time ?: 0L }
-                docs.forEach { doc ->
-                    val type = doc.getString("type").orEmpty()
-                    val title = doc.getString("title").orEmpty()
-                    val body = doc.getString("body").orEmpty()
-                    val isAllowedSystemBellAlert = type == "POST_LIKE" ||
-                        type == "FOLLOW_REQUEST" ||
-                        type == "CHAT_REQUEST" ||
-                        type == "SUNDAY_VIP_WINNER"
-                    if (isAllowedSystemBellAlert && doc.id.isNotBlank() && handledNotifIds.add(doc.id)) {
-                        prefs.markNotificationAlerted(currentUserId, doc.id)
-                        if (title.isNotBlank() && body.isNotBlank()) {
-                            SukoonNotificationHelper.showGeneralAlertNotification(
-                                context = context,
-                                notifId = doc.id,
-                                title = title,
-                                body = body
-                            )
+                viewModelScope.launch(observerWorker) {
+                    val docs = snap?.documents.orEmpty()
+                        .sortedByDescending { it.getTimestamp("timestamp")?.toDate()?.time ?: 0L }
+                    docs.forEach { doc ->
+                        val type = doc.getString("type").orEmpty()
+                        val title = doc.getString("title").orEmpty()
+                        val body = doc.getString("body").orEmpty()
+                        val isAllowedSystemBellAlert = type == "POST_LIKE" ||
+                            type == "FOLLOW_REQUEST" ||
+                            type == "CHAT_REQUEST" ||
+                            type == "SUNDAY_VIP_WINNER"
+                        if (isAllowedSystemBellAlert && doc.id.isNotBlank() && handledNotifIds.add(doc.id)) {
+                            prefs.markNotificationAlerted(currentUserId, doc.id)
+                            if (title.isNotBlank() && body.isNotBlank()) {
+                                SukoonNotificationHelper.showGeneralAlertNotification(
+                                    context = context,
+                                    notifId = doc.id,
+                                    title = title,
+                                    body = body
+                                )
+                            }
                         }
                     }
                 }
-            }
+            })
 
         // 4. Instant direct snapshot listener for Owner priority escalations
         if (isOwner) {
             SukoonNotificationHelper.ensureHostServiceChannel(context)
             SukoonNotificationHelper.ensureOwnerEscalationsChannel(context)
-            notificationListenerRegistrations += firestore.collection("owner_notifications")
+            registerNotificationListener(firestore.collection("owner_notifications")
                 .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                     if (error != null) {
                         Log.w(TAG, "Instant owner escalations listener error: ${error.message}")
                         return@addSnapshotListener
                     }
-                    val escalations = snap?.documents.orEmpty().mapNotNull { doc ->
-                        runCatching {
-                            doc.toObject(OwnerEscalationNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                                ?.copy(id = doc.id)
-                        }.getOrNull()
-                    }.filter { !it.isRead && it.type == "owner_listener_escalation" }
-                        .sortedByDescending { it.timestamp }
-                    escalations.forEach { esc ->
-                        SukoonNotificationHelper.showOwnerEscalationNotification(
-                            context = context,
-                            ownerUid = authUid,
-                            escalationId = esc.id,
-                            title = esc.title.ifBlank { "🔔 Urgent Listener Escalation" },
-                            body = esc.message.ifBlank {
-                                "${esc.userName.ifBlank { "A user" }} ko Sukoon Host se baat karni hai"
-                            }
-                        )
+                    viewModelScope.launch(observerWorker) {
+                        val escalations = snap?.documents.orEmpty().mapNotNull { doc ->
+                            runCatching {
+                                doc.toObject(OwnerEscalationNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                    ?.copy(id = doc.id)
+                            }.getOrNull()
+                        }.filter { !it.isRead && it.type == "owner_listener_escalation" }
+                            .sortedByDescending { it.timestamp }
+                        escalations.forEach { esc ->
+                            SukoonNotificationHelper.showOwnerEscalationNotification(
+                                context = context,
+                                ownerUid = authUid,
+                                escalationId = esc.id,
+                                title = esc.title.ifBlank { "🔔 Urgent Listener Escalation" },
+                                body = esc.message.ifBlank {
+                                    "${esc.userName.ifBlank { "A user" }} ko Sukoon Host se baat karni hai"
+                                }
+                            )
+                        }
                     }
-                }
+                })
         }
 
         // 5. System Alerts via Android Notification Bar (Owner Offers, 500 Likes Goal, Talking Minutes, UPI Approvals)
@@ -1245,7 +1392,7 @@ class MeraSukoonViewModel(
         val handledBannerAlerts = prefs.getAlertedNotificationIds(bannerBucket).toMutableSet()
 
         // 5a. Owner Live Offers / Announcements (delivered in system notification bar instead of Home banner)
-        notificationListenerRegistrations += firestore.collection("app_config")
+        registerNotificationListener(firestore.collection("app_config")
             .document("live_settings")
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
@@ -1263,10 +1410,10 @@ class MeraSukoonViewModel(
                         )
                     }
                 }
-            }
+            })
 
         // 5b. Post Reaches Likes Milestone (250 for Founding 50 VIP, else liveSettings.postLikeTarget)
-        notificationListenerRegistrations += firestore.collection("confessions")
+        registerNotificationListener(firestore.collection("confessions")
             .whereEqualTo("authorId", currentUserId)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null || snap == null) return@addSnapshotListener
@@ -1302,10 +1449,10 @@ class MeraSukoonViewModel(
                         }
                     }
                 }
-            }
+            })
 
         // 5c. Listener Talking-Minutes Milestone (every 10 paidTalkMinutes)
-        notificationListenerRegistrations += firestore.collection("users")
+        registerNotificationListener(firestore.collection("users")
             .document(currentUserId)
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
@@ -1323,11 +1470,11 @@ class MeraSukoonViewModel(
                         )
                     }
                 }
-            }
+            })
 
         // 5d. Owner Approves UPI Payment Request
         if (currentUserId == authUid || isOwner) {
-            notificationListenerRegistrations += firestore.collection("reward_claims")
+            registerNotificationListener(firestore.collection("reward_claims")
                 .whereEqualTo("uid", authUid)
                 .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                     if (error != null || snap == null) return@addSnapshotListener
@@ -1347,11 +1494,11 @@ class MeraSukoonViewModel(
                             }
                         }
                     }
-                }
+                })
         }
 
         // 6. Real-time listener for incoming WebRTC Audio / Video Calls
-        notificationListenerRegistrations += firestore.collection("calls")
+        registerNotificationListener(firestore.collection("calls")
             .whereEqualTo("receiverId", currentUserId)
             .whereEqualTo("status", "ringing")
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
@@ -1364,39 +1511,43 @@ class MeraSukoonViewModel(
                     }
                     return@addSnapshotListener
                 }
-                val prevIncoming = _incomingCallSession.value
-                val activeId = _activeCallSession.value?.id
-                val cutoffMs = System.currentTimeMillis() - 90_000L
-                val calls = snap?.documents.orEmpty().mapNotNull { doc ->
-                    runCatching {
-                        doc.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.copy(id = doc.id)
-                    }.getOrNull()
-                }.filter { session ->
-                    val tsMs = session.createdAtMs.takeIf { it > 0L }
-                        ?: session.createdAt?.toDate()?.time
-                        ?: System.currentTimeMillis()
-                    session.id.isNotBlank() &&
-                        session.id != activeId &&
-                        session.callerId != currentUserId &&
-                        tsMs >= cutoffMs
-                }.sortedByDescending {
-                    it.createdAtMs.takeIf { ms -> ms > 0L } ?: it.createdAt?.toDate()?.time ?: 0L
+                viewModelScope.launch(observerWorker) {
+                    val prevIncoming = _incomingCallSession.value
+                    val activeId = _activeCallSession.value?.id
+                    val cutoffMs = System.currentTimeMillis() - 90_000L
+                    val calls = snap?.documents.orEmpty().mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }.filter { session ->
+                        val tsMs = session.createdAtMs.takeIf { it > 0L }
+                            ?: session.createdAt?.toDate()?.time
+                            ?: System.currentTimeMillis()
+                        session.id.isNotBlank() &&
+                            session.id != activeId &&
+                            session.callerId != currentUserId &&
+                            tsMs >= cutoffMs
+                    }.sortedByDescending {
+                        it.createdAtMs.takeIf { ms -> ms > 0L } ?: it.createdAt?.toDate()?.time ?: 0L
+                    }
+                    val nextIncoming = calls.firstOrNull()
+                    withContext(Dispatchers.Main) {
+                        if (prevIncoming != null && nextIncoming?.id != prevIncoming.id) {
+                            SukoonNotificationHelper.dismissIncomingCallNotification(context, prevIncoming.id)
+                        }
+                        if (nextIncoming != null && nextIncoming.id != prevIncoming?.id) {
+                            SukoonNotificationHelper.showIncomingCallNotification(
+                                context = context,
+                                callId = nextIncoming.id,
+                                callerName = nextIncoming.callerName,
+                                callType = nextIncoming.effectiveCallType()
+                            )
+                        }
+                        _incomingCallSession.value = nextIncoming
+                    }
                 }
-                val nextIncoming = calls.firstOrNull()
-                if (prevIncoming != null && nextIncoming?.id != prevIncoming.id) {
-                    SukoonNotificationHelper.dismissIncomingCallNotification(context, prevIncoming.id)
-                }
-                if (nextIncoming != null && nextIncoming.id != prevIncoming?.id) {
-                    SukoonNotificationHelper.showIncomingCallNotification(
-                        context = context,
-                        callId = nextIncoming.id,
-                        callerName = nextIncoming.callerName,
-                        callType = nextIncoming.effectiveCallType()
-                    )
-                }
-                _incomingCallSession.value = nextIncoming
-            }
+            })
     }
 
     fun retryBootstrap() {
@@ -3865,7 +4016,7 @@ class MeraSukoonViewModel(
         val dbInstance = if (repository.isGuestMode) {
             null
         } else {
-            runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+            FirestoreCacheConfig.getConfiguredFirestore()
         }
         ReelsRepository(
             db = dbInstance,
@@ -3881,13 +4032,41 @@ class MeraSukoonViewModel(
     val myReelUploadsLast24h: StateFlow<Int> = _myReelUploadsLast24h.asStateFlow()
 
     val liveReels: StateFlow<List<ReelItem>> by lazy {
-        reelsRepository.observeLiveReels()
-            .catch { emit(emptyList()) }
+        var cachedReels: List<ReelItem> = emptyList()
+        reelsRepository.observeLiveReels(15L)
+            .map { list ->
+                if (!isGuestMode && offlineCache != null && list.isNotEmpty()) {
+                    cachedReels = list
+                    viewModelScope.launch(Dispatchers.IO) {
+                        offlineCache.saveReels(list.take(15))
+                    }
+                }
+                list
+            }
+            .onStart {
+                if (!isGuestMode && offlineCache != null) {
+                    val cached = offlineCache.getLatestReels()
+                    if (cached.isNotEmpty()) {
+                        cachedReels = cached
+                        emit(cached)
+                    }
+                }
+            }
+            .catch {
+                emit(cachedReels)
+            }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                 initialValue = emptyList()
             )
+    }
+
+    fun loadMoreReels() {
+        if (isGuestMode) return
+        viewModelScope.launch {
+            reelsRepository.loadMoreLiveReels()
+        }
     }
 
     val myLiveReels: StateFlow<List<ReelItem>> by lazy {

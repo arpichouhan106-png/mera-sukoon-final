@@ -532,7 +532,7 @@ fun ReelCommentsBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (comments.isEmpty()) {
-                    item(key = "empty_comments") {
+                    item(key = "empty_comments", contentType = "empty_comments") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -547,7 +547,7 @@ fun ReelCommentsBottomSheet(
                         }
                     }
                 } else {
-                    items(comments, key = { it.id }) { comment ->
+                    items(comments, key = { it.id }, contentType = { "reel_comment" }) { comment ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,

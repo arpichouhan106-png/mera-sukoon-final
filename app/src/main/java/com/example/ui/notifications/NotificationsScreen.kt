@@ -352,7 +352,7 @@ fun NotificationsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (visibleRequests.isNotEmpty()) {
-                                item(key = "header_pending_requests") {
+                                item(key = "header_pending_requests", contentType = "section_header") {
                                     Text(
                                         text = "Follow / Chat Requests (${visibleRequests.size})",
                                         style = MaterialTheme.typography.labelLarge,
@@ -361,7 +361,11 @@ fun NotificationsScreen(
                                         modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                                     )
                                 }
-                                items(visibleRequests, key = { "req_${it.id}" }) { req ->
+                                items(
+                                    items = visibleRequests,
+                                    key = { "req_${it.id}" },
+                                    contentType = { "follow_request" }
+                                ) { req ->
                                     val senderProfile = resolvedProfiles[req.requesterId]
                                     val displayName = senderProfile?.publicDisplayName()
                                         ?.takeIf { it.isNotBlank() } ?: req.requesterName.ifBlank { "Dost" }
@@ -450,7 +454,11 @@ fun NotificationsScreen(
                                 }
                             }
 
-                            items(filteredNotifs, key = { it.id }) { item ->
+                            items(
+                                items = filteredNotifs,
+                                key = { it.id },
+                                contentType = { it.type.ifBlank { "notification" } }
+                            ) { item ->
                                 val meta = remember(item.type) { visualMetaForType(item.type) }
                                 val isUnread = !item.isRead
                                 val senderProfile = resolvedProfiles[item.senderUid]

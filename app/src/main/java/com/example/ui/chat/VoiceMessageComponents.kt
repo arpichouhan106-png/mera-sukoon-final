@@ -21,6 +21,12 @@ import android.util.Base64
 import android.util.Log
 import com.example.data.VOICE_MAX_BASE64_LEN
 import com.example.data.VOICE_MAX_SECONDS
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,6 +91,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,6 +149,8 @@ class VoicePlaybackController(
     private var mediaPlayer: MediaPlayer? = null
     private var activePitch: Float = 1.0f
     private var activeSpeed: Float = 1.0f
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var pendingDecodeToken: Long = 0L
 
     fun togglePlayBase64(
         itemId: String,
@@ -154,20 +163,27 @@ class VoicePlaybackController(
             toggleCurrentPlayer()
             return
         }
-        val cacheFile = try {
-            val dir = File(context.cacheDir, "voice_cache").apply { mkdirs() }
-            val file = File(dir, "voice_${itemId.hashCode()}_${audioBase64.length}.m4a")
-            if (!file.exists() || file.length() == 0L) {
-                val decoded = Base64.decode(audioBase64, Base64.DEFAULT)
-                file.writeBytes(decoded)
+        val token = ++pendingDecodeToken
+        ioScope.launch {
+            val cacheFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.cacheDir, "voice_cache").apply { mkdirs() }
+                    val file = File(dir, "voice_${itemId.hashCode()}_${audioBase64.length}.m4a")
+                    if (!file.exists() || file.length() == 0L) {
+                        val decoded = Base64.decode(audioBase64, Base64.DEFAULT)
+                        file.writeBytes(decoded)
+                    }
+                    file
+                }.getOrNull()
             }
-            file
-        } catch (e: Exception) {
-            Log.e(VOICE_TAG, "Failed to decode voice note", e)
-            onError("Voice message load nahi ho paaya.")
-            return
+            if (token != pendingDecodeToken) return@launch
+            if (cacheFile == null) {
+                Log.e(VOICE_TAG, "Failed to decode voice note")
+                onError("Voice message load nahi ho paaya.")
+                return@launch
+            }
+            startFilePlayback(itemId, cacheFile.absolutePath, fallbackDurationSec, pitch, speed)
         }
-        startFilePlayback(itemId, cacheFile.absolutePath, fallbackDurationSec, pitch, speed)
     }
 
     fun togglePlayFile(
@@ -300,6 +316,8 @@ class VoicePlaybackController(
     }
 
     fun release() {
+        pendingDecodeToken++
+        ioScope.cancel()
         stopAndReset()
     }
 }
@@ -613,33 +631,42 @@ class VoiceRecorderController(
             return
         }
 
-        val encoded = try {
-            val bytes = file.readBytes()
-            Base64.encodeToString(bytes, Base64.NO_WRAP)
-        } catch (e: Exception) {
-            Log.e(VOICE_TAG, "Audio encoding failed", e)
-            cleanupTempFile()
-            state = VoiceComposerState.Idle
-            isStopping = false
-            onShowMessage("Voice recording process nahi ho saki.")
-            return
-        }
+        val encodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        encodeScope.launch {
+            val encoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = file.readBytes()
+                    Base64.encodeToString(bytes, Base64.NO_WRAP)
+                }.onFailure { e ->
+                    Log.e(VOICE_TAG, "Audio encoding failed", e)
+                }.getOrNull()
+            }
+            if (encoded == null) {
+                cleanupTempFile()
+                state = VoiceComposerState.Idle
+                isStopping = false
+                onShowMessage("Voice recording process nahi ho saki.")
+                encodeScope.cancel()
+                return@launch
+            }
+            if (encoded.isBlank() || encoded.length > MAX_AUDIO_BASE64_LEN) {
+                cleanupTempFile()
+                state = VoiceComposerState.Idle
+                isStopping = false
+                onShowMessage("Voice note $MAX_RECORD_SECONDS seconds / size limit se zyada hai.")
+                encodeScope.cancel()
+                return@launch
+            }
 
-        if (encoded.isBlank() || encoded.length > MAX_AUDIO_BASE64_LEN) {
-            cleanupTempFile()
-            state = VoiceComposerState.Idle
+            val durationSec = ((elapsedMs + 499L) / 1000L).toInt().coerceIn(1, MAX_RECORD_SECONDS)
+            state = VoiceComposerState.Preview(
+                audioBase64 = encoded,
+                durationSec = durationSec,
+                filePath = file.absolutePath
+            )
             isStopping = false
-            onShowMessage("Voice note $MAX_RECORD_SECONDS seconds / size limit se zyada hai.")
-            return
+            encodeScope.cancel()
         }
-
-        val durationSec = ((elapsedMs + 499L) / 1000L).toInt().coerceIn(1, MAX_RECORD_SECONDS)
-        state = VoiceComposerState.Preview(
-            audioBase64 = encoded,
-            durationSec = durationSec,
-            filePath = file.absolutePath
-        )
-        isStopping = false
     }
 
     fun cancel(playbackController: VoicePlaybackController) {
@@ -755,6 +782,7 @@ fun VoiceChatInputBar(
         is VoiceComposerState.Idle -> {
             var isInputFocused by remember { mutableStateOf(false) }
             var showCameraChooser by remember { mutableStateOf(false) }
+            val inputBarScope = rememberCoroutineScope()
             val galleryLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.PickVisualMedia()
             ) { uri ->
@@ -764,16 +792,20 @@ fun VoiceChatInputBar(
                     if (onSendMediaUri != null) {
                         onSendMediaUri(uri, isVid)
                     } else {
-                        try {
-                            val stream = cr.openInputStream(uri)
-                            val bytes = stream?.readBytes()
-                            stream?.close()
-                            if (bytes != null) {
-                                val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT)
-                                onSendMedia?.invoke(b64, isVid)
+                        inputBarScope.launch {
+                            val b64 = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    cr.openInputStream(uri)?.use { stream ->
+                                        val bytes = stream.readBytes()
+                                        android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT)
+                                    }
+                                }.getOrNull()
                             }
-                        } catch (e: Exception) {
-                            onShowMessage("Media load error")
+                            if (b64 != null) {
+                                onSendMedia?.invoke(b64, isVid)
+                            } else {
+                                onShowMessage("Media load error")
+                            }
                         }
                     }
                 }

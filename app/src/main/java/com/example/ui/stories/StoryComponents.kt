@@ -140,8 +140,10 @@ import com.example.ui.components.decodeBase64Bitmap
 import com.example.ui.profile.FullHdDpViewerDialog
 import com.google.firebase.firestore.FirebaseFirestore
 import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -350,7 +352,7 @@ fun StoriesBar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 2.dp)
         ) {
-            item(key = "add_your_story") {
+            item(key = "add_your_story", contentType = "add_your_story") {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.width(68.dp)
@@ -436,7 +438,8 @@ fun StoriesBar(
 
             itemsIndexed(
                 items = otherIndexedGroups,
-                key = { _, (_, g) -> "story_group_${g.authorId}" }
+                key = { _, (_, g) -> "story_group_${g.authorId}" },
+                contentType = { _, _ -> "story_group" }
             ) { _, (originalIndex, group) ->
                 val isGroupVip = group.authorVipUntilMs > nowMs || group.authorIsFoundingVip || group.authorIsSundayVipWinner
                 Column(
@@ -1097,7 +1100,11 @@ fun StoryViewerDialog(
 
                 when (currentStory.storyType) {
                     "PHOTO" -> {
-                        val bmp = remember(currentStory.imageBase64) { decodeBase64Bitmap(currentStory.imageBase64) }
+                        val bmp = produceState<Bitmap?>(initialValue = null, currentStory.imageBase64) {
+                            value = if (!currentStory.imageBase64.isNullOrBlank()) {
+                                withContext(Dispatchers.Default) { decodeBase64Bitmap(currentStory.imageBase64) }
+                            } else null
+                        }.value
                         if (bmp != null) {
                             var zoomScale by remember(currentStory.id) { mutableFloatStateOf(1f) }
                             var panOffset by remember(currentStory.id) { mutableStateOf(Offset.Zero) }
@@ -1952,8 +1959,8 @@ fun StoryViewerDialog(
             append("Download Mera Sukoon App:\n$shareLink")
         }
 
-        fun prepareShareableStoryMedia(): Pair<Uri, String>? {
-            return runCatching {
+        suspend fun prepareShareableStoryMedia(): Pair<Uri, String>? = withContext(Dispatchers.IO) {
+            runCatching {
                 val shareDir = File(context.cacheDir, "shared_stories").apply { mkdirs() }
                 if (currentStory.storyType == "VIDEO" && resolvedVideoFile != null && resolvedVideoFile!!.exists()) {
                     val uri = FileProvider.getUriForFile(
@@ -1978,64 +1985,27 @@ fun StoryViewerDialog(
         }
 
         fun shareToWhatsAppStatus() {
-            val media = prepareShareableStoryMedia()
-            val intent = if (media != null) {
-                Intent(Intent.ACTION_SEND).apply {
-                    type = media.second
-                    putExtra(Intent.EXTRA_STREAM, media.first)
-                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    setPackage("com.whatsapp")
-                }
-            } else {
-                Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
-                    setPackage("com.whatsapp")
-                }
-            }
-            runCatching {
-                context.startActivity(intent)
-            }.onFailure {
-                val fallback = Intent(Intent.ACTION_SEND).apply {
-                    type = media?.second ?: "text/plain"
-                    if (media != null) {
+            viewerCoroutineScope.launch {
+                val media = prepareShareableStoryMedia()
+                val intent = if (media != null) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = media.second
                         putExtra(Intent.EXTRA_STREAM, media.first)
+                        putExtra(Intent.EXTRA_TEXT, shareCaptionText)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        setPackage("com.whatsapp")
                     }
-                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
-                }
-                context.startActivity(Intent.createChooser(fallback, "Share Story to WhatsApp"))
-            }
-        }
-
-        fun shareToFacebookStory() {
-            val media = prepareShareableStoryMedia()
-            val fbIntent = if (media != null) {
-                Intent("com.facebook.stories.ADD_TO_STORY").apply {
-                    setDataAndType(media.first, media.second)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    setPackage("com.facebook.katana")
-                    putExtra("com.facebook.platform.extra.APPLICATION_ID", "merasukoon")
-                }
-            } else null
-            val startedFb = if (fbIntent != null && fbIntent.resolveActivity(context.packageManager) != null) {
-                runCatching { context.startActivity(fbIntent) }.isSuccess
-            } else false
-            if (!startedFb) {
-                val fallback = Intent(Intent.ACTION_SEND).apply {
-                    type = media?.second ?: "text/plain"
-                    if (media != null) {
-                        putExtra(Intent.EXTRA_STREAM, media.first)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } else {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                        setPackage("com.whatsapp")
                     }
-                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
-                    setPackage("com.facebook.katana")
                 }
                 runCatching {
-                    context.startActivity(fallback)
+                    context.startActivity(intent)
                 }.onFailure {
-                    val chooser = Intent(Intent.ACTION_SEND).apply {
+                    val fallback = Intent(Intent.ACTION_SEND).apply {
                         type = media?.second ?: "text/plain"
                         if (media != null) {
                             putExtra(Intent.EXTRA_STREAM, media.first)
@@ -2043,7 +2013,48 @@ fun StoryViewerDialog(
                         }
                         putExtra(Intent.EXTRA_TEXT, shareCaptionText)
                     }
-                    context.startActivity(Intent.createChooser(chooser, "Share Story to Facebook"))
+                    context.startActivity(Intent.createChooser(fallback, "Share Story to WhatsApp"))
+                }
+            }
+        }
+
+        fun shareToFacebookStory() {
+            viewerCoroutineScope.launch {
+                val media = prepareShareableStoryMedia()
+                val fbIntent = if (media != null) {
+                    Intent("com.facebook.stories.ADD_TO_STORY").apply {
+                        setDataAndType(media.first, media.second)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        setPackage("com.facebook.katana")
+                        putExtra("com.facebook.platform.extra.APPLICATION_ID", "merasukoon")
+                    }
+                } else null
+                val startedFb = if (fbIntent != null && fbIntent.resolveActivity(context.packageManager) != null) {
+                    runCatching { context.startActivity(fbIntent) }.isSuccess
+                } else false
+                if (!startedFb) {
+                    val fallback = Intent(Intent.ACTION_SEND).apply {
+                        type = media?.second ?: "text/plain"
+                        if (media != null) {
+                            putExtra(Intent.EXTRA_STREAM, media.first)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                        setPackage("com.facebook.katana")
+                    }
+                    runCatching {
+                        context.startActivity(fallback)
+                    }.onFailure {
+                        val chooser = Intent(Intent.ACTION_SEND).apply {
+                            type = media?.second ?: "text/plain"
+                            if (media != null) {
+                                putExtra(Intent.EXTRA_STREAM, media.first)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                        }
+                        context.startActivity(Intent.createChooser(chooser, "Share Story to Facebook"))
+                    }
                 }
             }
         }
@@ -2120,16 +2131,18 @@ fun StoryViewerDialog(
                     OutlinedButton(
                         onClick = {
                             showStoryShareSheet = false
-                            val media = prepareShareableStoryMedia()
-                            val chooserIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = media?.second ?: "text/plain"
-                                if (media != null) {
-                                    putExtra(Intent.EXTRA_STREAM, media.first)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            viewerCoroutineScope.launch {
+                                val media = prepareShareableStoryMedia()
+                                val chooserIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = media?.second ?: "text/plain"
+                                    if (media != null) {
+                                        putExtra(Intent.EXTRA_STREAM, media.first)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    putExtra(Intent.EXTRA_TEXT, shareCaptionText)
                                 }
-                                putExtra(Intent.EXTRA_TEXT, shareCaptionText)
+                                context.startActivity(Intent.createChooser(chooserIntent, "Share Story"))
                             }
-                            context.startActivity(Intent.createChooser(chooserIntent, "Share Story"))
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2758,7 +2771,7 @@ private fun StoryActivityBottomSheet(
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(unifiedUids, key = { it }) { uid ->
+                    items(unifiedUids, key = { it }, contentType = { "story_viewer" }) { uid ->
                         val prof = resolvedProfiles[uid]
                         val hasLiked = uid in likeSet
                         Row(

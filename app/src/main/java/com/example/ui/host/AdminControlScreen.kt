@@ -52,6 +52,7 @@ import com.example.data.OWNER_PUBLIC_DISPLAY_NAME
 import com.example.data.LiveSettings
 import com.example.data.OwnerEscalationNotification
 import com.example.data.ReelItem
+import com.example.data.ReelReport
 import com.example.data.RewardClaim
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
@@ -171,19 +172,31 @@ fun AdminControlScreen(
         }
     }
 
-    val nonOwnerUsers = remember(allUsers, viewModel.currentUserId) {
-        allUsers.filter {
-            it.userId != viewModel.currentUserId && !it.isOwnerAccount()
+    val nonOwnerUsers by produceState<List<UserPublicProfile>>(
+        initialValue = emptyList(),
+        allUsers,
+        viewModel.currentUserId
+    ) {
+        value = withContext(Dispatchers.Default) {
+            allUsers.filter {
+                it.userId != viewModel.currentUserId && !it.isOwnerAccount()
+            }
         }
     }
-    val filteredUsers = remember(nonOwnerUsers, userSearchQuery) {
-        val q = userSearchQuery.trim().lowercase(Locale.US)
-        if (q.isEmpty()) nonOwnerUsers
-        else nonOwnerUsers.filter {
-            it.nickname.lowercase(Locale.US).contains(q) ||
-                it.uniqueId.lowercase(Locale.US).contains(q) ||
-                it.usernameLower.lowercase(Locale.US).contains(q) ||
-                it.email.lowercase(Locale.US).contains(q)
+    val filteredUsers by produceState<List<UserPublicProfile>>(
+        initialValue = emptyList(),
+        nonOwnerUsers,
+        userSearchQuery
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val q = userSearchQuery.trim().lowercase(Locale.US)
+            if (q.isEmpty()) nonOwnerUsers
+            else nonOwnerUsers.filter {
+                it.nickname.lowercase(Locale.US).contains(q) ||
+                    it.uniqueId.lowercase(Locale.US).contains(q) ||
+                    it.usernameLower.lowercase(Locale.US).contains(q) ||
+                    it.email.lowercase(Locale.US).contains(q)
+            }
         }
     }
 
@@ -198,11 +211,21 @@ fun AdminControlScreen(
     val pendingPayoutsCount = remember(allClaims) {
         allClaims.count { it.status.equals("pending", ignoreCase = true) }
     }
-    val helpTickets = remember(escalations) {
-        escalations.filter { it.isHelpCenterTicket() }.sortedByDescending { it.timestamp }
+    val helpTickets by produceState<List<OwnerEscalationNotification>>(
+        initialValue = emptyList(),
+        escalations
+    ) {
+        value = withContext(Dispatchers.Default) {
+            escalations.filter { it.isHelpCenterTicket() }.sortedByDescending { it.timestamp }
+        }
     }
-    val listenerEscalations = remember(escalations) {
-        escalations.filterNot { it.isHelpCenterTicket() }.sortedByDescending { it.timestamp }
+    val listenerEscalations by produceState<List<OwnerEscalationNotification>>(
+        initialValue = emptyList(),
+        escalations
+    ) {
+        value = withContext(Dispatchers.Default) {
+            escalations.filterNot { it.isHelpCenterTicket() }.sortedByDescending { it.timestamp }
+        }
     }
     val unreadHelpTicketsCount = remember(helpTickets) {
         helpTickets.count { !it.isRead }
@@ -213,8 +236,13 @@ fun AdminControlScreen(
     val reelsNeedingReviewCount = remember(allReelsForAdmin) {
         allReelsForAdmin.count { it.isHiddenForReview() || it.reportsCount > 0L || it.isAiGenerated }
     }
-    val reportsByReelId = remember(allReelReportsForAdmin) {
-        allReelReportsForAdmin.groupBy { it.reelId }
+    val reportsByReelId by produceState<Map<String, List<ReelReport>>>(
+        initialValue = emptyMap(),
+        allReelReportsForAdmin
+    ) {
+        value = withContext(Dispatchers.Default) {
+            allReelReportsForAdmin.groupBy { it.reelId }
+        }
     }
 
     previewReel?.let { targetReel ->
@@ -645,7 +673,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Abhi koi UPI payout request pending ya recorded nahi hai.")
                             }
                         } else {
-                            items(allClaims, key = { "claim_${it.id}" }) { claim ->
+                            items(allClaims, key = { "claim_${it.id}" }, contentType = { "admin_claim" }) { claim ->
                                 AdminRewardClaimCard(
                                     claim = claim,
                                     onCopyUpi = {
@@ -673,7 +701,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Abhi koi listener escalation alert nahi hai.")
                             }
                         } else {
-                            items(listenerEscalations, key = { "esc_${it.id}" }) { esc ->
+                            items(listenerEscalations, key = { "esc_${it.id}" }, contentType = { "admin_escalation" }) { esc ->
                                 AdminEscalationCard(
                                     escalation = esc,
                                     onMarkRead = { viewModel.markOwnerEscalationRead(esc.id) },
@@ -710,7 +738,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Abhi tak kisi user ne Official Host se message nahi kiya hai.")
                             }
                         } else {
-                            items(threads, key = { "thread_${it.userId}" }) { thread ->
+                            items(threads, key = { "thread_${it.userId}" }, contentType = { "admin_thread" }) { thread ->
                                 AdminHostThreadCard(
                                     thread = thread,
                                     onOpen = {
@@ -740,7 +768,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Abhi koi Help Center ticket ya bug report nahi aaya hai.")
                             }
                         } else {
-                            items(helpTickets, key = { "help_${it.id}" }) { ticket ->
+                            items(helpTickets, key = { "help_${it.id}" }, contentType = { "admin_help_ticket" }) { ticket ->
                                 AdminHelpTicketCard(
                                     ticket = ticket,
                                     onMarkRead = { viewModel.markOwnerEscalationRead(ticket.id) },
@@ -768,7 +796,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Abhi koi reel uploaded ya reported nahi hai.")
                             }
                         } else {
-                            items(allReelsForAdmin, key = { "reel_${it.id}" }) { reel ->
+                            items(allReelsForAdmin, key = { "reel_${it.id}" }, contentType = { "admin_reel" }) { reel ->
                                 AdminReelReviewCard(
                                     reel = reel,
                                     reportsForReel = reportsByReelId[reel.id].orEmpty(),
@@ -841,7 +869,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Koi matching user nahi mila.")
                             }
                         } else {
-                            items(filteredUsers, key = { "usr_${it.userId}" }) { userItem ->
+                            items(filteredUsers, key = { "usr_${it.userId}" }, contentType = { "admin_user" }) { userItem ->
                                 AdminUserModerationCard(
                                     user = userItem,
                                     onToggleBlock = {
@@ -865,7 +893,7 @@ fun AdminControlScreen(
                                 AdminEmptyCard("Abhi koi Dil Ki Baat post available nahi hai.")
                             }
                         } else {
-                            items(confessionPosts, key = { "post_${it.id}" }) { post ->
+                            items(confessionPosts, key = { "post_${it.id}" }, contentType = { "admin_confession" }) { post ->
                                 AdminConfessionModerationCard(
                                     post = post,
                                     onRequestDelete = { postToDelete = post }

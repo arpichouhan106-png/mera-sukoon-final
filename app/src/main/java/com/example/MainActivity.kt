@@ -45,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -105,10 +106,13 @@ import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.example.data.cache.FirestoreCacheConfig
 import com.google.firebase.firestore.FirebaseFirestore
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
@@ -164,12 +168,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
 class MainActivity : ComponentActivity() {
     private var showSplash by mutableStateOf(true)
+    private var isFirebaseReady by mutableStateOf(false)
+    private var deferredInitStarted = false
     private var pendingDeepLink by mutableStateOf<NotificationDeepLink?>(null)
     private var incomingSharedMedia by mutableStateOf<Pair<String, Uri>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        FirebaseApp.initializeApp(this)
 
         // Always start with the Animated Splash Screen on launch; only skip if recreating for a config change
         if (savedInstanceState?.getBoolean(KEY_SPLASH_COMPLETED) == true) {
@@ -186,19 +191,9 @@ class MainActivity : ComponentActivity() {
         pendingDeepLink = SukoonNotificationHelper.parseDeepLink(intent)
         SukoonNotificationHelper.clearDeepLinkExtras(intent)
 
-        // STEP 1: Configure App Check, Notification Channel & AdMob safely before any UI, ViewModels, or Firebase ops
-        configureAppCheck(this, intent)
-        SukoonNotificationHelper.ensureNotificationChannel(this)
-        SukoonNotificationHelper.ensureAlertsNotificationChannel(this)
-        SukoonNotificationHelper.ensureHostServiceChannel(this)
-        SukoonNotificationHelper.ensureOwnerEscalationsChannel(this)
-        SukoonNotificationHelper.ensureAntakshariChannel(this)
-        SukoonNotificationHelper.ensureCallsNotificationChannel(this)
-        com.example.notifications.AntakshariReminderScheduler.scheduleDailyReminders(applicationContext)
-        AdMobConfig.initializeSafely(this)
-
         enableEdgeToEdge()
 
+        val debugToken = if (BuildConfig.DEBUG) intent?.getStringExtra(DEBUG_TOKEN_EXTRA) else null
         val themePrefs = ThemePreferences(applicationContext)
 
         setContent {
@@ -210,7 +205,7 @@ class MainActivity : ComponentActivity() {
 
             MeraSukoonTheme(darkTheme = isDarkTheme) {
                 Crossfade(
-                    targetState = showSplash,
+                    targetState = showSplash || !isFirebaseReady,
                     animationSpec = tween(durationMillis = 450),
                     label = "splash_to_app_transition"
                 ) { splashVisible ->
@@ -240,6 +235,50 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
+        }
+
+        // Defer Firebase, AppCheck, Firestore cache, notification channels, reminders, and AdMob until after first frame
+        window.decorView.post {
+            startDeferredStartupInit(debugToken)
+        }
+    }
+
+    private fun startDeferredStartupInit(debugToken: String?) {
+        if (deferredInitStarted) return
+        deferredInitStarted = true
+        val appCtx = applicationContext
+        val tokenIntent = debugToken?.takeIf { it.isNotEmpty() }?.let { token ->
+            Intent().putExtra(DEBUG_TOKEN_EXTRA, token)
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                    FirebaseApp.initializeApp(appCtx)
+                }
+                FirestoreCacheConfig.getConfiguredFirestore()
+                configureAppCheck(appCtx, tokenIntent)
+            }.onFailure { err ->
+                Log.e(TAG, "Deferred Firebase startup init failed", err)
+            }
+            withContext(Dispatchers.Main) {
+                isFirebaseReady = true
+            }
+            runCatching {
+                SukoonNotificationHelper.ensureNotificationChannel(appCtx)
+                SukoonNotificationHelper.ensureAlertsNotificationChannel(appCtx)
+                SukoonNotificationHelper.ensureHostServiceChannel(appCtx)
+                SukoonNotificationHelper.ensureOwnerEscalationsChannel(appCtx)
+                SukoonNotificationHelper.ensureAntakshariChannel(appCtx)
+                SukoonNotificationHelper.ensureCallsNotificationChannel(appCtx)
+                com.example.notifications.AntakshariReminderScheduler.scheduleDailyReminders(appCtx)
+            }.onFailure { err ->
+                Log.w(TAG, "Deferred notification setup warning: ${err.message}")
+            }
+            runCatching {
+                AdMobConfig.initializeSafely(appCtx)
+            }.onFailure { err ->
+                Log.w(TAG, "Deferred AdMob init warning: ${err.message}")
             }
         }
     }
@@ -485,7 +524,7 @@ private fun AuthenticatedApp(
         key = sessionKey,
         factory = viewModelFactory {
             initializer {
-                val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+                val db = FirestoreCacheConfig.getConfiguredFirestore()
                 MeraSukoonViewModel(
                     repository = MeraSukoonRepository(
                         db = db,
@@ -1546,6 +1585,11 @@ private fun AuthenticatedApp(
                         viewModel.fetchUserProfile(fid) { loaded ->
                             friendProfiles[fid] = loaded
                         }
+                    }
+                },
+                onLoadMoreReels = {
+                    if (mode != "creator" && mode != "admin") {
+                        viewModel.loadMoreReels()
                     }
                 },
                 modifier = Modifier.fillMaxSize()

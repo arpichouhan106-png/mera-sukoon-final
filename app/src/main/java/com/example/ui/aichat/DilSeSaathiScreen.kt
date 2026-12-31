@@ -349,7 +349,7 @@ fun DilSeSaathiScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 10.dp)
             ) {
-                item {
+                item(key = "welcome_header", contentType = "welcome_header") {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(16.dp),
@@ -367,7 +367,11 @@ fun DilSeSaathiScreen(
                     }
                 }
 
-                items(messages, key = { it.id }) { msg ->
+                items(
+                    items = messages,
+                    key = { it.id },
+                    contentType = { it.senderRole.ifBlank { "ai_msg" } }
+                ) { msg ->
                     val isMe = msg.senderRole == "USER"
                     Row(
                         modifier = Modifier.fillMaxWidth(),

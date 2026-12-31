@@ -1079,7 +1079,11 @@ fun ChatRoomScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(vertical = 10.dp)
                         ) {
-                            items(visibleMessages, key = { it.id }) { msg ->
+                            items(
+                                items = visibleMessages,
+                                key = { it.id },
+                                contentType = { if (!it.audioBase64.isNullOrBlank()) "room_audio" else "room_text" }
+                            ) { msg ->
                                 val isMe = msg.senderId == viewModel.currentUserId || msg.senderId in migratedGuestIds
                                 val isAnonMsg = msg.isGuptAnonymous()
                                 val cachedSenderProfile = if (!isAnonMsg) senderProfilesCache[msg.senderId] else null

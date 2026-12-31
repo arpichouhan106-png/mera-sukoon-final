@@ -93,6 +93,7 @@ fun ReelsFeedView(
     onSubmitReport: (reelId: String, reason: String, note: String) -> Unit,
     onLoadFriendProfile: (String) -> Unit = {},
     onRequireGoogleLogin: () -> Unit = {},
+    onLoadMoreReels: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -152,6 +153,12 @@ fun ReelsFeedView(
         initialPage = initialPage,
         pageCount = { displayedReels.size }
     )
+
+    LaunchedEffect(pagerState.currentPage, displayedReels.size) {
+        if (displayedReels.size >= 15 && pagerState.currentPage >= displayedReels.size - 3) {
+            onLoadMoreReels()
+        }
+    }
 
     var swipeDragX by remember { mutableFloatStateOf(0f) }
 
@@ -262,6 +269,7 @@ fun ReelsFeedView(
         } else {
             VerticalPager(
                 state = pagerState,
+                key = { page -> displayedReels.getOrNull(page)?.id ?: "reel_page_$page" },
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("reels_vertical_pager")

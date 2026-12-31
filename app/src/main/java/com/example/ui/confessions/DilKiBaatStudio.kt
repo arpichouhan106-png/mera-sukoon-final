@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -395,9 +396,11 @@ fun SukoonCardBackgroundLayer(
     customImageBase64: String?,
     modifier: Modifier = Modifier
 ) {
-    val decodedBitmap = remember(customImageBase64) {
-        decodeConfessionPhotoBitmap(customImageBase64)
-    }
+    val decodedBitmap = produceState<Bitmap?>(initialValue = null, customImageBase64) {
+        value = if (!customImageBase64.isNullOrBlank()) {
+            withContext(Dispatchers.Default) { decodeConfessionPhotoBitmap(customImageBase64) }
+        } else null
+    }.value
 
     Box(modifier = modifier) {
         if (theme == SukoonBackgroundTheme.CUSTOM_GALLERY && decodedBitmap != null) {

@@ -117,7 +117,7 @@ class OwnerAlertBackgroundService : Service() {
 
     private fun attachEscalationListener(ownerUid: String) {
         escalationRegistration?.remove()
-        val firestore = runCatching { FirebaseFirestore.getInstance() }.getOrNull() ?: return
+        val firestore = com.example.data.cache.FirestoreCacheConfig.getConfiguredFirestore() ?: return
         escalationRegistration = firestore.collection("owner_notifications")
             .addSnapshotListener(MetadataChanges.EXCLUDE) { snap, error ->
                 if (error != null) {

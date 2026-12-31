@@ -79,12 +79,21 @@ import com.example.ui.ads.RewardedVideoAdDialog
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleCenteredGate
 import com.example.ui.stories.MeraSukoonProCamera
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private sealed interface ChatTimelineRow {
     data class DateHeader(val key: String, val label: String) : ChatTimelineRow
     data class MessageRow(val msg: PrivateMessage) : ChatTimelineRow
 }
+
+private data class PreparedPrivateChatTimeline(
+    val visible: List<PrivateMessage> = emptyList(),
+    val unseenIncomingIds: List<String> = emptyList(),
+    val lastMyMsgId: String? = null,
+    val timelineRows: List<ChatTimelineRow> = emptyList()
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1320,28 +1329,57 @@ fun PrivateChatScreen(
                         }
                     }
                     is UiState.Success -> {
-                        val rawVisible = state.data.filter {
-                            it.id !in locallyDeletedIds &&
-                                (it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: System.currentTimeMillis()) >= clearedAfter
+                        val preparedTimeline by produceState(
+                            initialValue = PreparedPrivateChatTimeline(),
+                            state.data,
+                            locallyDeletedIds,
+                            clearedAfter,
+                            viewModel.currentUserId
+                        ) {
+                            value = withContext(Dispatchers.Default) {
+                                val nowMs = System.currentTimeMillis()
+                                val rawVisible = state.data.filter {
+                                    it.id !in locallyDeletedIds &&
+                                        (it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: nowMs) >= clearedAfter
+                                }
+                                val supersededCallBaseIds = rawVisible.mapNotNull { m ->
+                                    val id = m.id
+                                    if (id.startsWith("call_") &&
+                                        (id.endsWith("_connected") || id.endsWith("_ended") || id.endsWith("_missed"))
+                                    ) {
+                                        id.substringBeforeLast("_")
+                                    } else null
+                                }.toSet()
+                                val visibleMsgs = rawVisible.filterNot { it.id in supersededCallBaseIds }
+                                val unseenIds = visibleMsgs
+                                    .filter { it.senderId != viewModel.currentUserId && !it.isSeen }
+                                    .map { it.id }
+                                val lastMine = visibleMsgs.lastOrNull { it.senderId == viewModel.currentUserId }?.id
+                                val rows = mutableListOf<ChatTimelineRow>()
+                                var prevDateLabel = ""
+                                visibleMsgs.forEach { msg ->
+                                    val tsMs = msg.effectiveTimestampMs().takeIf { it > 0L } ?: nowMs
+                                    val dateLabel = formatChatDateLabel(tsMs)
+                                    if (dateLabel != prevDateLabel) {
+                                        prevDateLabel = dateLabel
+                                        rows.add(ChatTimelineRow.DateHeader("hdr_${dateLabel}_${msg.id}", dateLabel))
+                                    }
+                                    rows.add(ChatTimelineRow.MessageRow(msg))
+                                }
+                                PreparedPrivateChatTimeline(
+                                    visible = visibleMsgs,
+                                    unseenIncomingIds = unseenIds,
+                                    lastMyMsgId = lastMine,
+                                    timelineRows = rows
+                                )
+                            }
                         }
-                        val supersededCallBaseIds = remember(rawVisible) {
-                            rawVisible.mapNotNull { m ->
-                                val id = m.id
-                                if (id.startsWith("call_") &&
-                                    (id.endsWith("_connected") || id.endsWith("_ended") || id.endsWith("_missed"))
-                                ) {
-                                    id.substringBeforeLast("_")
-                                } else null
-                            }.toSet()
-                        }
-                        val visible = remember(rawVisible, supersededCallBaseIds) {
-                            rawVisible.filterNot { it.id in supersededCallBaseIds }
-                        }
+                        val visible = preparedTimeline.visible
+                        val unseenIncomingIds = preparedTimeline.unseenIncomingIds
+                        val lastMyMsgId = preparedTimeline.lastMyMsgId
+                        val timelineRows = preparedTimeline.timelineRows
 
                         // Automatically mark incoming unseen messages as Seen and update local read timestamp
-                        val unseenIncomingIds = remember(visible, viewModel.currentUserId) {
-                            visible.filter { it.senderId != viewModel.currentUserId && !it.isSeen }.map { it.id }
-                        }
                         LaunchedEffect(chatId, visible.size, unseenIncomingIds) {
                             val latestMsgMs = visible.lastOrNull()?.effectiveTimestampMs()
                                 ?.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -1351,29 +1389,55 @@ fun PrivateChatScreen(
                             }
                         }
 
-                        val lastMyMsgId = remember(visible, viewModel.currentUserId) {
-                            visible.lastOrNull { it.senderId == viewModel.currentUserId }?.id
-                        }
-
-                        val timelineRows = remember(visible) {
-                            val rows = mutableListOf<ChatTimelineRow>()
-                            var prevDateLabel = ""
-                            visible.forEach { msg ->
-                                val tsMs = msg.effectiveTimestampMs().takeIf { it > 0L } ?: System.currentTimeMillis()
-                                val dateLabel = formatChatDateLabel(tsMs)
-                                if (dateLabel != prevDateLabel) {
-                                    prevDateLabel = dateLabel
-                                    rows.add(ChatTimelineRow.DateHeader("hdr_${dateLabel}_${msg.id}", dateLabel))
-                                }
-                                rows.add(ChatTimelineRow.MessageRow(msg))
-                            }
-                            rows
-                        }
-
                         val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-                        LaunchedEffect(timelineRows.size, imeBottom) {
-                            if (timelineRows.isNotEmpty()) {
+                        var hasInitialScrolledToBottom by remember(chatId) { mutableStateOf(false) }
+                        var prevNewestRowKey by remember(chatId) { mutableStateOf<String?>(null) }
+                        var prevOldestRowKey by remember(chatId) { mutableStateOf<String?>(null) }
+                        var prevRowCount by remember(chatId) { mutableIntStateOf(0) }
+                        var prevImeBottom by remember(chatId) { mutableIntStateOf(0) }
+
+                        LaunchedEffect(timelineRows, imeBottom) {
+                            if (timelineRows.isEmpty()) return@LaunchedEffect
+                            val firstKey = when (val first = timelineRows.first()) {
+                                is ChatTimelineRow.DateHeader -> first.key
+                                is ChatTimelineRow.MessageRow -> first.msg.id
+                            }
+                            val lastKey = when (val last = timelineRows.last()) {
+                                is ChatTimelineRow.DateHeader -> last.key
+                                is ChatTimelineRow.MessageRow -> last.msg.id
+                            }
+                            val addedCount = timelineRows.size - prevRowCount
+                            val olderPrepended = hasInitialScrolledToBottom &&
+                                addedCount > 0 &&
+                                prevOldestRowKey != null &&
+                                firstKey != prevOldestRowKey &&
+                                lastKey == prevNewestRowKey
+
+                            if (!hasInitialScrolledToBottom) {
+                                listState.scrollToItem(timelineRows.size - 1)
+                                hasInitialScrolledToBottom = true
+                            } else if (olderPrepended) {
+                                val targetIdx = (listState.firstVisibleItemIndex + addedCount)
+                                    .coerceIn(0, timelineRows.size - 1)
+                                listState.scrollToItem(targetIdx, listState.firstVisibleItemScrollOffset)
+                            } else if (lastKey != prevNewestRowKey || imeBottom > prevImeBottom) {
                                 listState.animateScrollToItem(timelineRows.size - 1)
+                            }
+                            prevOldestRowKey = firstKey
+                            prevNewestRowKey = lastKey
+                            prevRowCount = timelineRows.size
+                            prevImeBottom = imeBottom
+                        }
+
+                        val nearOlderMessagesEnd by remember(timelineRows.size) {
+                            derivedStateOf {
+                                val firstIdx = listState.firstVisibleItemIndex
+                                hasInitialScrolledToBottom && visible.size >= 15 && firstIdx <= 3
+                            }
+                        }
+                        LaunchedEffect(nearOlderMessagesEnd, visible.size) {
+                            if (nearOlderMessagesEnd) {
+                                viewModel.loadMorePrivateMessages(chatId)
                             }
                         }
 
@@ -1392,6 +1456,13 @@ fun PrivateChatScreen(
                                     when (row) {
                                         is ChatTimelineRow.DateHeader -> row.key
                                         is ChatTimelineRow.MessageRow -> row.msg.id
+                                    }
+                                },
+                                contentType = { row ->
+                                    when (row) {
+                                        is ChatTimelineRow.DateHeader -> "date_header"
+                                        is ChatTimelineRow.MessageRow ->
+                                            row.msg.messageType.ifBlank { row.msg.type.ifBlank { "text" } }
                                     }
                                 }
                             ) { row ->
@@ -1684,10 +1755,17 @@ private fun PrivateMessageBubbleItem(
                             msg.storyId == "direct_snap" ||
                             msg.storyId == "direct_snap_video" ||
                             remoteMediaUrl != null
-                        val thumbBitmap = remember(msg.storyThumbnailBase64, remoteMediaUrl) {
-                            if (remoteMediaUrl == null) com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
-                            else null
-                        }
+                        val thumbBitmap = produceState<android.graphics.Bitmap?>(
+                            initialValue = null,
+                            msg.storyThumbnailBase64,
+                            remoteMediaUrl
+                        ) {
+                            value = if (remoteMediaUrl == null && !msg.storyThumbnailBase64.isNullOrBlank()) {
+                                withContext(Dispatchers.Default) {
+                                    com.example.ui.components.decodeBase64Bitmap(msg.storyThumbnailBase64)
+                                }
+                            } else null
+                        }.value
                         var showFullSnapDialog by remember { mutableStateOf(false) }
 
                         if (showFullSnapDialog && (remoteMediaUrl != null || thumbBitmap != null)) {

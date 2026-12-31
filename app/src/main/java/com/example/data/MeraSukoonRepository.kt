@@ -11,11 +11,14 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,16 +28,22 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 const val GUEST_UID = "guest_local_user"
 private const val REPO_TAG = "MeraSukoonRepo"
+private const val PAGINATION_PAGE_SIZE = 15L
 
 class MeraSukoonRepository(
     private val db: FirebaseFirestore?,
@@ -44,7 +53,7 @@ class MeraSukoonRepository(
     private val activeUserIdOverride: String = ""
 ) {
     constructor(context: Context, isGuestMode: Boolean = false) : this(
-        db = runCatching { FirebaseFirestore.getInstance() }.getOrNull(),
+        db = com.example.data.cache.FirestoreCacheConfig.getConfiguredFirestore(),
         isGuestMode = isGuestMode,
         guestStore = GuestSessionStore(context),
         activeUserIdOverride = ""
@@ -126,6 +135,42 @@ class MeraSukoonRepository(
     private val guestLiveSettings = MutableStateFlow(LiveSettings())
     private val guestHostPhotoBase64 = MutableStateFlow<String?>(null)
     private val guestOwnerEscalations = MutableStateFlow<List<OwnerEscalationNotification>>(emptyList())
+
+    private class PrivateChatPaginationState {
+        val extraMessages = MutableStateFlow<List<PrivateMessage>>(emptyList())
+        @Volatile var lastVisibleDoc: DocumentSnapshot? = null
+        @Volatile var hasMore: Boolean = true
+        @Volatile var useCreatedAtDescOrder: Boolean = true
+        val isLoadingMore = AtomicBoolean(false)
+
+        fun reset() {
+            extraMessages.value = emptyList()
+            lastVisibleDoc = null
+            hasMore = true
+            useCreatedAtDescOrder = true
+        }
+    }
+
+    private val privateChatPagination = ConcurrentHashMap<String, PrivateChatPaginationState>()
+
+    private val extraFeedPosts = MutableStateFlow<List<DilKiBaatPost>>(emptyList())
+    @Volatile private var lastConfessionDoc: DocumentSnapshot? = null
+    @Volatile private var hasMoreConfessions: Boolean = true
+    @Volatile private var lastFeedPostDoc: DocumentSnapshot? = null
+    @Volatile private var hasMoreFeedPosts: Boolean = true
+    @Volatile private var lastFeedReelPostDoc: DocumentSnapshot? = null
+    @Volatile private var hasMoreFeedReelPosts: Boolean = true
+    private val isLoadingMoreFeed = AtomicBoolean(false)
+
+    fun resetFeedPagination() {
+        extraFeedPosts.value = emptyList()
+        lastConfessionDoc = null
+        hasMoreConfessions = true
+        lastFeedPostDoc = null
+        hasMoreFeedPosts = true
+        lastFeedReelPostDoc = null
+        hasMoreFeedReelPosts = true
+    }
 
     fun pairIdFor(uid1: String, uid2: String): String {
         val sorted = listOf(uid1, uid2).sorted()
@@ -1376,6 +1421,7 @@ class MeraSukoonRepository(
                     snap.toObjects(RoomMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filterActiveRecentRoomMessages()
                 }
+                .flowOn(Dispatchers.Default)
             if (isGuestMode) {
                 emitAll(
                     firestoreFlow.catch { err ->
@@ -1663,6 +1709,7 @@ class MeraSukoonRepository(
                             .filter { uid in it.participantIds }
                             .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                     }
+                    .flowOn(Dispatchers.Default)
                     .handleStreamErrors(OperationType.LIST, path, uid)
             )
         }
@@ -1692,6 +1739,7 @@ class MeraSukoonRepository(
                             .filter { uid in it.participantIds }
                             .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                     }
+                    .flowOn(Dispatchers.Default)
                     .handleStreamErrors(OperationType.LIST, path, uid)
             )
         }
@@ -2149,6 +2197,7 @@ class MeraSukoonRepository(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observePrivateMessages(chatId: String): Flow<List<PrivateMessage>> {
         if (isGuestMode || db == null) {
             return guestPrivateMessages.map { it[chatId].orEmpty() }
@@ -2158,20 +2207,128 @@ class MeraSukoonRepository(
             val authUid = auth.currentUser?.uid ?: uid
             val path = "private_chats/$chatId/messages"
             val msgCol = requireDb().collection("private_chats").document(chatId).collection("messages")
-            val query = if (uid == authUid) {
+            val baseQuery = if (uid == authUid) {
                 msgCol.whereArrayContains("participantIds", uid)
             } else {
                 msgCol.whereArrayContains("ownerUids", authUid)
             }
-            emitAll(
-                query.snapshots()
-                    .map { snap ->
-                        snap.toObjects(PrivateMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            .filter { uid in it.participantIds }
-                            .sortedBy { it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: Long.MAX_VALUE }
+            val pageState = privateChatPagination.computeIfAbsent(chatId) { PrivateChatPaginationState() }
+            pageState.reset()
+
+            val firstPageFlow = callbackFlow {
+                val worker = Dispatchers.Default.limitedParallelism(1)
+                var currentRegistration: ListenerRegistration? = null
+
+                fun attachListener(orderedByCreatedAt: Boolean) {
+                    currentRegistration?.remove()
+                    val query = if (orderedByCreatedAt) {
+                        baseQuery.orderBy("createdAt", Query.Direction.DESCENDING).limit(PAGINATION_PAGE_SIZE)
+                    } else {
+                        baseQuery.limit(PAGINATION_PAGE_SIZE)
                     }
+                    currentRegistration = query.addSnapshotListener { snap, error ->
+                        if (error != null) {
+                            if (orderedByCreatedAt && error.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
+                                Log.w(REPO_TAG, "Private messages index missing; falling back to limit(15) without orderBy")
+                                pageState.useCreatedAtDescOrder = false
+                                pageState.lastVisibleDoc = null
+                                pageState.hasMore = true
+                                attachListener(orderedByCreatedAt = false)
+                                return@addSnapshotListener
+                            }
+                            close(error)
+                            return@addSnapshotListener
+                        }
+                        launch(worker) {
+                            val docs = snap?.documents.orEmpty()
+                            if (pageState.lastVisibleDoc == null && docs.isNotEmpty()) {
+                                pageState.lastVisibleDoc = docs.lastOrNull()
+                                pageState.hasMore = docs.size >= PAGINATION_PAGE_SIZE.toInt()
+                            } else if (docs.isEmpty()) {
+                                pageState.hasMore = false
+                            }
+                            val parsed = snap?.toObjects(
+                                PrivateMessage::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            ).orEmpty()
+                            trySend(parsed)
+                        }
+                    }
+                }
+
+                attachListener(orderedByCreatedAt = true)
+                awaitClose { currentRegistration?.remove() }
+            }
+
+            emitAll(
+                combine(firstPageFlow, pageState.extraMessages) { firstPage, extraPage ->
+                    val byId = LinkedHashMap<String, PrivateMessage>(extraPage.size + firstPage.size)
+                    extraPage.forEach { msg ->
+                        if (msg.id.isNotBlank()) byId[msg.id] = msg
+                    }
+                    firstPage.forEach { msg ->
+                        if (msg.id.isNotBlank()) byId[msg.id] = msg
+                    }
+                    byId.values
+                        .filter { uid in it.participantIds }
+                        .sortedBy { it.effectiveTimestampMs().takeIf { ms -> ms > 0L } ?: Long.MAX_VALUE }
+                }
+                    .flowOn(Dispatchers.Default)
                     .handleStreamErrors(OperationType.LIST, path, uid)
             )
+        }
+    }
+
+    suspend fun loadMorePrivateMessages(chatId: String): Boolean {
+        if (isGuestMode || db == null || chatId.isBlank()) return false
+        val pageState = privateChatPagination[chatId] ?: return false
+        if (!pageState.hasMore) return false
+        val cursor = pageState.lastVisibleDoc ?: return false
+        if (!pageState.isLoadingMore.compareAndSet(false, true)) return false
+        return try {
+            val uid = effectiveUidOrNull() ?: return false
+            val authUid = auth.currentUser?.uid ?: uid
+            val msgCol = requireDb().collection("private_chats").document(chatId).collection("messages")
+            val baseQuery = if (uid == authUid) {
+                msgCol.whereArrayContains("participantIds", uid)
+            } else {
+                msgCol.whereArrayContains("ownerUids", authUid)
+            }
+            val query = if (pageState.useCreatedAtDescOrder) {
+                baseQuery.orderBy("createdAt", Query.Direction.DESCENDING)
+                    .startAfter(cursor)
+                    .limit(PAGINATION_PAGE_SIZE)
+            } else {
+                baseQuery.startAfter(cursor)
+                    .limit(PAGINATION_PAGE_SIZE)
+            }
+            val snap = query.get().await()
+            val docs = snap.documents
+            pageState.lastVisibleDoc = docs.lastOrNull()
+            pageState.hasMore = docs.size >= PAGINATION_PAGE_SIZE.toInt()
+            if (docs.isNotEmpty()) {
+                val parsed = withContext(Dispatchers.Default) {
+                    snap.toObjects(
+                        PrivateMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).filter { it.id.isNotBlank() && uid in it.participantIds }
+                }
+                if (parsed.isNotEmpty()) {
+                    val existing = pageState.extraMessages.value
+                    val merged = LinkedHashMap<String, PrivateMessage>(existing.size + parsed.size)
+                    existing.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                    parsed.forEach { merged[it.id] = it }
+                    pageState.extraMessages.value = merged.values.toList()
+                }
+            }
+            docs.isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "loadMorePrivateMessages failed for $chatId: ${e.message}")
+            false
+        } finally {
+            pageState.isLoadingMore.set(false)
         }
     }
 
@@ -2718,6 +2875,7 @@ class MeraSukoonRepository(
                     }
                     msgs
                 }
+                .flowOn(Dispatchers.Default)
                 .catch { err ->
                     Log.w(REPO_TAG, "observeHostMessages error: ${err.message}", err)
                     if (isGuestMode) {
@@ -2745,6 +2903,7 @@ class MeraSukoonRepository(
                             ?: 0L
                     }
                 }
+                .flowOn(Dispatchers.Default)
                 .catch { err ->
                     Log.w(REPO_TAG, "observeAllHostThreads error: ${err.message}", err)
                     emit(emptyList())
@@ -3414,7 +3573,7 @@ class MeraSukoonRepository(
                         }
                     }
                     merged.values.sortedBy { it.createdAtMs }
-                }
+                }.flowOn(Dispatchers.Default)
             )
         }
     }
@@ -3826,14 +3985,14 @@ class MeraSukoonRepository(
         }.getOrNull()
     }
 
-    fun observeConfessions(limitCount: Int = 20): Flow<List<DilKiBaatPost>> {
-        val safeLimit = limitCount.coerceIn(10, 120).toLong()
+    fun observeConfessions(limitCount: Int = PAGINATION_PAGE_SIZE.toInt()): Flow<List<DilKiBaatPost>> {
+        val safeLimit = limitCount.coerceIn(1, PAGINATION_PAGE_SIZE.toInt()).toLong()
         if (isGuestMode || db == null) {
             return guestConfessions.map { list ->
                 list.sortedWith(
                     compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
                         .thenByDescending { it.createdAtMs }
-                ).take(safeLimit.toInt())
+                )
             }
         }
         return flow {
@@ -3845,6 +4004,12 @@ class MeraSukoonRepository(
                 .limit(safeLimit)
                 .snapshots()
                 .map { snap ->
+                    if (lastConfessionDoc == null && snap.documents.isNotEmpty()) {
+                        lastConfessionDoc = snap.documents.lastOrNull()
+                        hasMoreConfessions = snap.documents.size >= safeLimit.toInt()
+                    } else if (snap.documents.isEmpty()) {
+                        hasMoreConfessions = false
+                    }
                     snap.documents.mapNotNull { doc ->
                         runCatching {
                             doc.toObject(DilKiBaatPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3858,6 +4023,12 @@ class MeraSukoonRepository(
                 .limit(safeLimit)
                 .snapshots()
                 .map { snap ->
+                    if (lastFeedPostDoc == null && snap.documents.isNotEmpty()) {
+                        lastFeedPostDoc = snap.documents.lastOrNull()
+                        hasMoreFeedPosts = snap.documents.size >= safeLimit.toInt()
+                    } else if (snap.documents.isEmpty()) {
+                        hasMoreFeedPosts = false
+                    }
                     snap.documents.mapNotNull { doc ->
                         documentToDilKiBaatPost(doc, defaultPostType = "media_post")
                     }
@@ -3869,6 +4040,12 @@ class MeraSukoonRepository(
                 .limit(safeLimit)
                 .snapshots()
                 .map { snap ->
+                    if (lastFeedReelPostDoc == null && snap.documents.isNotEmpty()) {
+                        lastFeedReelPostDoc = snap.documents.lastOrNull()
+                        hasMoreFeedReelPosts = snap.documents.size >= safeLimit.toInt()
+                    } else if (snap.documents.isEmpty()) {
+                        hasMoreFeedReelPosts = false
+                    }
                     snap.documents.mapNotNull { doc ->
                         documentToDilKiBaatPost(doc, defaultPostType = "media_post")
                     }
@@ -3876,17 +4053,107 @@ class MeraSukoonRepository(
                 .catch { emit(emptyList()) }
 
             emitAll(
-                combine(confessionsFlow, postsFlow, reelsMediaPostsFlow) { confList, postList, reelPostList ->
+                combine(confessionsFlow, postsFlow, reelsMediaPostsFlow, extraFeedPosts) { confList, postList, reelPostList, extraList ->
                     val byId = LinkedHashMap<String, DilKiBaatPost>()
+                    extraList.forEach { item ->
+                        if (item.id.isNotBlank()) byId[item.id] = item
+                    }
                     (postList + reelPostList + confList).forEach { item ->
                         if (item.id.isNotBlank()) byId[item.id] = item
                     }
                     byId.values.sortedWith(
                         compareByDescending<DilKiBaatPost> { it.isGoldHighlighted() }
                             .thenByDescending { it.createdAtMs }
-                    ).take(safeLimit.toInt())
-                }
+                    )
+                }.flowOn(Dispatchers.Default)
             )
+        }
+    }
+
+    suspend fun loadMoreConfessionsPage(): Boolean {
+        if (isGuestMode || db == null) return false
+        if (!hasMoreConfessions && !hasMoreFeedPosts && !hasMoreFeedReelPosts) return false
+        if (!isLoadingMoreFeed.compareAndSet(false, true)) return false
+        return try {
+            val firestore = requireDb()
+            val newlyLoaded = mutableListOf<DilKiBaatPost>()
+
+            val confCursor = lastConfessionDoc
+            if (hasMoreConfessions && confCursor != null) {
+                runCatching {
+                    val snap = firestore.collection("confessions")
+                        .orderBy("createdAtMs", Query.Direction.DESCENDING)
+                        .startAfter(confCursor)
+                        .limit(PAGINATION_PAGE_SIZE)
+                        .get()
+                        .await()
+                    lastConfessionDoc = snap.documents.lastOrNull()
+                    hasMoreConfessions = snap.documents.size >= PAGINATION_PAGE_SIZE.toInt()
+                    withContext(Dispatchers.Default) {
+                        snap.documents.mapNotNull { doc ->
+                            runCatching {
+                                doc.toObject(DilKiBaatPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            }.getOrNull() ?: documentToDilKiBaatPost(doc, defaultPostType = "dil_ki_baat")
+                        }
+                    }
+                }.onSuccess { newlyLoaded += it }
+            }
+
+            val postCursor = lastFeedPostDoc
+            if (hasMoreFeedPosts && postCursor != null) {
+                runCatching {
+                    val snap = firestore.collection("posts")
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .startAfter(postCursor)
+                        .limit(PAGINATION_PAGE_SIZE)
+                        .get()
+                        .await()
+                    lastFeedPostDoc = snap.documents.lastOrNull()
+                    hasMoreFeedPosts = snap.documents.size >= PAGINATION_PAGE_SIZE.toInt()
+                    withContext(Dispatchers.Default) {
+                        snap.documents.mapNotNull { doc ->
+                            documentToDilKiBaatPost(doc, defaultPostType = "media_post")
+                        }
+                    }
+                }.onSuccess { newlyLoaded += it }
+            }
+
+            val reelPostCursor = lastFeedReelPostDoc
+            if (hasMoreFeedReelPosts && reelPostCursor != null) {
+                runCatching {
+                    val snap = firestore.collection("reels")
+                        .whereEqualTo("type", "media_post")
+                        .startAfter(reelPostCursor)
+                        .limit(PAGINATION_PAGE_SIZE)
+                        .get()
+                        .await()
+                    lastFeedReelPostDoc = snap.documents.lastOrNull()
+                    hasMoreFeedReelPosts = snap.documents.size >= PAGINATION_PAGE_SIZE.toInt()
+                    withContext(Dispatchers.Default) {
+                        snap.documents.mapNotNull { doc ->
+                            documentToDilKiBaatPost(doc, defaultPostType = "media_post")
+                        }
+                    }
+                }.onSuccess { newlyLoaded += it }
+            }
+
+            if (newlyLoaded.isNotEmpty()) {
+                val existing = extraFeedPosts.value
+                val merged = LinkedHashMap<String, DilKiBaatPost>(existing.size + newlyLoaded.size)
+                existing.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                newlyLoaded.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                extraFeedPosts.value = merged.values.toList()
+                true
+            } else {
+                false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(REPO_TAG, "loadMoreConfessionsPage failed: ${e.message}")
+            false
+        } finally {
+            isLoadingMoreFeed.set(false)
         }
     }
 
@@ -4567,6 +4834,7 @@ class MeraSukoonRepository(
         )
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeUnreadNotifications(): Flow<List<UserNotificationItem>> {
         if (isGuestMode || db == null) {
             return flowOf(emptyList())
@@ -4578,6 +4846,7 @@ class MeraSukoonRepository(
                 close()
                 return@callbackFlow
             }
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = requireDb().collection("notifications")
                 .document(uid)
                 .collection("items")
@@ -4587,35 +4856,38 @@ class MeraSukoonRepository(
                         Log.w(REPO_TAG, "observeUnreadNotifications error: ${error.message}")
                         return@addSnapshotListener
                     }
-                    val items = snap?.documents.orEmpty().mapNotNull { doc ->
-                        val isRead = doc.getBoolean("isRead") ?: false
-                        val type = doc.getString("type").orEmpty()
-                        val title = doc.getString("title").orEmpty()
-                        if (isRead ||
-                            type == "CHAT_MESSAGE" ||
-                            type == "STORY_REPLY" ||
-                            type == "STORY_MENTION" ||
-                            title.contains("New Message", ignoreCase = true) ||
-                            title.contains("New Story Reply", ignoreCase = true) ||
-                            title.contains("mention", ignoreCase = true)
-                        ) return@mapNotNull null
-                        UserNotificationItem(
-                            id = doc.id,
-                            type = type,
-                            senderUid = doc.getString("senderUid").orEmpty(),
-                            senderName = doc.getString("senderName").orEmpty(),
-                            title = title,
-                            body = doc.getString("body").orEmpty(),
-                            timestamp = doc.getTimestamp("timestamp"),
-                            isRead = false
-                        )
-                    }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
-                    trySend(items)
+                    launch(worker) {
+                        val items = snap?.documents.orEmpty().mapNotNull { doc ->
+                            val isRead = doc.getBoolean("isRead") ?: false
+                            val type = doc.getString("type").orEmpty()
+                            val title = doc.getString("title").orEmpty()
+                            if (isRead ||
+                                type == "CHAT_MESSAGE" ||
+                                type == "STORY_REPLY" ||
+                                type == "STORY_MENTION" ||
+                                title.contains("New Message", ignoreCase = true) ||
+                                title.contains("New Story Reply", ignoreCase = true) ||
+                                title.contains("mention", ignoreCase = true)
+                            ) return@mapNotNull null
+                            UserNotificationItem(
+                                id = doc.id,
+                                type = type,
+                                senderUid = doc.getString("senderUid").orEmpty(),
+                                senderName = doc.getString("senderName").orEmpty(),
+                                title = title,
+                                body = doc.getString("body").orEmpty(),
+                                timestamp = doc.getTimestamp("timestamp"),
+                                isRead = false
+                            )
+                        }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
+                        trySend(items)
+                    }
                 }
             awaitClose { registration.remove() }
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAllNotifications(): Flow<List<UserNotificationItem>> {
         if (isGuestMode || db == null) {
             return flowOf(emptyList())
@@ -4627,6 +4899,7 @@ class MeraSukoonRepository(
                 close()
                 return@callbackFlow
             }
+            val worker = Dispatchers.Default.limitedParallelism(1)
             val registration = requireDb().collection("notifications")
                 .document(uid)
                 .collection("items")
@@ -4636,28 +4909,30 @@ class MeraSukoonRepository(
                         Log.w(REPO_TAG, "observeAllNotifications error: ${error.message}")
                         return@addSnapshotListener
                     }
-                    val items = snap?.documents.orEmpty().mapNotNull { doc ->
-                        val type = doc.getString("type").orEmpty()
-                        val title = doc.getString("title").orEmpty()
-                        if (type == "CHAT_MESSAGE" ||
-                            type == "STORY_REPLY" ||
-                            type == "STORY_MENTION" ||
-                            title.contains("New Message", ignoreCase = true) ||
-                            title.contains("New Story Reply", ignoreCase = true) ||
-                            title.contains("mention", ignoreCase = true)
-                        ) return@mapNotNull null
-                        UserNotificationItem(
-                            id = doc.id,
-                            type = type,
-                            senderUid = doc.getString("senderUid").orEmpty(),
-                            senderName = doc.getString("senderName").orEmpty(),
-                            title = title,
-                            body = doc.getString("body").orEmpty(),
-                            timestamp = doc.getTimestamp("timestamp"),
-                            isRead = doc.getBoolean("isRead") ?: false
-                        )
-                    }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
-                    trySend(items)
+                    launch(worker) {
+                        val items = snap?.documents.orEmpty().mapNotNull { doc ->
+                            val type = doc.getString("type").orEmpty()
+                            val title = doc.getString("title").orEmpty()
+                            if (type == "CHAT_MESSAGE" ||
+                                type == "STORY_REPLY" ||
+                                type == "STORY_MENTION" ||
+                                title.contains("New Message", ignoreCase = true) ||
+                                title.contains("New Story Reply", ignoreCase = true) ||
+                                title.contains("mention", ignoreCase = true)
+                            ) return@mapNotNull null
+                            UserNotificationItem(
+                                id = doc.id,
+                                type = type,
+                                senderUid = doc.getString("senderUid").orEmpty(),
+                                senderName = doc.getString("senderName").orEmpty(),
+                                title = title,
+                                body = doc.getString("body").orEmpty(),
+                                timestamp = doc.getTimestamp("timestamp"),
+                                isRead = doc.getBoolean("isRead") ?: false
+                            )
+                        }.sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
+                        trySend(items)
+                    }
                 }
             awaitClose { registration.remove() }
         }
@@ -5139,6 +5414,7 @@ class MeraSukoonRepository(
                         snap.toObjects(RewardClaim::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             .sortedByDescending { it.timestamp?.toDate()?.time ?: 0L }
                     }
+                    .flowOn(Dispatchers.Default)
                     .handleStreamErrors(OperationType.LIST, path, uid)
             )
         }
@@ -5243,6 +5519,7 @@ class MeraSukoonRepository(
                             .thenByDescending { it.listenerSessionsCount }
                     )
             }
+            .flowOn(Dispatchers.Default)
             .catch { err ->
                 if (err is CancellationException) throw err
                 Log.w(REPO_TAG, "observeOnlineListeners warning: ${err.message}")
@@ -5340,6 +5617,7 @@ class MeraSukoonRepository(
                     }
                     .sortedByDescending { it.createdAtMs }
             }
+            .flowOn(Dispatchers.Default)
             .catch { err ->
                 if (err is CancellationException) throw err
                 Log.w(REPO_TAG, "observeWaitingListenerRequests error: ${err.message}")
@@ -5757,6 +6035,7 @@ class MeraSukoonRepository(
                     }.getOrNull()
                 }.sortedByDescending { it.timestamp }
             }
+            .flowOn(Dispatchers.Default)
             .catch { err ->
                 if (err is CancellationException) throw err
                 Log.w(REPO_TAG, "observeOwnerEscalations warning: ${err.message}")
@@ -5795,6 +6074,7 @@ class MeraSukoonRepository(
                     it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L
                 }
             }
+            .flowOn(Dispatchers.Default)
             .catch { err ->
                 if (err is CancellationException) throw err
                 Log.w(REPO_TAG, "observeAllUsersForOwner warning: ${err.message}")
@@ -5865,6 +6145,7 @@ class MeraSukoonRepository(
                     }.thenByDescending { it.timestamp?.toDate()?.time ?: 0L }
                 )
             }
+            .flowOn(Dispatchers.Default)
             .catch { err ->
                 if (err is CancellationException) throw err
                 Log.w(REPO_TAG, "observeAllRewardClaimsForOwner warning: ${err.message}")
