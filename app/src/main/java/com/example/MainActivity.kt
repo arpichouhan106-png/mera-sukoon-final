@@ -606,12 +606,7 @@ private fun AuthenticatedApp(
         }
     }
 
-    if (isCheckingBootstrap || profileState is UiState.Loading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
+    // Never block authenticated users behind a full-screen spinner; render immediately from cache while syncing in background.
 
     if (bootstrapError != null && myProfile == null && !showInitialProfileSetup) {
         Box(
@@ -660,9 +655,7 @@ private fun AuthenticatedApp(
             onExitToLogin("Please tap 'Create New Account' to complete your profile.")
             signOutUser(credentialManager, scope, context = context)
         }
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
+        Box(modifier = Modifier.fillMaxSize())
         return
     }
 

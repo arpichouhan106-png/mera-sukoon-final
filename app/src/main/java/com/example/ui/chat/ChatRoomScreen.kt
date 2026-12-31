@@ -1027,9 +1027,7 @@ fun ChatRoomScreen(
 
             when (val state = roomMessagesState) {
                 is UiState.Loading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+                    Spacer(Modifier.fillMaxSize())
                 }
                 is UiState.Error -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

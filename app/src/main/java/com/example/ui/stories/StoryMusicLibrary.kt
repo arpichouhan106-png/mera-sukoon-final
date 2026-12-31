@@ -651,6 +651,7 @@ class StoryAudioPlayerController(private val context: Context) {
             .build()
 
         val player = ExoPlayer.Builder(context)
+            .setLoadControl(com.example.data.CloudinaryMediaHelper.buildFastLoadControl())
             .setAudioAttributes(audioAttrs, true)
             .build()
         exoPlayer = player

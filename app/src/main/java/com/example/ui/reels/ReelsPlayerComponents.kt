@@ -555,11 +555,20 @@ private fun ReelVideoPage(
     var hasPlaybackError by remember(reel.id) { mutableStateOf(false) }
     var isCaptionExpanded by remember(reel.id) { mutableStateOf(false) }
 
-    val exoPlayer = remember(reel.id, reel.videoUrl, isActive) {
-        if (!isActive || reel.videoUrl.isBlank()) {
+    val playbackUrl = remember(reel.videoUrl) {
+        com.example.data.CloudinaryMediaHelper.optimizeVideoUrl(reel.videoUrl)
+    }
+    val posterUrl = remember(reel.videoUrl, reel.thumbnailUrl) {
+        com.example.data.CloudinaryMediaHelper.videoPosterUrl(reel.videoUrl)
+            .ifBlank { com.example.data.CloudinaryMediaHelper.optimizeImageUrl(reel.thumbnailUrl) }
+    }
+
+    val exoPlayer = remember(reel.id, playbackUrl, isActive) {
+        if (!isActive || playbackUrl.isBlank()) {
             null
         } else {
             ExoPlayer.Builder(context)
+                .setLoadControl(com.example.data.CloudinaryMediaHelper.buildFastLoadControl())
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
@@ -570,7 +579,7 @@ private fun ReelVideoPage(
                 .build()
                 .apply {
                     repeatMode = Player.REPEAT_MODE_ONE
-                    setMediaItem(MediaItem.fromUri(reel.videoUrl))
+                    setMediaItem(MediaItem.fromUri(playbackUrl))
                     prepare()
                     volume = if (isMuted) 0f else 1f
                     playWhenReady = !userPaused
@@ -633,9 +642,9 @@ private fun ReelVideoPage(
             }
             .testTag("reel_page_${reel.id}")
     ) {
-        if (reel.thumbnailUrl.isNotBlank() && (exoPlayer == null || isBuffering || hasPlaybackError)) {
+        if (posterUrl.isNotBlank()) {
             AsyncImage(
-                model = reel.thumbnailUrl,
+                model = posterUrl,
                 contentDescription = reel.caption.ifBlank { "Reel Thumbnail" },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -643,7 +652,7 @@ private fun ReelVideoPage(
         }
 
         val activePlayer = exoPlayer
-        if (activePlayer != null && !hasPlaybackError && reel.videoUrl.isNotBlank()) {
+        if (activePlayer != null && !hasPlaybackError && playbackUrl.isNotBlank()) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -678,15 +687,7 @@ private fun ReelVideoPage(
                 )
         )
 
-        if (isBuffering && !userPaused && !hasPlaybackError) {
-            CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.9f),
-                strokeWidth = 2.5.dp,
-                modifier = Modifier
-                    .size(34.dp)
-                    .align(Alignment.Center)
-            )
-        }
+        // Instant poster stays visible behind PlayerView while buffering — no blocking center spinner.
 
         if (hasPlaybackError) {
             Surface(

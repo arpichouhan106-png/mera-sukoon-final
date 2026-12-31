@@ -835,15 +835,18 @@ fun StoryViewerDialog(
                     isVideoPlaying = isPlaying
                 }
             }
-            val player = ExoPlayer.Builder(context).build().apply {
-                addListener(listener)
-                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-                repeatMode = Player.REPEAT_MODE_OFF
-                // Default to sound ON unless user muted or attached background music
-                volume = if (isMuted || hasMusic) 0f else 1f
-                playWhenReady = !shouldPauseVideo
-                prepare()
-            }
+            val player = ExoPlayer.Builder(context)
+                .setLoadControl(com.example.data.CloudinaryMediaHelper.buildFastLoadControl())
+                .build()
+                .apply {
+                    addListener(listener)
+                    setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                    repeatMode = Player.REPEAT_MODE_OFF
+                    // Default to sound ON unless user muted or attached background music
+                    volume = if (isMuted || hasMusic) 0f else 1f
+                    playWhenReady = !shouldPauseVideo
+                    prepare()
+                }
             videoPlayer = player
             onDispose {
                 player.removeListener(listener)
@@ -1160,11 +1163,7 @@ fun StoryViewerDialog(
                     "VIDEO" -> {
                         val vp = videoPlayer
                         if (isLoadingVideo) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(color = Color(0xFF26A69A))
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text("Loading Video Story...", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
-                            }
+                            Box(modifier = Modifier.fillMaxSize().background(Color.Black))
                         } else if (vp != null) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 AndroidView(
@@ -1173,6 +1172,7 @@ fun StoryViewerDialog(
                                             player = vp
                                             useController = false
                                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                         }
                                     },
                                     update = { view ->
@@ -1180,15 +1180,6 @@ fun StoryViewerDialog(
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                if ((isVideoBuffering || isSongBlocked) && !isPaused) {
-                                    CircularProgressIndicator(
-                                        color = Color.White.copy(alpha = 0.85f),
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(36.dp)
-                                    )
-                                }
                             }
                         } else {
                             Text("Video unavailable", color = Color.White)

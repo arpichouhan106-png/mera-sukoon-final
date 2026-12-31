@@ -235,12 +235,15 @@ fun StoryEditorDialog(
     // Video Preview ExoPlayer
     val exoPlayer = remember(initialMode, mediaUri) {
         if (initialMode == "VIDEO") {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(mediaUri))
-                repeatMode = Player.REPEAT_MODE_ONE
-                playWhenReady = true
-                prepare()
-            }
+            ExoPlayer.Builder(context)
+                .setLoadControl(com.example.data.CloudinaryMediaHelper.buildFastLoadControl())
+                .build()
+                .apply {
+                    setMediaItem(MediaItem.fromUri(mediaUri))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    playWhenReady = true
+                    prepare()
+                }
         } else null
     }
     val lifecycleOwner = LocalLifecycleOwner.current

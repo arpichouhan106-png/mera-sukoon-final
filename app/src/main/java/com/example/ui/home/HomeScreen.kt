@@ -1894,9 +1894,7 @@ fun HomeScreen(
 
                         when (val state = privateChatsState) {
                             is UiState.Loading -> {
-                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
+                                Spacer(Modifier.weight(1f).fillMaxWidth())
                             }
                             is UiState.Error -> {
                                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

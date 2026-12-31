@@ -397,12 +397,7 @@ fun DilKiBaatTab(
             ) {
                 when (val state = confessionsState) {
                 is UiState.Loading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) { CircularProgressIndicator() }
+                    Spacer(modifier = Modifier.fillMaxSize())
                 }
                 is UiState.Error -> {
                     Box(
@@ -699,8 +694,11 @@ private fun ConfessionCard(
                         )
                 )
             } else if (isMediaPost && hasMediaUrl) {
+                val optimizedImgUrl = remember(post.mediaUrl) {
+                    com.example.data.CloudinaryMediaHelper.optimizeImageUrl(post.mediaUrl)
+                }
                 AsyncImage(
-                    model = post.mediaUrl,
+                    model = optimizedImgUrl,
                     contentDescription = post.text.ifBlank { "Shared photo" },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -1087,7 +1085,13 @@ private fun MediaPostVideoBackground(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val remoteUrl = videoUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    val rawRemoteUrl = videoUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    val remoteUrl = remember(rawRemoteUrl) {
+        rawRemoteUrl?.let { com.example.data.CloudinaryMediaHelper.optimizeVideoUrl(it) }
+    }
+    val posterUrl = remember(rawRemoteUrl) {
+        com.example.data.CloudinaryMediaHelper.videoPosterUrl(rawRemoteUrl)
+    }
     var cachedVideoFile by remember(postId, remoteUrl, videoBase64) { mutableStateOf<File?>(null) }
 
     LaunchedEffect(postId, remoteUrl, videoBase64) {
@@ -1118,17 +1122,29 @@ private fun MediaPostVideoBackground(
     }
 
     if (mediaUri == null) {
-        Box(modifier = modifier.background(Color.Black))
+        Box(modifier = modifier.background(Color.Black)) {
+            if (posterUrl.isNotBlank()) {
+                AsyncImage(
+                    model = posterUrl,
+                    contentDescription = "Video poster",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
         return
     }
 
     val exoPlayer = remember(mediaUri.toString()) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(mediaUri))
-            repeatMode = Player.REPEAT_MODE_ONE
-            volume = if (muted) 0f else 1f
-            prepare()
-        }
+        ExoPlayer.Builder(context)
+            .setLoadControl(com.example.data.CloudinaryMediaHelper.buildFastLoadControl())
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(mediaUri))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = if (muted) 0f else 1f
+                prepare()
+            }
     }
 
     LaunchedEffect(exoPlayer, isActive) {
@@ -1143,28 +1159,44 @@ private fun MediaPostVideoBackground(
         onDispose { exoPlayer.release() }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                exoPlayer.setVideoTextureView(this)
-            }
-        },
-        update = { tv ->
-            exoPlayer.setVideoTextureView(tv)
-        },
-        modifier = modifier
-            .background(Color.Black)
-            .clipToBounds()
-            .graphicsLayer(
-                scaleX = scale,
-                scaleY = scale,
-                translationX = offsetX,
-                translationY = offsetY
+    Box(modifier = modifier.background(Color.Black).clipToBounds()) {
+        if (posterUrl.isNotBlank()) {
+            AsyncImage(
+                model = posterUrl,
+                contentDescription = "Video poster",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offsetX,
+                        translationY = offsetY
+                    )
             )
-    )
+        }
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    exoPlayer.setVideoTextureView(this)
+                }
+            },
+            update = { tv ->
+                exoPlayer.setVideoTextureView(tv)
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offsetX,
+                    translationY = offsetY
+                )
+        )
+    }
 }
 

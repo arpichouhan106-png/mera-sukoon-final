@@ -1319,9 +1319,7 @@ fun PrivateChatScreen(
                     GuestGoogleCenteredGate()
                 } else when (val state = messagesState) {
                     is UiState.Loading -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        Spacer(Modifier.fillMaxSize())
                     }
                     is UiState.Error -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1780,8 +1778,14 @@ private fun PrivateMessageBubbleItem(
                                         .clickable { showFullSnapDialog = false }
                                 ) {
                                     if (remoteMediaUrl != null) {
+                                        val optimizedPreviewUrl = if (isVideoMedia) {
+                                            com.example.data.CloudinaryMediaHelper.videoPosterUrl(remoteMediaUrl)
+                                                .ifBlank { com.example.data.CloudinaryMediaHelper.optimizeImageUrl(remoteMediaUrl) }
+                                        } else {
+                                            com.example.data.CloudinaryMediaHelper.optimizeImageUrl(remoteMediaUrl)
+                                        }
                                         AsyncImage(
-                                            model = remoteMediaUrl,
+                                            model = optimizedPreviewUrl,
                                             contentDescription = "Full Media Preview",
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier
@@ -1851,8 +1855,14 @@ private fun PrivateMessageBubbleItem(
                                             .background(Color.Black.copy(alpha = 0.25f))
                                             .clickable { showFullSnapDialog = true }
                                     ) {
+                                        val optimizedBubbleUrl = if (isVideoMedia) {
+                                            com.example.data.CloudinaryMediaHelper.videoPosterUrl(remoteMediaUrl)
+                                                .ifBlank { com.example.data.CloudinaryMediaHelper.optimizeImageUrl(remoteMediaUrl) }
+                                        } else {
+                                            com.example.data.CloudinaryMediaHelper.optimizeImageUrl(remoteMediaUrl)
+                                        }
                                         AsyncImage(
-                                            model = remoteMediaUrl,
+                                            model = optimizedBubbleUrl,
                                             contentDescription = "Chat media",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()

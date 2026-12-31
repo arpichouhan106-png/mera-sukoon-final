@@ -242,12 +242,15 @@ fun ProCameraPreviewEditor(
     val musicPlayer = remember { StoryAudioPlayerController(context) }
     val exoPlayer = remember(mediaType, mediaUri) {
         if (mediaType == "VIDEO") {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(mediaUri))
-                repeatMode = Player.REPEAT_MODE_ONE
-                playWhenReady = true
-                prepare()
-            }
+            ExoPlayer.Builder(context)
+                .setLoadControl(com.example.data.CloudinaryMediaHelper.buildFastLoadControl())
+                .build()
+                .apply {
+                    setMediaItem(MediaItem.fromUri(mediaUri))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    playWhenReady = true
+                    prepare()
+                }
         } else null
     }
 

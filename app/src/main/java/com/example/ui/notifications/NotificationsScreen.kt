@@ -268,12 +268,7 @@ fun NotificationsScreen(
 
             when (notificationsState) {
                 is UiState.Loading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
+                    Spacer(modifier = Modifier.fillMaxSize())
                 }
                 is UiState.Error -> {
                     Box(

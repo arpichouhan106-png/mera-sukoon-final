@@ -76,9 +76,7 @@ fun HostPanelScreen(
                 onBack()
             }
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
+        Box(Modifier.fillMaxSize())
         return
     }
 
