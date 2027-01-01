@@ -60,7 +60,10 @@ object CloudinaryPostMediaUploader {
      */
     suspend fun uploadMediaFile(
         file: File,
-        isVideo: Boolean
+        isVideo: Boolean,
+        thumbnailUri: Uri? = null,
+        statusLabel: String = "Posting...",
+        clearOnSuccess: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
         val uploadUrl = if (isVideo) {
             "https://api.cloudinary.com/v1_1/$CLOUD_NAME/video/upload"
@@ -68,14 +71,39 @@ object CloudinaryPostMediaUploader {
             "https://api.cloudinary.com/v1_1/$CLOUD_NAME/image/upload"
         }
         var conn: HttpURLConnection? = null
+        var succeeded = false
         try {
             if (!file.exists() || file.length() <= 0L) {
                 return@withContext Result.failure(IOException("Upload file is missing or empty."))
             }
 
+            UploadProgressManager.start(
+                thumbnailUri = thumbnailUri ?: Uri.fromFile(file),
+                statusLabel = statusLabel
+            )
+
             val boundary = "----MeraSukoonPostBoundary${System.currentTimeMillis()}"
             val lineEnd = "\r\n"
             val twoHyphens = "--"
+
+            val filename = if (isVideo) "reel.mp4" else "photo.jpg"
+            val contentType = if (isVideo) "video/mp4" else "image/jpeg"
+            val partHeader = buildString {
+                // Part 1: name="upload_preset", raw value: merasukoon_reels
+                append("$twoHyphens$boundary$lineEnd")
+                append("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd")
+                append(lineEnd)
+                append(UPLOAD_PRESET)
+                append(lineEnd)
+                // Part 2: name="file"; filename=..., Content-Type: video/mp4 or image/jpeg
+                append("$twoHyphens$boundary$lineEnd")
+                append("Content-Disposition: form-data; name=\"file\"; filename=\"$filename\"$lineEnd")
+                append("Content-Type: $contentType$lineEnd")
+                append(lineEnd)
+            }.toByteArray(Charsets.UTF_8)
+            val partFooter = "$lineEnd$twoHyphens$boundary$twoHyphens$lineEnd".toByteArray(Charsets.UTF_8)
+            val totalBytes = (partHeader.size.toLong() + file.length() + partFooter.size.toLong()).coerceAtLeast(1L)
+            var bytesWritten = 0L
 
             conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -90,38 +118,25 @@ object CloudinaryPostMediaUploader {
             }
 
             BufferedOutputStream(conn.outputStream).use { out ->
-                fun writeUtf8(text: String) {
-                    out.write(text.toByteArray(Charsets.UTF_8))
-                }
-
-                // Part 1: name="upload_preset", raw value: merasukoon_reels
-                writeUtf8("$twoHyphens$boundary$lineEnd")
-                writeUtf8("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd")
-                writeUtf8(lineEnd)
-                writeUtf8(UPLOAD_PRESET)
-                writeUtf8(lineEnd)
-
-                // Part 2: name="file"; filename=..., Content-Type: video/mp4 or image/jpeg
-                val filename = if (isVideo) "reel.mp4" else "photo.jpg"
-                val contentType = if (isVideo) "video/mp4" else "image/jpeg"
-                writeUtf8("$twoHyphens$boundary$lineEnd")
-                writeUtf8("Content-Disposition: form-data; name=\"file\"; filename=\"$filename\"$lineEnd")
-                writeUtf8("Content-Type: $contentType$lineEnd")
-                writeUtf8(lineEnd)
+                out.write(partHeader)
+                bytesWritten += partHeader.size
+                UploadProgressManager.updateProgress(bytesWritten, totalBytes, statusLabel = statusLabel)
 
                 file.inputStream().use { fileIn ->
-                    val buffer = ByteArray(64 * 1024)
+                    val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val read = fileIn.read(buffer)
                         if (read <= 0) break
                         out.write(buffer, 0, read)
+                        bytesWritten += read
+                        UploadProgressManager.updateProgress(bytesWritten, totalBytes, statusLabel = statusLabel)
                     }
                 }
-                writeUtf8(lineEnd)
 
-                // Closing multipart boundary
-                writeUtf8("$twoHyphens$boundary$twoHyphens$lineEnd")
+                out.write(partFooter)
+                bytesWritten += partFooter.size
                 out.flush()
+                UploadProgressManager.updateProgress(bytesWritten, totalBytes, statusLabel = "Saving...")
             }
 
             val statusCode = conn.responseCode
@@ -152,12 +167,16 @@ object CloudinaryPostMediaUploader {
             if (!secureUrl.startsWith("https://", ignoreCase = true)) {
                 return@withContext Result.failure(IOException("Upload succeeded without secure_url."))
             }
+            succeeded = true
             Result.success(secureUrl)
         } catch (e: Exception) {
             Log.e(TAG, "Cloudinary upload exception for $uploadUrl", e)
             Result.failure(e)
         } finally {
             runCatching { conn?.disconnect() }
+            if (!succeeded || clearOnSuccess) {
+                UploadProgressManager.completeAndClear()
+            }
         }
     }
 
@@ -167,13 +186,22 @@ object CloudinaryPostMediaUploader {
     suspend fun uploadMediaUri(
         context: Context,
         uri: Uri,
-        isVideo: Boolean
+        isVideo: Boolean,
+        statusLabel: String = "Posting...",
+        clearOnSuccess: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
         var tempFile: File? = null
         try {
             tempFile = copyUriToTempFile(context, uri, isVideo)
-            uploadMediaFile(tempFile, isVideo)
+            uploadMediaFile(
+                file = tempFile,
+                isVideo = isVideo,
+                thumbnailUri = uri,
+                statusLabel = statusLabel,
+                clearOnSuccess = clearOnSuccess
+            )
         } catch (e: Exception) {
+            UploadProgressManager.completeAndClear()
             Result.failure(e)
         } finally {
             runCatching { tempFile?.delete() }

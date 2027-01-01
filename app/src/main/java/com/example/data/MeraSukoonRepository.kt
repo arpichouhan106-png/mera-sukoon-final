@@ -11,7 +11,9 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.example.data.cache.cacheFirstSnapshots
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
@@ -493,7 +495,7 @@ class MeraSukoonRepository(
             val path = "users/$userId"
             emitAll(
                 requireDb().collection("users").document(userId)
-                    .snapshots()
+                    .cacheFirstSnapshots()
                     .map { snap -> snap.toObject(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .handleStreamErrors(OperationType.GET, path, uid)
             )
@@ -1361,7 +1363,14 @@ class MeraSukoonRepository(
         val path = "users/$targetUserId"
         return try {
             requireUserId()
-            val snap = requireDb().collection("users").document(targetUserId).get().await()
+            val docRef = requireDb().collection("users").document(targetUserId)
+            val snap = try {
+                docRef.get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (networkErr: Exception) {
+                docRef.get(Source.CACHE).await()
+            }
             Result.success(snap.toObject(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
         } catch (e: CancellationException) {
             throw e
@@ -1383,7 +1392,7 @@ class MeraSukoonRepository(
             val path = "users/$targetUserId"
             emitAll(
                 requireDb().collection("users").document(targetUserId)
-                    .snapshots()
+                    .cacheFirstSnapshots()
                     .map { snap ->
                         if (snap.exists()) {
                             snap.toObject(UserPublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1703,7 +1712,7 @@ class MeraSukoonRepository(
                     .whereArrayContains("ownerUids", authUid)
             }
             emitAll(
-                query.snapshots()
+                query.cacheFirstSnapshots()
                     .map { snap ->
                         snap.toObjects(PrivateChat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             .filter { uid in it.participantIds }
@@ -2216,7 +2225,7 @@ class MeraSukoonRepository(
             pageState.reset()
 
             val firstPageFlow = callbackFlow {
-                val worker = Dispatchers.Default.limitedParallelism(1)
+                val worker = Dispatchers.IO.limitedParallelism(1)
                 var currentRegistration: ListenerRegistration? = null
 
                 fun attachListener(orderedByCreatedAt: Boolean) {
@@ -2226,7 +2235,25 @@ class MeraSukoonRepository(
                     } else {
                         baseQuery.limit(PAGINATION_PAGE_SIZE)
                     }
-                    currentRegistration = query.addSnapshotListener { snap, error ->
+                    // Render cached chat & call history messages immediately on Dispatchers.IO
+                    launch(worker) {
+                        val cachedSnap = runCatching { query.get(Source.CACHE).await() }.getOrNull()
+                        if (cachedSnap != null && !cachedSnap.isEmpty) {
+                            val docs = cachedSnap.documents
+                            if (pageState.lastVisibleDoc == null && docs.isNotEmpty()) {
+                                pageState.lastVisibleDoc = docs.lastOrNull()
+                                pageState.hasMore = docs.size >= PAGINATION_PAGE_SIZE.toInt()
+                            }
+                            val parsed = cachedSnap.toObjects(
+                                PrivateMessage::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                            if (parsed.isNotEmpty()) {
+                                trySend(parsed)
+                            }
+                        }
+                    }
+                    currentRegistration = query.addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                         if (error != null) {
                             if (orderedByCreatedAt && error.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
                                 Log.w(REPO_TAG, "Private messages index missing; falling back to limit(15) without orderBy")
@@ -2239,26 +2266,36 @@ class MeraSukoonRepository(
                             close(error)
                             return@addSnapshotListener
                         }
+                        if (snap == null) return@addSnapshotListener
+                        val isFromCache = snap.metadata.isFromCache
                         launch(worker) {
-                            val docs = snap?.documents.orEmpty()
-                            if (pageState.lastVisibleDoc == null && docs.isNotEmpty()) {
-                                pageState.lastVisibleDoc = docs.lastOrNull()
-                                pageState.hasMore = docs.size >= PAGINATION_PAGE_SIZE.toInt()
-                            } else if (docs.isEmpty()) {
-                                pageState.hasMore = false
-                            }
-                            val parsed = snap?.toObjects(
+                            val docs = snap.documents
+                            val parsed = snap.toObjects(
                                 PrivateMessage::class.java,
                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            ).orEmpty()
-                            trySend(parsed)
+                            )
+                            if (!isFromCache) {
+                                if (docs.isNotEmpty()) {
+                                    pageState.lastVisibleDoc = docs.lastOrNull()
+                                    pageState.hasMore = docs.size >= PAGINATION_PAGE_SIZE.toInt()
+                                } else {
+                                    pageState.hasMore = false
+                                }
+                                trySend(parsed)
+                            } else if (parsed.isNotEmpty()) {
+                                if (pageState.lastVisibleDoc == null && docs.isNotEmpty()) {
+                                    pageState.lastVisibleDoc = docs.lastOrNull()
+                                    pageState.hasMore = docs.size >= PAGINATION_PAGE_SIZE.toInt()
+                                }
+                                trySend(parsed)
+                            }
                         }
                     }
                 }
 
                 attachListener(orderedByCreatedAt = true)
                 awaitClose { currentRegistration?.remove() }
-            }
+            }.flowOn(Dispatchers.IO)
 
             emitAll(
                 combine(firstPageFlow, pageState.extraMessages) { firstPage, extraPage ->

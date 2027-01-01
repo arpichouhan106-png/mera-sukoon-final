@@ -421,7 +421,12 @@ fun ReelUploadScreen(
                                 submitError = "Yeh video pehle se uploaded hai."
                                 return@launch
                             }
-                            val cloudRes = CloudinaryVideoUploader.uploadReelVideo(context, uri, highQualityUpload)
+                            val cloudRes = CloudinaryVideoUploader.uploadReelVideo(
+                                context = context,
+                                videoUri = uri,
+                                highQualityUpload = highQualityUpload,
+                                clearOnSuccess = false
+                            )
                             cloudRes.onFailure { err ->
                                 isPublishing = false
                                 submitError = err.localizedMessage ?: "Cloudinary upload fail ho gaya."
@@ -440,6 +445,7 @@ fun ReelUploadScreen(
                                     highQualityUpload,
                                     hideLikeShareCounts
                                 ) { res ->
+                                    com.example.data.UploadProgressManager.completeAndClear()
                                     isPublishing = false
                                     res.onSuccess { onPublished() }
                                         .onFailure { err -> submitError = err.localizedMessage ?: "Reel publish nahi ho saki." }

@@ -270,8 +270,47 @@ class MeraSukoonViewModel(
 
     private val _deletedPrivateChatIds = MutableStateFlow<Set<String>>(emptySet())
 
-    val myPublicProfile: StateFlow<UiState<UserPublicProfile?>> =
-        repository.observePublicProfile(currentUserId).toUiStateFlow()
+    val myPublicProfile: StateFlow<UiState<UserPublicProfile?>> = run {
+        var cachedProfile: UserPublicProfile? = if (!isGuestMode) {
+            appContext?.let { ctx ->
+                com.example.data.FriendProfileCache.get(ctx, currentUserId)?.toUserPublicProfile()
+            }
+        } else null
+        repository.observePublicProfile(currentUserId)
+            .map<UserPublicProfile?, UiState<UserPublicProfile?>> { profile ->
+                if (profile != null) {
+                    cachedProfile = profile
+                    if (!isGuestMode) {
+                        appContext?.let { ctx ->
+                            viewModelScope.launch(Dispatchers.IO) {
+                                com.example.data.FriendProfileCache.putFromProfile(ctx, currentUserId, profile)
+                            }
+                        }
+                    }
+                    UiState.Success(profile)
+                } else {
+                    cachedProfile?.let { UiState.Success(it) } ?: UiState.Success(null)
+                }
+            }
+            .flowOn(Dispatchers.IO)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                if (cachedProfile != null) {
+                    emit(UiState.Success(cachedProfile))
+                } else {
+                    Log.w(TAG, "Stream error", firestoreError ?: error)
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Data load error"))
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = cachedProfile?.let { UiState.Success(it) } ?: UiState.Loading
+            )
+    }
 
     val myPrivateInfo: StateFlow<UiState<UserPrivateInfo?>> =
         repository.observePrivateInfo(currentUserId).toUiStateFlow()
@@ -3360,7 +3399,13 @@ class MeraSukoonViewModel(
                         throw IOException("Selected media file is empty.")
                     }
                     tempFile = copiedFile
-                    CloudinaryPostMediaUploader.uploadMediaFile(copiedFile, isVideo = isVideo).getOrThrow()
+                    CloudinaryPostMediaUploader.uploadMediaFile(
+                        file = copiedFile,
+                        isVideo = isVideo,
+                        thumbnailUri = uri,
+                        statusLabel = "Posting...",
+                        clearOnSuccess = false
+                    ).getOrThrow()
                 }
 
                 repository.sendPrivateMessage(
@@ -3389,6 +3434,7 @@ class MeraSukoonViewModel(
                 _statusBannerMessage.value = failMsg
                 onResult(false, failMsg)
             } finally {
+                com.example.data.UploadProgressManager.completeAndClear()
                 runCatching { tempFile?.delete() }
             }
         }
@@ -4031,23 +4077,44 @@ class MeraSukoonViewModel(
     private val _myReelUploadsLast24h = MutableStateFlow(0)
     val myReelUploadsLast24h: StateFlow<Int> = _myReelUploadsLast24h.asStateFlow()
 
+    val hasCompletedInitialReelServerSync: StateFlow<Boolean>
+        get() = reelsRepository.hasCompletedInitialServerSync
+
     val liveReels: StateFlow<List<ReelItem>> by lazy {
-        var cachedReels: List<ReelItem> = emptyList()
+        val instantCached = if (!isGuestMode) {
+            com.example.data.cache.InstantReelsCache.load(appContext)
+        } else emptyList()
+        var cachedReels: List<ReelItem> = instantCached
         reelsRepository.observeLiveReels(15L)
             .map { list ->
-                if (!isGuestMode && offlineCache != null && list.isNotEmpty()) {
+                if (!isGuestMode && list.isNotEmpty()) {
                     cachedReels = list
                     viewModelScope.launch(Dispatchers.IO) {
-                        offlineCache.saveReels(list.take(15))
+                        offlineCache?.saveReels(list.take(15))
+                        com.example.data.cache.InstantReelsCache.save(appContext, list.take(15))
                     }
+                    list
+                } else if (!isGuestMode && list.isEmpty() && !reelsRepository.hasCompletedInitialServerSync.value && cachedReels.isNotEmpty()) {
+                    // Never flash empty before initial server sync completes
+                    cachedReels
+                } else {
+                    if (!isGuestMode && reelsRepository.hasCompletedInitialServerSync.value && list.isEmpty()) {
+                        cachedReels = emptyList()
+                        viewModelScope.launch(Dispatchers.IO) {
+                            com.example.data.cache.InstantReelsCache.save(appContext, emptyList())
+                        }
+                    }
+                    list
                 }
-                list
             }
             .onStart {
-                if (!isGuestMode && offlineCache != null) {
+                if (!isGuestMode && cachedReels.isEmpty() && offlineCache != null) {
                     val cached = offlineCache.getLatestReels()
                     if (cached.isNotEmpty()) {
                         cachedReels = cached
+                        viewModelScope.launch(Dispatchers.IO) {
+                            com.example.data.cache.InstantReelsCache.save(appContext, cached.take(15))
+                        }
                         emit(cached)
                     }
                 }
@@ -4058,7 +4125,7 @@ class MeraSukoonViewModel(
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = emptyList()
+                initialValue = instantCached
             )
     }
 

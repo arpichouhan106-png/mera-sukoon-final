@@ -39,13 +39,17 @@ object CloudinaryVideoUploader {
     suspend fun uploadReelVideo(
         context: Context,
         videoUri: Uri,
-        @Suppress("UNUSED_PARAMETER") highQualityUpload: Boolean = false
+        @Suppress("UNUSED_PARAMETER") highQualityUpload: Boolean = false,
+        clearOnSuccess: Boolean = true
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
         val uploadUrl = "https://api.cloudinary.com/v1_1/vfonhssm/video/upload"
         val presetValue = "merasukoon_reels"
         val tempFile = File(context.cacheDir, "reel_${System.currentTimeMillis()}.mp4")
         var conn: HttpURLConnection? = null
+        var succeeded = false
         try {
+            UploadProgressManager.start(thumbnailUri = videoUri, statusLabel = "Posting...")
+
             val copied = context.contentResolver.openInputStream(videoUri)?.use { input ->
                 FileOutputStream(tempFile).use { output ->
                     input.copyTo(output, bufferSize = 64 * 1024)
@@ -61,6 +65,23 @@ object CloudinaryVideoUploader {
             val lineEnd = "\r\n"
             val twoHyphens = "--"
 
+            val partHeader = buildString {
+                // Part 1: name="upload_preset", raw value: merasukoon_reels
+                append("$twoHyphens$boundary$lineEnd")
+                append("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd")
+                append(lineEnd)
+                append(presetValue)
+                append(lineEnd)
+                // Part 2: name="file"; filename="reel.mp4", Content-Type: video/mp4
+                append("$twoHyphens$boundary$lineEnd")
+                append("Content-Disposition: form-data; name=\"file\"; filename=\"reel.mp4\"$lineEnd")
+                append("Content-Type: video/mp4$lineEnd")
+                append(lineEnd)
+            }.toByteArray(Charsets.UTF_8)
+            val partFooter = "$lineEnd$twoHyphens$boundary$twoHyphens$lineEnd".toByteArray(Charsets.UTF_8)
+            val totalBytes = (partHeader.size.toLong() + tempFile.length() + partFooter.size.toLong()).coerceAtLeast(1L)
+            var bytesWritten = 0L
+
             conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doInput = true
@@ -74,36 +95,25 @@ object CloudinaryVideoUploader {
             }
 
             BufferedOutputStream(conn.outputStream).use { out ->
-                fun writeUtf8(text: String) {
-                    out.write(text.toByteArray(Charsets.UTF_8))
-                }
-
-                // Part 1: name="upload_preset", raw value: merasukoon_reels
-                writeUtf8("$twoHyphens$boundary$lineEnd")
-                writeUtf8("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd")
-                writeUtf8(lineEnd)
-                writeUtf8(presetValue)
-                writeUtf8(lineEnd)
-
-                // Part 2: name="file"; filename="reel.mp4", Content-Type: video/mp4
-                writeUtf8("$twoHyphens$boundary$lineEnd")
-                writeUtf8("Content-Disposition: form-data; name=\"file\"; filename=\"reel.mp4\"$lineEnd")
-                writeUtf8("Content-Type: video/mp4$lineEnd")
-                writeUtf8(lineEnd)
+                out.write(partHeader)
+                bytesWritten += partHeader.size
+                UploadProgressManager.updateProgress(bytesWritten, totalBytes, statusLabel = "Posting...")
 
                 tempFile.inputStream().use { fileIn ->
-                    val buffer = ByteArray(64 * 1024)
+                    val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val read = fileIn.read(buffer)
                         if (read <= 0) break
                         out.write(buffer, 0, read)
+                        bytesWritten += read
+                        UploadProgressManager.updateProgress(bytesWritten, totalBytes, statusLabel = "Posting...")
                     }
                 }
-                writeUtf8(lineEnd)
 
-                // Closing multipart boundary
-                writeUtf8("$twoHyphens$boundary$twoHyphens$lineEnd")
+                out.write(partFooter)
+                bytesWritten += partFooter.size
                 out.flush()
+                UploadProgressManager.updateProgress(bytesWritten, totalBytes, statusLabel = "Saving...")
             }
 
             val statusCode = conn.responseCode
@@ -141,6 +151,7 @@ object CloudinaryVideoUploader {
                 val dotIdx = secureUrl.lastIndexOf('.')
                 if (dotIdx > 0) secureUrl.substring(0, dotIdx) + ".jpg" else ""
             }
+            succeeded = true
             Result.success(
                 CloudinaryUploadResult(
                     videoUrl = secureUrl,
@@ -153,6 +164,9 @@ object CloudinaryVideoUploader {
         } finally {
             runCatching { conn?.disconnect() }
             runCatching { tempFile.delete() }
+            if (!succeeded || clearOnSuccess) {
+                UploadProgressManager.completeAndClear()
+            }
         }
     }
 }

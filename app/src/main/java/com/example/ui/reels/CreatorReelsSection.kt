@@ -1,6 +1,8 @@
 package com.example.ui.reels
 
 import android.content.Intent
+import android.util.Base64
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,26 +30,38 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.ModeComment
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -64,10 +78,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,9 +95,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -94,9 +114,19 @@ import coil.compose.AsyncImage
 import com.example.data.CloudinaryMediaHelper
 import com.example.data.ConnectionStatus
 import com.example.data.DilKiBaatPost
+import com.example.data.FriendProfileCache
+import com.example.data.MediaActionsHelper
 import com.example.data.REEL_STATUS_LIVE
 import com.example.data.ReelItem
+import com.example.data.SavedBookmarksStore
 import com.example.data.UserPublicProfile
+import com.example.data.formatFriendUsernameHandle
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.SundayVipWinnerBadge
 
@@ -925,148 +955,434 @@ fun ProfilePostGridTile(
 @Composable
 fun ProfilePostViewerDialog(
     post: DilKiBaatPost,
+    currentUid: String = "",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val effectiveUid = remember(currentUid) {
+        currentUid.ifBlank { runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty() }
+    }
     val rawMediaUrl = post.mediaUrl?.trim().orEmpty()
-    val isVideo = post.mediaType.equals("video", ignoreCase = true) ||
-        (rawMediaUrl.isNotBlank() && isVideoMediaUrl(rawMediaUrl))
+    val isVideo = isVideoMediaPost(post)
+    val isPrivate = remember(post.visibility) {
+        MediaActionsHelper.isMediaItemPrivate(visibility = post.visibility, isPrivate = post.isPrivateVisibility())
+    }
 
     val optimizedImageUrl = remember(rawMediaUrl, isVideo) {
-        if (!isVideo && rawMediaUrl.isNotBlank()) CloudinaryMediaHelper.optimizeImageUrl(rawMediaUrl) else ""
+        if (!isVideo && rawMediaUrl.isNotBlank()) MediaActionsHelper.optimizePostImageUrl1080(rawMediaUrl) else ""
     }
     val posterUrl = remember(rawMediaUrl, isVideo) {
-        if (isVideo && rawMediaUrl.isNotBlank()) CloudinaryMediaHelper.videoPosterUrl(rawMediaUrl) else ""
+        if (isVideo && rawMediaUrl.isNotBlank()) MediaActionsHelper.deriveVideoPosterUrl720(rawMediaUrl) else ""
     }
     val optimizedVideoUrl = remember(rawMediaUrl, isVideo) {
         if (isVideo && rawMediaUrl.isNotBlank()) CloudinaryMediaHelper.optimizeVideoUrl(rawMediaUrl) else ""
     }
 
+    val cachedAuthor = remember(context, post.authorId) {
+        FriendProfileCache.get(context, post.authorId)
+    }
+    val strictHandle = remember(post.authorUsername, cachedAuthor) {
+        formatFriendUsernameHandle(post.authorUsername).takeIf { it.isNotBlank() }
+            ?: formatFriendUsernameHandle(cachedAuthor?.username).takeIf { it.isNotBlank() }
+            ?: "@user"
+    }
+    val rawAuthorDp = post.authorAvatarBase64?.takeIf { it.isNotBlank() }
+        ?: cachedAuthor?.avatarBase64?.takeIf { it.isNotBlank() }
+    val authorDpModel by produceState<Any?>(initialValue = null, key1 = rawAuthorDp) {
+        val clean = rawAuthorDp?.trim().orEmpty()
+        value = when {
+            clean.isBlank() -> null
+            clean.startsWith("http://", true) || clean.startsWith("https://", true) -> clean
+            else -> withContext(Dispatchers.Default) {
+                val payload = if (clean.contains(",")) clean.substringAfter(",") else clean
+                runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            }
+        }
+    }
+    val base64ImageModel by produceState<ByteArray?>(initialValue = null, key1 = post.imageBase64) {
+        val clean = post.imageBase64?.trim().orEmpty()
+        value = if (clean.isBlank()) null else withContext(Dispatchers.Default) {
+            val payload = if (clean.contains(",")) clean.substringAfter(",") else clean
+            runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    val bookmarkVersion by SavedBookmarksStore.version.collectAsState()
+    val isSaved = remember(bookmarkVersion, effectiveUid, post.id) {
+        SavedBookmarksStore.isSaved(context, effectiveUid, post.id)
+    }
+    var isLiked by remember(post.id, effectiveUid) {
+        mutableStateOf(effectiveUid.isNotBlank() && effectiveUid in post.heartUserIds)
+    }
+    var likesCount by remember(post.id, post.heartUserIds) {
+        mutableStateOf(post.likesCount)
+    }
+    var showMenu by remember { mutableStateOf(false) }
+    var isDownloading by remember { mutableStateOf(false) }
+
+    val triggerShare: () -> Unit = {
+        MediaActionsHelper.shareMediaText(
+            context = context,
+            chooserTitle = "Share Post",
+            caption = post.caption,
+            mediaUrl = rawMediaUrl
+        )
+    }
+    val triggerDownload: () -> Unit = {
+        if (!isPrivate && !isDownloading) {
+            isDownloading = true
+            scope.launch {
+                val res = MediaActionsHelper.downloadPublicMediaToGallery(
+                    context = context,
+                    mediaUrl = if (isVideo) optimizedVideoUrl.ifBlank { rawMediaUrl } else optimizedImageUrl.ifBlank { rawMediaUrl },
+                    imageBase64 = if (isVideo) null else post.imageBase64,
+                    isVideo = isVideo,
+                    isPrivate = isPrivate,
+                    filePrefix = if (isVideo) "MeraSukoon_Video" else "MeraSukoon_Post"
+                )
+                isDownloading = false
+                res.onSuccess {
+                    Toast.makeText(context, "Gallery mein save ho gaya!", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.localizedMessage ?: "Download failed.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    val triggerToggleLike: () -> Unit = {
+        if (effectiveUid.isNotBlank()) {
+            val nextLiked = !isLiked
+            isLiked = nextLiked
+            likesCount = (likesCount + if (nextLiked) 1L else -1L).coerceAtLeast(0L)
+            runCatching {
+                FirebaseFirestore.getInstance()
+                    .collection("dil_ki_baat")
+                    .document(post.id)
+                    .update(
+                        "heartUserIds",
+                        if (nextLiked) FieldValue.arrayUnion(effectiveUid) else FieldValue.arrayRemove(effectiveUid)
+                    )
+            }
+        }
+    }
+    val triggerToggleSave: () -> Unit = {
+        val nowSaved = SavedBookmarksStore.toggleSaved(
+            context = context,
+            uid = effectiveUid,
+            itemId = post.id,
+            itemType = "post",
+            mediaUrl = rawMediaUrl,
+            caption = post.caption
+        )
+        Toast.makeText(
+            context,
+            if (nowSaved) "Saved!" else "Removed from saved.",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
                 .navigationBarsPadding()
+                .testTag("profile_posts_viewer")
         ) {
-            if (isVideo && optimizedVideoUrl.isNotBlank()) {
-                if (posterUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = posterUrl,
-                        contentDescription = post.caption.ifBlank { "Post video poster" },
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+            // Top Bar: <- Posts
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("profile_post_viewer_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
-                val exoPlayer = remember(optimizedVideoUrl) {
-                    ExoPlayer.Builder(context)
-                        .setLoadControl(CloudinaryMediaHelper.buildFastLoadControl())
-                        .build()
-                        .apply {
-                            repeatMode = Player.REPEAT_MODE_ONE
-                            setMediaItem(MediaItem.fromUri(optimizedVideoUrl))
-                            playWhenReady = true
-                            prepare()
-                        }
-                }
-                DisposableEffect(exoPlayer) {
-                    onDispose { exoPlayer.release() }
-                }
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = exoPlayer
-                            useController = true
-                        }
-                    },
-                    update = { view -> view.player = exoPlayer },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (optimizedImageUrl.isNotBlank()) {
-                AsyncImage(
-                    model = optimizedImageUrl,
-                    contentDescription = post.caption.ifBlank { "Post image" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (!post.imageBase64.isNullOrBlank()) {
-                AsyncImage(
-                    model = "data:image/jpeg;base64,${post.imageBase64}",
-                    contentDescription = post.caption.ifBlank { "Post image" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = post.caption.ifBlank { "Media Post" },
-                    color = Color.White,
+                    text = "Posts",
                     style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp)
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
             }
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
-            // Close button
-            IconButton(
-                onClick = onDismiss,
+            Column(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 36.dp, end = 12.dp)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.5f))
-                    .testTag("profile_post_viewer_close")
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close",
-                    tint = Color.White
-                )
-            }
-
-            // Bottom caption bar
-            if (post.caption.isNotBlank() || post.likesCount > 0L) {
-                Column(
+                // Header Row: DP + @username ONLY + More (⋮)
+                Row(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
-                        )
-                        .padding(horizontal = 16.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                    ) {
+                        if (authorDpModel != null) {
+                            AsyncImage(
+                                model = authorDpModel,
+                                contentDescription = strictHandle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = strictHandle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier.testTag("post_viewer_more_menu")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More options",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Share") },
+                                onClick = {
+                                    showMenu = false
+                                    triggerShare()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isSaved) "Unsave" else "Save") },
+                                onClick = {
+                                    showMenu = false
+                                    triggerToggleSave()
+                                }
+                            )
+                            if (!isPrivate) {
+                                DropdownMenuItem(
+                                    text = { Text("Download") },
+                                    onClick = {
+                                        showMenu = false
+                                        triggerDownload()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Full-width Media
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 560.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isVideo && optimizedVideoUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(4f / 5f)
+                                .background(Color.Black)
+                        ) {
+                            if (posterUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = posterUrl,
+                                    contentDescription = post.caption.ifBlank { "Video poster" },
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            val exoPlayer = remember(optimizedVideoUrl) {
+                                ExoPlayer.Builder(context)
+                                    .setLoadControl(CloudinaryMediaHelper.buildFastLoadControl())
+                                    .build()
+                                    .apply {
+                                        repeatMode = Player.REPEAT_MODE_ONE
+                                        setMediaItem(MediaItem.fromUri(optimizedVideoUrl))
+                                        playWhenReady = true
+                                        prepare()
+                                    }
+                            }
+                            DisposableEffect(exoPlayer) {
+                                onDispose { exoPlayer.release() }
+                            }
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        player = exoPlayer
+                                        useController = true
+                                    }
+                                },
+                                update = { view -> view.player = exoPlayer },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else if (optimizedImageUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = optimizedImageUrl,
+                            contentDescription = post.caption.ifBlank { "Post image" },
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 240.dp, max = 560.dp)
+                        )
+                    } else if (base64ImageModel != null) {
+                        AsyncImage(
+                            model = base64ImageModel,
+                            contentDescription = post.caption.ifBlank { "Post image" },
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 240.dp, max = 560.dp)
+                        )
+                    } else {
+                        Text(
+                            text = post.caption.ifBlank { "Media Post" },
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(28.dp)
+                        )
+                    }
+                }
+
+                // Action Row: Like, Comment, Share, Download (public only), Save bookmark
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = triggerToggleLike,
+                        modifier = Modifier.testTag("post_viewer_like_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Favorite,
-                            contentDescription = null,
-                            tint = Color(0xFFFF5E7E),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "${formatCompactReelCount(post.likesCount)} likes",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isLiked) "Unlike" else "Like",
+                            tint = if (isLiked) Color(0xFFFF4068) else MaterialTheme.colorScheme.onBackground
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            Toast.makeText(context, "Comments coming soon.", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.testTag("post_viewer_comment_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ModeComment,
+                            contentDescription = "Comment",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    IconButton(
+                        onClick = triggerShare,
+                        modifier = Modifier.testTag("post_viewer_share_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Share",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    if (!isPrivate) {
+                        IconButton(
+                            onClick = triggerDownload,
+                            enabled = !isDownloading,
+                            modifier = Modifier.testTag("post_viewer_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FileDownload,
+                                contentDescription = "Download",
+                                tint = if (isDownloading) MaterialTheme.colorScheme.outline
+                                else MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(
+                        onClick = triggerToggleSave,
+                        modifier = Modifier.testTag("post_viewer_save_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isSaved) "Remove bookmark" else "Save",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
+                // Likes, Caption, Relative Timestamp
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (likesCount == 1L) "1 like" else "$likesCount likes",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     if (post.caption.isNotBlank()) {
                         Text(
-                            text = post.caption,
-                            color = Color.White.copy(alpha = 0.92f),
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                    append(strictHandle)
+                                }
+                                append("  ")
+                                append(post.caption)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                     }
+                    Text(
+                        text = MediaActionsHelper.formatRelativeTimestamp(post.createdAtMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

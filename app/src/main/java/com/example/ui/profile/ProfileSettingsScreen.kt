@@ -306,6 +306,7 @@ fun ProfileSettingsScreen(
     selectedPostForViewer?.let { post ->
         ProfilePostViewerDialog(
             post = post,
+            currentUid = currentUid,
             onDismiss = { selectedPostForViewer = null }
         )
     }

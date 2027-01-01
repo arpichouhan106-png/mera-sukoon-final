@@ -982,6 +982,7 @@ fun HomeScreen(
     ) { padding ->
         if (selectedTab == 4) {
             val liveReels by viewModel.liveReels.collectAsState()
+            val hasCompletedInitialReelServerSync by viewModel.hasCompletedInitialReelServerSync.collectAsState()
             val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
             val confessionsState by viewModel.confessions.collectAsState()
             val postsForSearch = remember(confessionsState) {
@@ -997,6 +998,7 @@ fun HomeScreen(
             ReelsFeedView(
                 reels = liveReels,
                 likedReelIds = myLikedReelIds,
+                hasCompletedInitialServerSync = hasCompletedInitialReelServerSync,
                 isOwner = viewModel.isOwner,
                 isGuestMode = viewModel.isGuestMode,
                 currentUserId = viewModel.currentUserId,

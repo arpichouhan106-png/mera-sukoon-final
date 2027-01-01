@@ -405,7 +405,7 @@ private fun decodeFeedPost(raw: String): DilKiBaatPost? = runCatching {
     )
 }.getOrNull()
 
-private fun encodeReelItem(reel: ReelItem): String = JSONObject().apply {
+internal fun encodeReelItem(reel: ReelItem): String = JSONObject().apply {
     put("id", reel.id)
     put("creatorId", reel.creatorId)
     put("creatorName", reel.creatorName)
@@ -434,7 +434,7 @@ private fun encodeReelItem(reel: ReelItem): String = JSONObject().apply {
     put("createdAtMs", reel.createdAtMs)
 }.toString()
 
-private fun decodeReelItem(raw: String): ReelItem? = runCatching {
+internal fun decodeReelItem(raw: String): ReelItem? = runCatching {
     val obj = JSONObject(raw)
     val createdAtMs = obj.optLong("createdAtMs", 0L)
     ReelItem(

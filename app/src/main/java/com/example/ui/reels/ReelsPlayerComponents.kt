@@ -16,9 +16,12 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.ModeComment
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.*
@@ -55,10 +58,13 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.data.DilKiBaatPost
+import com.example.data.MediaActionsHelper
 import com.example.data.PrivateChat
 import com.example.data.ReelComment
 import com.example.data.ReelItem
+import com.example.data.SavedBookmarksStore
 import com.example.data.UserPublicProfile
+import com.google.firebase.auth.FirebaseAuth
 import com.example.ui.components.AvatarBadge
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -101,6 +107,7 @@ fun ReelsFeedView(
     onSearchUsersQuery: (String) -> Unit = {},
     onToggleFollowUser: (UserPublicProfile) -> Unit = {},
     onOpenReelFromSearch: ((ReelItem) -> Unit)? = null,
+    hasCompletedInitialServerSync: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -201,7 +208,18 @@ fun ReelsFeedView(
             }
             .testTag("reels_feed_root")
     ) {
-        if (displayedReels.isEmpty()) {
+        if (displayedReels.isEmpty() && !hasCompletedInitialServerSync && !showFriendsOnly && activeHashtagFilter.isNullOrBlank()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = Color(0xFF8EF5C7),
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        } else if (displayedReels.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1009,6 +1027,75 @@ private fun ReelVideoPage(
                 onClick = onShare,
                 testTag = "reel_share_button_${reel.id}"
             )
+            val actionScope = rememberCoroutineScope()
+            val actionUid = remember {
+                runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
+            }
+            val bookmarkVersion by SavedBookmarksStore.version.collectAsState()
+            val isReelSaved = remember(bookmarkVersion, actionUid, reel.id) {
+                SavedBookmarksStore.isSaved(context, actionUid, reel.id)
+            }
+            val isReelPrivate = remember(reel.audience) {
+                MediaActionsHelper.isMediaItemPrivate(audience = reel.audience)
+            }
+            var isReelDownloading by remember(reel.id) { mutableStateOf(false) }
+
+            IconButton(
+                onClick = {
+                    val savedNow = SavedBookmarksStore.toggleSaved(
+                        context = context,
+                        uid = actionUid,
+                        itemId = reel.id,
+                        itemType = "reel",
+                        mediaUrl = reel.videoUrl,
+                        caption = reel.caption
+                    )
+                    Toast.makeText(
+                        context,
+                        if (savedNow) "Saved!" else "Removed from saved.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                modifier = Modifier.testTag("reel_save_button_${reel.id}")
+            ) {
+                Icon(
+                    imageVector = if (isReelSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                    contentDescription = if (isReelSaved) "Remove bookmark" else "Save Reel",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            if (!isReelPrivate) {
+                IconButton(
+                    enabled = !isReelDownloading,
+                    onClick = {
+                        isReelDownloading = true
+                        actionScope.launch {
+                            val res = MediaActionsHelper.downloadPublicMediaToGallery(
+                                context = context,
+                                mediaUrl = playbackUrl.ifBlank { reel.videoUrl },
+                                isVideo = true,
+                                isPrivate = isReelPrivate,
+                                filePrefix = "MeraSukoon_Reel"
+                            )
+                            isReelDownloading = false
+                            res.onSuccess {
+                                Toast.makeText(context, "Gallery mein save ho gaya!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.localizedMessage ?: "Download failed.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("reel_download_button_${reel.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileDownload,
+                        contentDescription = "Download Reel",
+                        tint = if (isReelDownloading) Color.White.copy(alpha = 0.5f) else Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             IconButton(
                 onClick = onToggleMute,
                 modifier = Modifier.testTag("reel_mute_button_${reel.id}")

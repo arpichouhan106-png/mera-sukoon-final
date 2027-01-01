@@ -137,10 +137,15 @@ fun PrivateChatScreen(
     val (connStatus, connReq) = viewModel.connectionStateFor(friendId)
     val isConnected = connStatus == ConnectionStatus.ACCEPTED || (currentChat?.listenerChat == true)
 
-    val observedFriendProfile by viewModel.observeFriendProfile(friendId).collectAsState(initial = null)
-    var fallbackFriendProfile by remember { mutableStateOf<UserPublicProfile?>(null) }
+    val cachedFriendProfile = remember(friendId) {
+        com.example.data.FriendProfileCache.get(context, friendId)?.toUserPublicProfile()
+    }
+    val observedFriendProfile by viewModel.observeFriendProfile(friendId).collectAsState(initial = cachedFriendProfile)
+    var fallbackFriendProfile by remember(friendId) { mutableStateOf<UserPublicProfile?>(cachedFriendProfile) }
     LaunchedEffect(friendId) {
-        viewModel.fetchUserProfile(friendId) { fallbackFriendProfile = it }
+        viewModel.fetchUserProfile(friendId) { loaded ->
+            if (loaded != null) fallbackFriendProfile = loaded
+        }
     }
     val friendProfile = observedFriendProfile ?: fallbackFriendProfile
     val myProfile = (myProfileState as? UiState.Success)?.data

@@ -74,8 +74,10 @@ import com.example.data.SavedAccount
 import com.example.data.SavedAccountsStore
 import com.example.data.ThemePreferences
 import com.example.data.UiState
+import com.example.data.UploadProgressManager
 import com.example.data.UserPublicProfile
 import com.example.data.appStringsFor
+import com.example.ui.components.GlobalUploadProgressBar
 import com.example.ui.FollowConnectionItem
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
@@ -849,7 +851,9 @@ private fun AuthenticatedApp(
     val incomingCallSession by viewModel.incomingCallSession.collectAsStateWithLifecycle()
     val activeCallSession by viewModel.activeCallSession.collectAsStateWithLifecycle()
     val callErrorMessage by viewModel.callErrorMessage.collectAsStateWithLifecycle()
+    val uploadProgressState by UploadProgressManager.state.collectAsStateWithLifecycle()
 
+    Box(modifier = Modifier.fillMaxSize()) {
     NavHost(navController = navController, startDestination = initialDestination) {
         composable("language_selection") {
             LanguageSelectionScreen(
@@ -1484,11 +1488,18 @@ private fun AuthenticatedApp(
             arguments = listOf(navArgument("creatorId") { type = NavType.StringType })
         ) { backStackEntry ->
             val creatorId = Uri.decode(backStackEntry.arguments?.getString("creatorId").orEmpty())
-            var creatorProfile by remember(creatorId) { mutableStateOf<UserPublicProfile?>(null) }
+            val creatorCtx = androidx.compose.ui.platform.LocalContext.current
+            var creatorProfile by remember(creatorId) {
+                mutableStateOf<UserPublicProfile?>(
+                    if (creatorId.isNotBlank()) {
+                        com.example.data.FriendProfileCache.get(creatorCtx, creatorId)?.toUserPublicProfile()
+                    } else null
+                )
+            }
             LaunchedEffect(creatorId) {
                 if (creatorId.isNotBlank()) {
                     viewModel.fetchUserProfile(creatorId) { prof ->
-                        creatorProfile = prof
+                        if (prof != null) creatorProfile = prof
                     }
                 }
             }
@@ -1596,6 +1607,7 @@ private fun AuthenticatedApp(
             val creatorId = rawCreatorId.takeIf { it.isNotBlank() && it != "_" }.orEmpty()
 
             val feedReels by viewModel.liveReels.collectAsStateWithLifecycle()
+            val hasCompletedInitialReelServerSync by viewModel.hasCompletedInitialReelServerSync.collectAsStateWithLifecycle()
             val adminReels by viewModel.allReelsForAdmin.collectAsStateWithLifecycle()
             val creatorReelsFlow = remember(creatorId) { viewModel.observeCreatorLiveReels(creatorId) }
             val creatorReels by creatorReelsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -1627,6 +1639,7 @@ private fun AuthenticatedApp(
             ReelsFeedView(
                 reels = reelsToDisplay,
                 likedReelIds = likedReelIds,
+                hasCompletedInitialServerSync = if (mode == "creator" || mode == "admin") true else hasCompletedInitialReelServerSync,
                 isOwner = viewModel.isOwner,
                 isGuestMode = viewModel.isGuestMode,
                 currentUserId = viewModel.currentUserId,
@@ -1704,6 +1717,12 @@ private fun AuthenticatedApp(
                 }
             )
         }
+    }
+
+    GlobalUploadProgressBar(
+        state = uploadProgressState,
+        modifier = Modifier.align(Alignment.TopCenter)
+    )
     }
 
     activeCallSession?.let { active ->

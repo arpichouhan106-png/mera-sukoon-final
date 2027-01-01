@@ -610,26 +610,36 @@ fun ProCameraPreviewEditor(
 
                     val isVideo = mediaType == "VIDEO"
                     val secureUrl = CloudinaryPostMediaUploader
-                        .uploadMediaFile(file = uploadFile, isVideo = isVideo)
+                        .uploadMediaFile(
+                            file = uploadFile,
+                            isVideo = isVideo,
+                            thumbnailUri = mediaUri,
+                            statusLabel = "Posting...",
+                            clearOnSuccess = false
+                        )
                         .getOrThrow()
 
-                    val postResult = suspendCancellableCoroutine<Result<String>> { cont ->
-                        publisher(
-                            mediaType,
-                            caption.trim().ifBlank { overlayText.trim() },
-                            null,
-                            null,
-                            durationMs,
-                            secureUrl,
-                            mediaScale,
-                            mediaOffset.x,
-                            mediaOffset.y,
-                            selectedMusic
-                        ) { result ->
-                            if (cont.isActive) {
-                                cont.resume(result)
+                    val postResult = try {
+                        suspendCancellableCoroutine<Result<String>> { cont ->
+                            publisher(
+                                mediaType,
+                                caption.trim().ifBlank { overlayText.trim() },
+                                null,
+                                null,
+                                durationMs,
+                                secureUrl,
+                                mediaScale,
+                                mediaOffset.x,
+                                mediaOffset.y,
+                                selectedMusic
+                            ) { result ->
+                                if (cont.isActive) {
+                                    cont.resume(result)
+                                }
                             }
                         }
+                    } finally {
+                        com.example.data.UploadProgressManager.completeAndClear()
                     }
                     postResult.getOrThrow()
                 }

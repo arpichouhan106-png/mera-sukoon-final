@@ -4,7 +4,9 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -14,6 +16,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
@@ -40,6 +44,9 @@ class ReelsRepository(
     private val guestComments = MutableStateFlow<Map<String, List<ReelComment>>>(emptyMap())
     private val guestReports = MutableStateFlow<List<ReelReport>>(emptyList())
 
+    private val _hasCompletedInitialServerSync = MutableStateFlow(isGuestMode || db == null)
+    val hasCompletedInitialServerSync: StateFlow<Boolean> = _hasCompletedInitialServerSync.asStateFlow()
+
     private val extraLiveReels = MutableStateFlow<List<ReelItem>>(emptyList())
     @Volatile private var lastLiveReelDoc: DocumentSnapshot? = null
     @Volatile private var hasMoreLiveReels: Boolean = true
@@ -49,6 +56,7 @@ class ReelsRepository(
     fun observeLiveReels(limitCount: Long = LIVE_REELS_PAGE_SIZE): Flow<List<ReelItem>> {
         val safeLimit = limitCount.coerceIn(1L, LIVE_REELS_PAGE_SIZE)
         if (isGuestMode || db == null) {
+            _hasCompletedInitialServerSync.value = true
             return guestReels.map { list ->
                 list.filter { it.status == REEL_STATUS_LIVE }.sortedByDescending { it.createdAtMs }
             }.flowOn(Dispatchers.Default)
@@ -57,32 +65,65 @@ class ReelsRepository(
         hasMoreLiveReels = true
         extraLiveReels.value = emptyList()
         val firstPageFlow = callbackFlow {
-            val worker = Dispatchers.Default.limitedParallelism(1)
-            val registration = db.collection("reels")
+            val worker = Dispatchers.IO.limitedParallelism(1)
+            val baseQuery = db.collection("reels")
                 .whereEqualTo("status", REEL_STATUS_LIVE)
                 .limit(safeLimit)
-                .addSnapshotListener { snap, err ->
-                    if (err != null) {
-                        trySend(emptyList())
-                        return@addSnapshotListener
+
+            // Emit cached Reels immediately via Source.CACHE on Dispatchers.IO
+            launch(worker) {
+                val cachedSnap = runCatching { baseQuery.get(Source.CACHE).await() }.getOrNull()
+                if (cachedSnap != null && !cachedSnap.isEmpty) {
+                    val docs = cachedSnap.documents
+                    if (lastLiveReelDoc == null && docs.isNotEmpty()) {
+                        lastLiveReelDoc = docs.lastOrNull()
+                        hasMoreLiveReels = docs.size >= safeLimit.toInt()
                     }
-                    launch(worker) {
-                        val docs = snap?.documents.orEmpty()
-                        if (lastLiveReelDoc == null && docs.isNotEmpty()) {
-                            lastLiveReelDoc = docs.lastOrNull()
-                            hasMoreLiveReels = docs.size >= safeLimit.toInt()
-                        } else if (docs.isEmpty()) {
-                            hasMoreLiveReels = false
-                        }
-                        val parsed = snap?.toObjects(
-                            ReelItem::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).orEmpty()
+                    val parsed = cachedSnap.toObjects(
+                        ReelItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    if (parsed.isNotEmpty()) {
                         trySend(parsed)
                     }
                 }
+            }
+
+            // Sync real-time updates silently in background using MetadataChanges.INCLUDE
+            val registration = baseQuery
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                    if (err != null) {
+                        // Never wipe cached Reels on transient/offline snapshot errors
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
+                    val isFromCache = snap.metadata.isFromCache
+                    launch(worker) {
+                        val docs = snap.documents
+                        val parsed = snap.toObjects(
+                            ReelItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                        if (!isFromCache) {
+                            if (docs.isNotEmpty()) {
+                                lastLiveReelDoc = docs.lastOrNull()
+                                hasMoreLiveReels = docs.size >= safeLimit.toInt()
+                            } else {
+                                hasMoreLiveReels = false
+                            }
+                            _hasCompletedInitialServerSync.value = true
+                            trySend(parsed)
+                        } else if (parsed.isNotEmpty()) {
+                            if (lastLiveReelDoc == null && docs.isNotEmpty()) {
+                                lastLiveReelDoc = docs.lastOrNull()
+                                hasMoreLiveReels = docs.size >= safeLimit.toInt()
+                            }
+                            trySend(parsed)
+                        }
+                    }
+                }
             awaitClose { registration.remove() }
-        }
+        }.flowOn(Dispatchers.IO)
         return combine(firstPageFlow, extraLiveReels) { firstPage, extraPage ->
             val byId = LinkedHashMap<String, ReelItem>(extraPage.size + firstPage.size)
             extraPage.forEach { reel ->
@@ -148,26 +189,43 @@ class ReelsRepository(
             }.flowOn(Dispatchers.Default)
         }
         return callbackFlow {
-            val worker = Dispatchers.Default.limitedParallelism(1)
-            val registration = db.collection("reels")
+            val worker = Dispatchers.IO.limitedParallelism(1)
+            val query = db.collection("reels")
                 .whereEqualTo("creatorId", creatorId)
-                .addSnapshotListener { snap, err ->
-                    if (err != null) {
-                        trySend(emptyList())
-                        return@addSnapshotListener
-                    }
-                    launch(worker) {
-                        val parsed = snap?.toObjects(
-                            ReelItem::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).orEmpty()
-                            .filter { it.status == REEL_STATUS_LIVE }
-                            .sortedByDescending { it.createdAtMs }
+            launch(worker) {
+                val cachedSnap = runCatching { query.get(Source.CACHE).await() }.getOrNull()
+                if (cachedSnap != null && !cachedSnap.isEmpty) {
+                    val parsed = cachedSnap.toObjects(
+                        ReelItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.status == REEL_STATUS_LIVE }
+                        .sortedByDescending { it.createdAtMs }
+                    if (parsed.isNotEmpty()) {
                         trySend(parsed)
                     }
                 }
+            }
+            val registration = query
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                    if (err != null || snap == null) {
+                        return@addSnapshotListener
+                    }
+                    val isFromCache = snap.metadata.isFromCache
+                    launch(worker) {
+                        val parsed = snap.toObjects(
+                            ReelItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                            .filter { it.status == REEL_STATUS_LIVE }
+                            .sortedByDescending { it.createdAtMs }
+                        if (!isFromCache || parsed.isNotEmpty()) {
+                            trySend(parsed)
+                        }
+                    }
+                }
             awaitClose { registration.remove() }
-        }
+        }.flowOn(Dispatchers.IO)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

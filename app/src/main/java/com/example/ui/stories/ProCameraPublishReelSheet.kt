@@ -707,7 +707,8 @@ fun ProCameraPublishReelSheet(
                             val cloudResult = CloudinaryVideoUploader.uploadReelVideo(
                                 context = context,
                                 videoUri = mediaUri,
-                                highQualityUpload = highQualityUpload
+                                highQualityUpload = highQualityUpload,
+                                clearOnSuccess = false
                             )
                             cloudResult.onFailure { err ->
                                 isPublishing = false
@@ -728,6 +729,7 @@ fun ProCameraPublishReelSheet(
                                     highQualityUpload,
                                     hideLikeShareCounts
                                 ) { res ->
+                                    com.example.data.UploadProgressManager.completeAndClear()
                                     isPublishing = false
                                     res.onSuccess {
                                         if (alsoShareToStory) {
