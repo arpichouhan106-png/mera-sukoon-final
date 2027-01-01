@@ -52,6 +52,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
@@ -290,7 +292,8 @@ fun StoriesBar(
     onOpenStoryGroup: (Int) -> Unit,
     modifier: Modifier = Modifier,
     currentUserId: String = myProfile?.userId.orEmpty(),
-    onLoadMoreStories: () -> Unit = {}
+    onLoadMoreStories: () -> Unit = {},
+    onOpenArchive: (() -> Unit)? = null
 ) {
     val nowMs = System.currentTimeMillis()
     val myVip = myProfile?.hasActiveVipFrame(nowMs) == true
@@ -327,11 +330,25 @@ fun StoriesBar(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
-            Text(
-                text = if (storyGroups.isEmpty()) "Share your moment" else "${storyGroups.size} active",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (storyGroups.isEmpty()) "Share your moment" else "${storyGroups.size} active",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                if (onOpenArchive != null) {
+                    Text(
+                        text = "Archive",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onOpenArchive)
+                            .testTag("stories_bar_archive_button")
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -600,6 +617,9 @@ fun StoryViewerDialog(
     onReshareStoryToMine: (StoryItem) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onRequireGoogleLogin: () -> Unit = {},
+    onUpdateStoryOverlays: (storyId: String, caption: String, overlayText: String?, align: String, bgBox: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onIncrementReplyCount: (String) -> Unit = {},
+    onIncrementShareCount: (String) -> Unit = {},
     onClose: () -> Unit
 ) {
     if (storyGroups.isEmpty()) {
@@ -632,6 +652,7 @@ fun StoryViewerDialog(
     var showSongBottomSheet by remember(currentStory.id) { mutableStateOf(false) }
     var showStoryShareSheet by remember(currentStory.id) { mutableStateOf(false) }
     var showAuthorProfileSheet by remember(currentStory.id) { mutableStateOf(false) }
+    var showEditOverlaysDialog by remember(currentStory.id) { mutableStateOf(false) }
     var showAuthorFullHdDp by remember(currentStory.authorId) { mutableStateOf(false) }
     var authorProfilePreview by remember(currentStory.authorId) { mutableStateOf<UserPublicProfile?>(null) }
     var isLoadingAuthorProfile by remember(currentStory.authorId) { mutableStateOf(false) }
@@ -646,7 +667,7 @@ fun StoryViewerDialog(
     val isOwnStory = currentStory.authorId == currentUserId
     val isPaused = isHoldingPause || isReplyFocused || replyText.isNotEmpty() ||
         showViewersSheet || showStoryAd || showSongBottomSheet || showStoryShareSheet ||
-        showAuthorProfileSheet || showAuthorFullHdDp || isZoomed
+        showAuthorProfileSheet || showAuthorFullHdDp || isZoomed || showEditOverlaysDialog
 
     val hasMusic = !currentStory.musicUrl.isNullOrBlank() ||
         !currentStory.musicAudioBase64.isNullOrBlank() ||
@@ -1207,6 +1228,35 @@ fun StoryViewerDialog(
                     }
                 }
 
+                // Persisted Freehand Drawing Strokes
+                val storyStrokes = remember(currentStory.id, currentStory.drawStrokesJson) {
+                    decodeStoryDrawStrokesJson(currentStory.drawStrokesJson)
+                }
+                if (storyStrokes.isNotEmpty()) {
+                    StoryDrawingCanvasLayer(strokes = storyStrokes, isDrawingEnabled = false)
+                }
+
+                // All 14 Interactive Stickers Overlay (Poll / Quiz / Slider / Question / Reveal / Cutout / etc.)
+                val storyInteractiveStickers = remember(currentStory.id, currentStory.overlayStickersJson) {
+                    decodeStoryStickersJson(currentStory.overlayStickersJson)
+                }
+                if (storyInteractiveStickers.isNotEmpty()) {
+                    StoryInteractiveStickerOverlay(
+                        stickers = storyInteractiveStickers,
+                        storyId = currentStory.id,
+                        currentUserId = currentUserId,
+                        isEditable = false,
+                        isOwnStory = isOwnStory,
+                        firestore = firestore,
+                        onQuickReplyPrompt = { prompt ->
+                            if (!isOwnStory && currentStory.allowReplies != "OFF") {
+                                replyText = prompt.take(200)
+                                isReplyFocused = true
+                            }
+                        }
+                    )
+                }
+
                 // Draggable "Aa" Text Overlay if present
                 val overlay = currentStory.overlayText
                 if (!overlay.isNullOrBlank()) {
@@ -1515,6 +1565,46 @@ fun StoryViewerDialog(
                     }
 
                     if (currentStory.authorId == currentUserId) {
+                        if (currentStory.canEditOverlaysNow()) {
+                            IconButton(
+                                onClick = { showEditOverlaysDialog = true },
+                                modifier = Modifier.testTag("edit_own_story_overlays_button")
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.Edit,
+                                    contentDescription = "Edit Overlays (15m)",
+                                    tint = Color(0xFF8EF5C7)
+                                )
+                            }
+                        }
+                        if (!currentStory.imageBase64.isNullOrBlank()) {
+                            IconButton(
+                                onClick = {
+                                    viewerCoroutineScope.launch {
+                                        val ok = com.example.data.MediaActionsHelper.downloadPublicMediaToGallery(
+                                            context = context,
+                                            mediaUrl = null,
+                                            imageBase64 = currentStory.imageBase64,
+                                            isVideo = false,
+                                            isPrivate = false,
+                                            filePrefix = "sukoon_story"
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            if (ok.isSuccess) "Saved to gallery" else "Save failed",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("save_own_story_gallery_button")
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.Download,
+                                    contentDescription = "Save to gallery",
+                                    tint = Color.White
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 onDeleteStory(currentStory.id) {
@@ -1535,15 +1625,20 @@ fun StoryViewerDialog(
                         }
                     }
 
-                    IconButton(
-                        onClick = { showStoryShareSheet = true },
-                        modifier = Modifier.testTag("story_viewer_share_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share Story",
-                            tint = Color.White
-                        )
+                    if (isOwnStory || currentStory.allowShareToStory || currentStory.allowShareAsMessage) {
+                        IconButton(
+                            onClick = {
+                                onIncrementShareCount(currentStory.id)
+                                showStoryShareSheet = true
+                            },
+                            modifier = Modifier.testTag("story_viewer_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Story",
+                                tint = Color.White
+                            )
+                        }
                     }
 
                     IconButton(onClick = onClose, modifier = Modifier.testTag("close_story_viewer_button")) {
@@ -1713,10 +1808,12 @@ fun StoryViewerDialog(
                                 focusManager.clearFocus()
                                 Toast.makeText(context, "Reply sent ❤️", Toast.LENGTH_SHORT).show()
                                 onReplyToStory(currentStory, textToSend) {}
+                                onIncrementReplyCount(currentStory.id)
                             }
                         }
                     }
 
+                    val repliesDisabled = currentStory.allowReplies == "OFF"
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1728,44 +1825,53 @@ fun StoryViewerDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = replyText,
-                            onValueChange = { if (it.length <= 200) replyText = it },
-                            placeholder = {
-                                Text("Send message...", color = Color.White.copy(alpha = 0.78f))
-                            },
-                            trailingIcon = if (replyText.trim().isNotEmpty()) {
-                                {
-                                    IconButton(
-                                        onClick = submitReply,
-                                        modifier = Modifier.testTag("story_quick_reply_send")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Send Reply",
-                                            tint = Color(0xFF80CBC4)
-                                        )
+                        if (!repliesDisabled) {
+                            OutlinedTextField(
+                                value = replyText,
+                                onValueChange = { if (it.length <= 200) replyText = it },
+                                placeholder = {
+                                    Text("Send message...", color = Color.White.copy(alpha = 0.78f))
+                                },
+                                trailingIcon = if (replyText.trim().isNotEmpty()) {
+                                    {
+                                        IconButton(
+                                            onClick = submitReply,
+                                            modifier = Modifier.testTag("story_quick_reply_send")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = "Send Reply",
+                                                tint = Color(0xFF80CBC4)
+                                            )
+                                        }
                                     }
-                                }
-                            } else null,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { submitReply() }),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedContainerColor = Color.Black.copy(alpha = 0.52f),
-                                unfocusedContainerColor = Color.Black.copy(alpha = 0.36f),
-                                focusedBorderColor = Color.White,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.65f),
-                                cursorColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(26.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .onFocusChanged { isReplyFocused = it.isFocused }
-                                .testTag("story_quick_reply_input")
-                        )
+                                } else null,
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { submitReply() }),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedContainerColor = Color.Black.copy(alpha = 0.52f),
+                                    unfocusedContainerColor = Color.Black.copy(alpha = 0.36f),
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.65f),
+                                    cursorColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(26.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { isReplyFocused = it.isFocused }
+                                    .testTag("story_quick_reply_input")
+                            )
+                        } else {
+                            Text(
+                                text = "Replies turned off",
+                                color = Color.White.copy(alpha = 0.65f),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
                         // Prominent Clickable Heart (❤️) Like button right beside reply input
                         IconButton(
@@ -1816,10 +1922,22 @@ fun StoryViewerDialog(
         }
     }
 
+    if (showEditOverlaysDialog && isOwnStory) {
+        StoryEditOverlaysDialog(
+            story = currentStory,
+            onSave = { newCap, newOverlay, newAlign, newBgBox ->
+                onUpdateStoryOverlays(currentStory.id, newCap, newOverlay, newAlign, newBgBox)
+            },
+            onDismiss = { showEditOverlaysDialog = false }
+        )
+    }
+
     if (showViewersSheet && isOwnStory) {
-        StoryActivityBottomSheet(
+        SearchableStoryViewersSheet(
             viewerIds = currentStory.viewerIds,
             likes = currentStory.likes,
+            replyCount = currentStory.replyCount,
+            shareCount = currentStory.shareCount,
             currentUserId = currentUserId,
             resolvedProfiles = resolvedViewers,
             onDismiss = { showViewersSheet = false }

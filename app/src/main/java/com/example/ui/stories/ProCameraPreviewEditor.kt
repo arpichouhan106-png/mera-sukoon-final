@@ -212,6 +212,23 @@ fun ProCameraPreviewEditor(
     var showPublishReelSheet by remember { mutableStateOf(false) }
     var pendingQuotaAdAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    // Story A-to-Z editor state
+    var drawStrokes by remember { mutableStateOf<List<StoryDrawStroke>>(emptyList()) }
+    var isDrawingMode by remember { mutableStateOf(false) }
+    var activeDrawTool by remember { mutableStateOf(StoryDrawTool.PEN) }
+    var activeDrawColorArgb by remember { mutableLongStateOf(0xFFFFFFFFL) }
+    var activeDrawWidth by remember { mutableFloatStateOf(10f) }
+    var interactiveStickers by remember { mutableStateOf<List<StoryInteractiveSticker>>(emptyList()) }
+    var showInteractiveStickerSheet by remember { mutableStateOf(false) }
+    var storyPrivacy by remember {
+        mutableStateOf(StoryPrivacyStore.load(context, ""))
+    }
+    var showStoryPrivacySheet by remember { mutableStateOf(false) }
+    var overlayScale by remember { mutableFloatStateOf(1f) }
+    var overlayRotation by remember { mutableFloatStateOf(0f) }
+    var overlayBgBox by remember { mutableStateOf(false) }
+    var overlayAlign by remember { mutableStateOf("CENTER") }
+
     var isBusy by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
     var publishError by remember { mutableStateOf<String?>(null) }
@@ -487,8 +504,20 @@ fun ProCameraPreviewEditor(
                     overlayText = overlayText.takeIf { it.isNotBlank() },
                     overlayTextX = overlayXNorm.toDouble(),
                     overlayTextY = overlayYNorm.toDouble(),
+                    overlayTextScale = overlayScale.toDouble(),
+                    overlayTextRotation = overlayRotation.toDouble(),
+                    overlayTextBgBox = overlayBgBox,
+                    overlayTextAlign = overlayAlign,
+                    overlayStickersJson = encodeStoryStickersJson(interactiveStickers),
+                    drawStrokesJson = encodeStoryDrawStrokesJson(drawStrokes),
                     caption = caption.trim(),
-                    visibility = visibility,
+                    visibility = if (storyPrivacy.audience == "CLOSE_FRIENDS") "FOLLOWERS" else visibility,
+                    closeFriendsOnly = storyPrivacy.audience == "CLOSE_FRIENDS",
+                    saveToArchive = storyPrivacy.saveToArchive,
+                    hiddenFromUserIds = storyPrivacy.hideStoryFromIds,
+                    allowReplies = storyPrivacy.allowReplies,
+                    allowShareToStory = storyPrivacy.allowShareToStory,
+                    allowShareAsMessage = storyPrivacy.allowShareAsMessage,
                     mentionedUserIds = selectedMentionUids,
                     mentionedUsernames = buildMentionUsernames()
                 )
@@ -525,8 +554,20 @@ fun ProCameraPreviewEditor(
                     overlayText = overlayText.takeIf { it.isNotBlank() },
                     overlayTextX = overlayXNorm.toDouble(),
                     overlayTextY = overlayYNorm.toDouble(),
+                    overlayTextScale = overlayScale.toDouble(),
+                    overlayTextRotation = overlayRotation.toDouble(),
+                    overlayTextBgBox = overlayBgBox,
+                    overlayTextAlign = overlayAlign,
+                    overlayStickersJson = encodeStoryStickersJson(interactiveStickers),
+                    drawStrokesJson = encodeStoryDrawStrokesJson(drawStrokes),
                     caption = caption.trim(),
-                    visibility = visibility,
+                    visibility = if (storyPrivacy.audience == "CLOSE_FRIENDS") "FOLLOWERS" else visibility,
+                    closeFriendsOnly = storyPrivacy.audience == "CLOSE_FRIENDS",
+                    saveToArchive = storyPrivacy.saveToArchive,
+                    hiddenFromUserIds = storyPrivacy.hideStoryFromIds,
+                    allowReplies = storyPrivacy.allowReplies,
+                    allowShareToStory = storyPrivacy.allowShareToStory,
+                    allowShareAsMessage = storyPrivacy.allowShareAsMessage,
                     mentionedUserIds = selectedMentionUids,
                     mentionedUsernames = buildMentionUsernames()
                 )
@@ -1018,6 +1059,51 @@ fun ProCameraPreviewEditor(
                 }
             }
 
+            // Freehand Drawing Layer (Pen / Marker / Neon / Eraser)
+            StoryDrawingCanvasLayer(
+                strokes = drawStrokes,
+                isDrawingEnabled = isDrawingMode,
+                activeTool = activeDrawTool,
+                activeColorArgb = activeDrawColorArgb,
+                activeStrokeWidth = activeDrawWidth,
+                onStrokeCompleted = { stroke -> drawStrokes = drawStrokes + stroke }
+            )
+
+            // All 14 Interactive Stickers Overlay (draggable / pinch-zoom / rotate)
+            if (interactiveStickers.isNotEmpty()) {
+                StoryInteractiveStickerOverlay(
+                    stickers = interactiveStickers,
+                    storyId = "draft_preview",
+                    currentUserId = "",
+                    isEditable = !isDrawingMode,
+                    isOwnStory = true,
+                    onUpdateSticker = { updated ->
+                        interactiveStickers = interactiveStickers.map { if (it.id == updated.id) updated else it }
+                    },
+                    onRemoveSticker = { remId ->
+                        interactiveStickers = interactiveStickers.filterNot { it.id == remId }
+                    }
+                )
+            }
+
+            if (isDrawingMode) {
+                StoryDrawingToolbar(
+                    activeTool = activeDrawTool,
+                    activeColorArgb = activeDrawColorArgb,
+                    activeStrokeWidth = activeDrawWidth,
+                    canUndo = drawStrokes.isNotEmpty(),
+                    onToolChange = { activeDrawTool = it },
+                    onColorChange = { activeDrawColorArgb = it },
+                    onWidthChange = { activeDrawWidth = it },
+                    onUndo = { if (drawStrokes.isNotEmpty()) drawStrokes = drawStrokes.dropLast(1) },
+                    onClear = { drawStrokes = emptyList() },
+                    onDone = { isDrawingMode = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                )
+            }
+
             // Top Overlay Bar: Left Translucent Back Arrow | Center "Explore audio" Pill
             Row(
                 modifier = Modifier
@@ -1478,9 +1564,51 @@ fun ProCameraPreviewEditor(
             PreviewToolSquareButton(
                 icon = Icons.Default.AutoAwesome,
                 label = "Stickers",
-                active = showStickersRow || stickers.isNotEmpty(),
-                onClick = { showStickersRow = !showStickersRow },
+                active = showStickersRow || stickers.isNotEmpty() || interactiveStickers.isNotEmpty(),
+                onClick = {
+                    if (cameraMode == ProCameraMode.STORY) {
+                        showInteractiveStickerSheet = true
+                    } else {
+                        showStickersRow = !showStickersRow
+                    }
+                },
                 testTag = "preview_tool_stickers"
+            )
+            if (cameraMode == ProCameraMode.STORY) {
+                PreviewToolSquareButton(
+                    icon = Icons.Default.Edit,
+                    label = "Draw",
+                    active = isDrawingMode || drawStrokes.isNotEmpty(),
+                    onClick = { isDrawingMode = !isDrawingMode },
+                    testTag = "preview_tool_draw"
+                )
+                PreviewToolSquareButton(
+                    icon = Icons.Default.Lock,
+                    label = "Privacy",
+                    active = storyPrivacy.audience == "CLOSE_FRIENDS" || !storyPrivacy.saveToArchive,
+                    onClick = { showStoryPrivacySheet = true },
+                    testTag = "preview_tool_privacy"
+                )
+            }
+        }
+
+        if (showInteractiveStickerSheet) {
+            StoryInteractiveStickerPickerSheet(
+                onAddSticker = { st -> interactiveStickers = interactiveStickers + st },
+                onDismiss = { showInteractiveStickerSheet = false }
+            )
+        }
+
+        if (showStoryPrivacySheet) {
+            StoryPrivacySettingsSheet(
+                currentSettings = storyPrivacy,
+                availableFriends = availableFriends,
+                onSave = { updated ->
+                    storyPrivacy = updated
+                    StoryPrivacyStore.save(context, "", updated)
+                    inlinePreviewToast = if (updated.audience == "CLOSE_FRIENDS") "Close Friends audience saved" else "Story privacy updated"
+                },
+                onDismiss = { showStoryPrivacySheet = false }
             )
         }
 

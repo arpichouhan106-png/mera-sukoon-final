@@ -3606,7 +3606,13 @@ class MeraSukoonRepository(
                     val merged = LinkedHashMap<String, StoryItem>()
                     (pubList + ownList + folList).forEach { story ->
                         if (story.id.isNotBlank() && story.expiresAtMs > now) {
-                            merged[story.id] = story
+                            val hiddenFromMe = story.authorId != uid && uid in story.hiddenFromUserIds
+                            val closeFriendsBlocked = story.closeFriendsOnly &&
+                                story.authorId != uid &&
+                                uid !in story.allowedViewerIds
+                            if (!hiddenFromMe && !closeFriendsBlocked) {
+                                merged[story.id] = story
+                            }
                         }
                     }
                     merged.values.sortedBy { it.createdAtMs }
@@ -3647,7 +3653,20 @@ class MeraSukoonRepository(
         mentionedUserIds: List<String> = emptyList(),
         mentionedUsernames: List<String> = emptyList(),
         originalAuthorUsername: String = "",
-        originalAuthorName: String = ""
+        originalAuthorName: String = "",
+        saveToArchive: Boolean = true,
+        closeFriendsOnly: Boolean = false,
+        hiddenFromUserIds: List<String> = emptyList(),
+        allowReplies: String = "EVERYONE",
+        allowShareToStory: Boolean = true,
+        allowShareAsMessage: Boolean = true,
+        overlayTextScale: Double = 1.0,
+        overlayTextRotation: Double = 0.0,
+        overlayTextBgBox: Boolean = false,
+        overlayTextAlign: String = "CENTER",
+        overlayStickersJson: String = "",
+        drawStrokesJson: String = "",
+        captureMode: String = "NORMAL"
     ): Result<Unit> {
         val cleanType = when (storyType) {
             "PHOTO" -> "PHOTO"
@@ -3744,6 +3763,19 @@ class MeraSukoonRepository(
                 mentionedUsernames = mentionedUsernames.map { it.trim().removePrefix("@").take(40) }.filter { it.isNotBlank() }.distinct().take(20),
                 originalAuthorUsername = originalAuthorUsername.trim().removePrefix("@").take(60),
                 originalAuthorName = originalAuthorName.trim().take(60),
+                saveToArchive = saveToArchive,
+                closeFriendsOnly = closeFriendsOnly,
+                hiddenFromUserIds = hiddenFromUserIds.distinct().take(200),
+                allowReplies = allowReplies,
+                allowShareToStory = allowShareToStory,
+                allowShareAsMessage = allowShareAsMessage,
+                overlayTextScale = overlayTextScale.coerceIn(0.5, 3.0),
+                overlayTextRotation = overlayTextRotation,
+                overlayTextBgBox = overlayTextBgBox,
+                overlayTextAlign = overlayTextAlign,
+                overlayStickersJson = overlayStickersJson,
+                drawStrokesJson = drawStrokesJson,
+                captureMode = captureMode,
                 createdAtMs = nowMs,
                 expiresAtMs = expiresAtMs,
                 createdAt = Timestamp.now()
@@ -3780,6 +3812,21 @@ class MeraSukoonRepository(
                 "likes" to emptyList<String>(),
                 "mentionedUserIds" to mentionedUserIds.filter { it.isNotBlank() && it != uid }.distinct().take(20),
                 "mentionedUsernames" to mentionedUsernames.map { it.trim().removePrefix("@").take(40) }.filter { it.isNotBlank() }.distinct().take(20),
+                "saveToArchive" to saveToArchive,
+                "closeFriendsOnly" to closeFriendsOnly,
+                "hiddenFromUserIds" to hiddenFromUserIds.distinct().take(200),
+                "allowReplies" to allowReplies,
+                "allowShareToStory" to allowShareToStory,
+                "allowShareAsMessage" to allowShareAsMessage,
+                "replyCount" to 0L,
+                "shareCount" to 0L,
+                "overlayTextScale" to overlayTextScale.coerceIn(0.5, 3.0),
+                "overlayTextRotation" to overlayTextRotation,
+                "overlayTextBgBox" to overlayTextBgBox,
+                "overlayTextAlign" to overlayTextAlign,
+                "overlayStickersJson" to overlayStickersJson.take(120_000),
+                "drawStrokesJson" to drawStrokesJson.take(80_000),
+                "captureMode" to captureMode.take(24),
                 "createdAtMs" to nowMs,
                 "expiresAtMs" to expiresAtMs,
                 "createdAt" to FieldValue.serverTimestamp()
@@ -3943,6 +3990,90 @@ class MeraSukoonRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun updateStoryOverlays15Min(
+        storyId: String,
+        caption: String,
+        overlayText: String?,
+        overlayTextAlign: String = "CENTER",
+        overlayTextBgBox: Boolean = false
+    ): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
+        val cleanCaption = caption.trim().take(300)
+        val cleanOverlay = overlayText?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+        if (isGuestMode || db == null) {
+            guestStories.value = guestStories.value.map { story ->
+                if (story.id == storyId && (nowMs - story.createdAtMs) <= 15L * 60L * 1000L) {
+                    story.copy(
+                        caption = cleanCaption,
+                        overlayText = cleanOverlay,
+                        overlayTextAlign = overlayTextAlign,
+                        overlayTextBgBox = overlayTextBgBox,
+                        lastEditedAtMs = nowMs
+                    )
+                } else story
+            }
+            return Result.success(Unit)
+        }
+        val path = "stories/$storyId"
+        return try {
+            val uid = requireUserId()
+            val ref = requireDb().collection("stories").document(storyId)
+            val snap = ref.get().await()
+            if (snap.getString("authorId") != uid) {
+                return Result.failure(IllegalStateException("Sirf apni story edit kar sakte hain."))
+            }
+            val createdMs = snap.getLong("createdAtMs") ?: 0L
+            if (createdMs <= 0L || (nowMs - createdMs) > 15L * 60L * 1000L) {
+                return Result.failure(IllegalStateException("15-minute edit window samapt ho gaya hai."))
+            }
+            // Strictly update overlay/caption fields only — NEVER reset viewerIds, likes, replyCount, or shareCount
+            val updates = mapOf<String, Any?>(
+                "caption" to cleanCaption,
+                "overlayText" to (cleanOverlay ?: ""),
+                "overlayTextAlign" to overlayTextAlign,
+                "overlayTextBgBox" to overlayTextBgBox,
+                "lastEditedAtMs" to nowMs
+            )
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementStoryReplyCount(storyId: String) {
+        if (storyId.isBlank()) return
+        if (isGuestMode || db == null) {
+            guestStories.value = guestStories.value.map {
+                if (it.id == storyId) it.copy(replyCount = it.replyCount + 1L) else it
+            }
+            return
+        }
+        runCatching {
+            requireDb().collection("stories").document(storyId)
+                .update("replyCount", FieldValue.increment(1L))
+                .await()
+        }
+    }
+
+    suspend fun incrementStoryShareCount(storyId: String) {
+        if (storyId.isBlank()) return
+        if (isGuestMode || db == null) {
+            guestStories.value = guestStories.value.map {
+                if (it.id == storyId) it.copy(shareCount = it.shareCount + 1L) else it
+            }
+            return
+        }
+        runCatching {
+            requireDb().collection("stories").document(storyId)
+                .update("shareCount", FieldValue.increment(1L))
+                .await()
         }
     }
 

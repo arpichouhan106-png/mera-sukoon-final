@@ -113,7 +113,20 @@ data class StoryPublishRequest(
     val mentionedUserIds: List<String> = emptyList(),
     val mentionedUsernames: List<String> = emptyList(),
     val originalAuthorUsername: String = "",
-    val originalAuthorName: String = ""
+    val originalAuthorName: String = "",
+    val saveToArchive: Boolean = true,
+    val closeFriendsOnly: Boolean = false,
+    val hiddenFromUserIds: List<String> = emptyList(),
+    val allowReplies: String = "EVERYONE",
+    val allowShareToStory: Boolean = true,
+    val allowShareAsMessage: Boolean = true,
+    val overlayTextScale: Double = 1.0,
+    val overlayTextRotation: Double = 0.0,
+    val overlayTextBgBox: Boolean = false,
+    val overlayTextAlign: String = "CENTER",
+    val overlayStickersJson: String = "",
+    val drawStrokesJson: String = "",
+    val captureMode: String = "NORMAL"
 )
 
 @OptIn(UnstableApi::class)

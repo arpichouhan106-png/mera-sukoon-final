@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -74,6 +75,8 @@ fun DilKiBaatComposerDialog(
     var selectedFont by remember { mutableStateOf(SukoonFontStyle.POETIC_ITALIC) }
     var selectedMusic by remember { mutableStateOf<StoryMusicSelection?>(null) }
     var showMusicPicker by remember { mutableStateOf(false) }
+    var advancedPublishSettings by remember { mutableStateOf(PostAdvancedPublishSettings()) }
+    var showAdvancedSettingsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         prefetchDefaultItunesSongs()
@@ -421,6 +424,33 @@ fun DilKiBaatComposerDialog(
                     }
                 }
 
+                // Advanced & Pre-Publish Settings Button Card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvancedSettingsSheet = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text("Advanced & Pre-Publish Settings", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Audience, Location, Collaborator, Carousel, AI info", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Button(
@@ -458,6 +488,14 @@ fun DilKiBaatComposerDialog(
                 showMusicPicker = false
             },
             onDismiss = { showMusicPicker = false }
+        )
+    }
+
+    if (showAdvancedSettingsSheet) {
+        PostAdvancedSettingsBottomSheet(
+            currentSettings = advancedPublishSettings,
+            onSave = { updated -> advancedPublishSettings = updated },
+            onDismiss = { showAdvancedSettingsSheet = false }
         )
     }
 }

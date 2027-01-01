@@ -35,6 +35,8 @@ import com.example.data.REEL_MAX_DURATION_SEC
 import com.example.data.REEL_MIN_DURATION_SEC
 import com.example.data.ReelDraftsStore
 import com.example.data.SavedReelDraft
+import com.example.ui.reels.ReelAdvancedPublishSettings
+import com.example.ui.reels.ReelAdvancedSettingsBottomSheet
 import com.example.ui.reels.formatReelDuration
 import com.example.ui.reels.inspectReelVideoFromUri
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +99,8 @@ fun ProCameraPublishReelSheet(
     var showMoreOptions by remember { mutableStateOf(false) }
     var highQualityUpload by remember { mutableStateOf(true) }
     var hideLikeShareCounts by remember { mutableStateOf(false) }
+    var advancedPublishSettings by remember { mutableStateOf(ReelAdvancedPublishSettings()) }
+    var showAdvancedSettingsSheet by remember { mutableStateOf(false) }
 
     var showCloudinarySetupDialog by remember { mutableStateOf(false) }
     var isCloudinaryReady by remember { mutableStateOf(CloudinaryConfig.isConfigured(context)) }
@@ -615,7 +619,48 @@ fun ProCameraPublishReelSheet(
                     }
                 }
 
+                // Advanced & Pre-Publish Settings Button Card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvancedSettingsSheet = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF80CBC4))
+                            Column {
+                                Text("Advanced & Pre-Publish Settings", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                                Text("Audience, Topics, Tag people, Trial Reel, Remix", fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                            }
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            if (showAdvancedSettingsSheet) {
+                ReelAdvancedSettingsBottomSheet(
+                    currentSettings = advancedPublishSettings,
+                    availableFriends = emptyList(),
+                    onSave = { updated ->
+                        advancedPublishSettings = updated
+                        highQualityUpload = updated.highQualityUpload
+                        hideLikeShareCounts = updated.hideLikeCount
+                        selectedAudience = updated.audience
+                    },
+                    onDismiss = { showAdvancedSettingsSheet = false }
+                )
             }
 
             if (!submitError.isNullOrBlank()) {

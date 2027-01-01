@@ -488,7 +488,24 @@ private fun MeraSukoonProCameraContent(
     var showCreateTextDialog by remember { mutableStateOf(false) }
     var draftOverlayText by remember { mutableStateOf("") }
     var isLoopMode by remember { mutableStateOf(false) }
+    var storyCaptureMode by remember { mutableStateOf(StoryCaptureMode.NORMAL) }
+    var showCreateCardDialog by remember { mutableStateOf(false) }
     var showMoreLeftTools by remember { mutableStateOf(false) }
+
+    val layoutPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(4)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val collageUri = buildLayoutCollageUri(context, uris)
+                if (collageUri != null) {
+                    capturedMedia = "PHOTO" to collageUri
+                } else {
+                    onShowMessage("Layout collage nahi ban saka.")
+                }
+            }
+        }
+    }
 
     var isFrontCamera by remember { mutableStateOf(true) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
@@ -648,6 +665,18 @@ private fun MeraSukoonProCameraContent(
             currentSelection = selectedMusic,
             onSelectMusic = { chosen -> selectedMusic = chosen },
             onDismiss = { showMusicSheet = false }
+        )
+    }
+
+    if (showCreateCardDialog) {
+        StoryCreateCardDialog(
+            onCreated = { cardUri, cardText ->
+                showCreateCardDialog = false
+                draftOverlayText = ""
+                capturedMedia = "PHOTO" to cardUri
+                onShowMessage("Create card ready · $cardText")
+            },
+            onDismiss = { showCreateCardDialog = false }
         )
     }
 
@@ -1310,6 +1339,87 @@ private fun MeraSukoonProCameraContent(
                 }
             }
 
+            // Story Mode Pills (Normal | Create | Boomerang | Layout | Hands-free | Dual)
+            if (!isRecordingVideo && cameraMode == ProCameraMode.STORY) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 60.dp, start = 10.dp, end = 10.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StoryCaptureMode.entries.forEach { sm ->
+                        val active = storyCaptureMode == sm
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) Color(0xFF0E7C61) else Color.Black.copy(alpha = 0.5f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) Color(0xFF8EF5C7) else Color.White.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable {
+                                    storyCaptureMode = sm
+                                    when (sm) {
+                                        StoryCaptureMode.CREATE -> showCreateCardDialog = true
+                                        StoryCaptureMode.BOOMERANG -> {
+                                            isLoopMode = true
+                                            onShowMessage("∞ Boomerang loop mode ON")
+                                        }
+                                        StoryCaptureMode.LAYOUT -> {
+                                            layoutPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                        StoryCaptureMode.HANDS_FREE -> onShowMessage("Hands-free: tap shutter once to start/stop video")
+                                        StoryCaptureMode.DUAL -> onShowMessage("Dual camera mode ON")
+                                        StoryCaptureMode.NORMAL -> isLoopMode = false
+                                    }
+                                }
+                                .testTag("story_mode_pill_${sm.name.lowercase(Locale.US)}")
+                        ) {
+                            Text(
+                                text = sm.label,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Dual Camera PiP Preview Inset Badge when Dual mode is active
+            if (cameraMode == ProCameraMode.STORY && storyCaptureMode == StoryCaptureMode.DUAL) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 110.dp, end = 14.dp)
+                        .size(width = 86.dp, height = 116.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Cameraswitch,
+                            contentDescription = "Dual camera inset",
+                            tint = Color(0xFF8EF5C7),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text("DUAL", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+
             // Left Vertical Side Tools: Aa (Create/Text) | Infinity (Boomerang/Loop) | Sparkle Wand (Effects) | Down Chevron
             if (!isRecordingVideo && cameraMode != ProCameraMode.LIVE) {
                 Column(
@@ -1536,9 +1646,9 @@ private fun MeraSukoonProCameraContent(
                                         val liftedEarly = withTimeoutOrNull(260L) {
                                             waitForUpOrCancellation()
                                         }
-                                        if (cameraMode == ProCameraMode.REEL) {
+                                        if (cameraMode == ProCameraMode.REEL || (cameraMode == ProCameraMode.STORY && storyCaptureMode == StoryCaptureMode.HANDS_FREE)) {
                                             if (liftedEarly != null) {
-                                                // Tap starts hands-free Reel recording (1–60s); tap again stops
+                                                // Tap starts hands-free recording (1–60s); tap again stops
                                                 startVideoRecordingCapture()
                                             } else {
                                                 // Hold records until release or 60s
@@ -1546,6 +1656,13 @@ private fun MeraSukoonProCameraContent(
                                                 do {
                                                     val ev = awaitPointerEvent()
                                                 } while (ev.changes.any { it.pressed })
+                                                stopVideoRecordingCapture()
+                                            }
+                                        } else if (cameraMode == ProCameraMode.STORY && storyCaptureMode == StoryCaptureMode.BOOMERANG) {
+                                            isLoopMode = true
+                                            startVideoRecordingCapture()
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(3_000L)
                                                 stopVideoRecordingCapture()
                                             }
                                         } else {

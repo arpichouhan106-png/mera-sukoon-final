@@ -110,6 +110,7 @@ fun ReelsFeedView(
     hasCompletedInitialServerSync: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val strings = com.example.data.LocalAppStrings.current
@@ -532,14 +533,28 @@ fun ReelsFeedView(
 
     activeMoreReel?.let { targetReel ->
         val isReelOwner = currentUserId.isNotBlank() && targetReel.creatorId == currentUserId
-        ReelMoreOptionsBottomSheet(
+        ReelOptionsMenuSheet(
             reel = targetReel,
-            isReelOwner = isReelOwner,
-            onDeleteClick = {
+            currentUserId = currentUserId,
+            isPinnedToProfile = false,
+            isArchived = false,
+            onArchiveToggle = {
+                Toast.makeText(context, "Reel archive status updated", Toast.LENGTH_SHORT).show()
+            },
+            onEdit = {
+                Toast.makeText(context, "Edit reel options", Toast.LENGTH_SHORT).show()
+            },
+            onPinToggle = {
+                Toast.makeText(context, "Pin status updated", Toast.LENGTH_SHORT).show()
+            },
+            onRepost = {
+                Toast.makeText(context, "Reel reposted to profile!", Toast.LENGTH_SHORT).show()
+            },
+            onDelete = {
                 activeMoreReel = null
                 reelPendingDelete = targetReel
             },
-            onReportClick = {
+            onReport = {
                 activeMoreReel = null
                 if (isGuestMode) onRequireGoogleLogin() else activeReportReel = targetReel
             },

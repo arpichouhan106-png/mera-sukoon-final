@@ -3034,6 +3034,19 @@ class MeraSukoonViewModel(
         mentionedUsernames: List<String> = emptyList(),
         originalAuthorUsername: String = "",
         originalAuthorName: String = "",
+        saveToArchive: Boolean = true,
+        closeFriendsOnly: Boolean = false,
+        hiddenFromUserIds: List<String> = emptyList(),
+        allowReplies: String = "EVERYONE",
+        allowShareToStory: Boolean = true,
+        allowShareAsMessage: Boolean = true,
+        overlayTextScale: Double = 1.0,
+        overlayTextRotation: Double = 0.0,
+        overlayTextBgBox: Boolean = false,
+        overlayTextAlign: String = "CENTER",
+        overlayStickersJson: String = "",
+        drawStrokesJson: String = "",
+        captureMode: String = "NORMAL",
         bypassDailyQuota: Boolean = false,
         onNeedRewardAd: () -> Unit,
         onPosted: () -> Unit
@@ -3044,8 +3057,14 @@ class MeraSukoonViewModel(
         }
         val myProfile = effectiveProfile()
         val priv = (myPrivateInfo.value as? UiState.Success)?.data
-        val allowedIds = if (visibility == "FOLLOWERS") acceptedFollowerIds() else emptyList()
-        val allowedOwnerUids = if (visibility == "FOLLOWERS") {
+        val allowedIds = when {
+            closeFriendsOnly -> appContext?.let { ctx ->
+                com.example.ui.stories.StoryPrivacyStore.load(ctx, currentUserId).closeFriendsIds
+            }.orEmpty().ifEmpty { acceptedFollowerIds() }
+            visibility == "FOLLOWERS" -> acceptedFollowerIds()
+            else -> emptyList()
+        }
+        val allowedOwnerUids = if (visibility == "FOLLOWERS" || closeFriendsOnly) {
             ((privateChats.value as? UiState.Success)?.data.orEmpty()
                 .flatMap { it.ownerUids } + allowedIds).filter { it.isNotBlank() }.distinct()
         } else emptyList()
@@ -3080,8 +3099,54 @@ class MeraSukoonViewModel(
                 mentionedUserIds = mentionedUserIds,
                 mentionedUsernames = mentionedUsernames,
                 originalAuthorUsername = originalAuthorUsername,
-                originalAuthorName = originalAuthorName
+                originalAuthorName = originalAuthorName,
+                saveToArchive = saveToArchive,
+                closeFriendsOnly = closeFriendsOnly,
+                hiddenFromUserIds = hiddenFromUserIds,
+                allowReplies = allowReplies,
+                allowShareToStory = allowShareToStory,
+                allowShareAsMessage = allowShareAsMessage,
+                overlayTextScale = overlayTextScale,
+                overlayTextRotation = overlayTextRotation,
+                overlayTextBgBox = overlayTextBgBox,
+                overlayTextAlign = overlayTextAlign,
+                overlayStickersJson = overlayStickersJson,
+                drawStrokesJson = drawStrokesJson,
+                captureMode = captureMode
             ).onSuccess {
+                if (saveToArchive) {
+                    appContext?.let { ctx ->
+                        val localArchiveItem = StoryItem(
+                            id = UUID.randomUUID().toString(),
+                            authorId = currentUserId,
+                            authorName = myProfile.publicDisplayName(),
+                            authorUniqueId = myProfile.uniqueId,
+                            authorAvatarIndex = myProfile.avatarIndex,
+                            storyType = storyType,
+                            imageBase64 = if (storyType == "PHOTO") imageBase64 else null,
+                            caption = caption,
+                            bgStyleIndex = bgStyleIndex,
+                            overlayText = overlayText,
+                            overlayTextColor = overlayTextColor,
+                            overlayTextFont = overlayTextFont,
+                            overlayTextX = overlayTextX,
+                            overlayTextY = overlayTextY,
+                            overlayStickersJson = overlayStickersJson,
+                            drawStrokesJson = drawStrokesJson,
+                            saveToArchive = true,
+                            createdAtMs = System.currentTimeMillis(),
+                            expiresAtMs = System.currentTimeMillis() + 86_400_000L
+                        )
+                        viewModelScope.launch(Dispatchers.IO) {
+                            com.example.ui.stories.StoryArchiveHighlightsStore.archiveStory(
+                                context = ctx,
+                                uid = currentUserId,
+                                story = localArchiveItem,
+                                firestore = repository.firestoreInstanceOrNull()
+                            )
+                        }
+                    }
+                }
                 repository.incrementDailyStoryOrPostCount(priv)
                 val cleanMentions = mentionedUserIds
                     .filter { it.isNotBlank() && it != currentUserId }
@@ -3136,6 +3201,44 @@ class MeraSukoonViewModel(
                 _statusBannerMessage.value = err.localizedMessage ?: "Story post nahi ho saki."
                 onPosted()
             }
+        }
+    }
+
+    fun updateStoryOverlays(
+        storyId: String,
+        caption: String,
+        overlayText: String?,
+        overlayTextAlign: String,
+        overlayTextBgBox: Boolean,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            repository.updateStoryOverlays15Min(
+                storyId = storyId,
+                caption = caption,
+                overlayText = overlayText,
+                overlayTextAlign = overlayTextAlign,
+                overlayTextBgBox = overlayTextBgBox
+            ).onSuccess {
+                _statusBannerMessage.value = "Story overlays updated ✨"
+                onDone(true, "Updated")
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Edit failed."
+                _statusBannerMessage.value = msg
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun incrementStoryReplyCount(storyId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.incrementStoryReplyCount(storyId)
+        }
+    }
+
+    fun incrementStoryShareCount(storyId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.incrementStoryShareCount(storyId)
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
+import android.widget.Toast
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.material.icons.Icons
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -628,6 +630,7 @@ private fun ConfessionCard(
     onGoldHighlightClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val isMediaPost = post.isMediaPost()
     val hasMediaUrl = !post.mediaUrl.isNullOrBlank()
     val isVideoMediaPost = isMediaPost &&
@@ -638,6 +641,11 @@ private fun ConfessionCard(
     // Media posts are strictly excluded from ₹51 reward winner badge
     val isFeaturedWinner = !isMediaPost && post.rewardClaimed
     val canDelete = isAuthor && !isFeaturedWinner
+
+    var showPostOptionsSheet by remember { mutableStateOf(false) }
+    var isSavedInCollections by remember { mutableStateOf(false) }
+    var isArchivedPost by remember { mutableStateOf(false) }
+    var isPinnedPost by remember { mutableStateOf(false) }
 
     val theme = remember(post.bgThemeId, post.customImageBase64) {
         if (post.bgThemeId.isBlank() && post.customImageBase64.isNullOrBlank()) {
@@ -914,6 +922,20 @@ private fun ConfessionCard(
                                 )
                             }
                         }
+
+                        IconButton(
+                            onClick = { showPostOptionsSheet = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("post_more_options_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More options",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1069,6 +1091,34 @@ private fun ConfessionCard(
                 }
             }
         }
+    }
+
+    if (showPostOptionsSheet) {
+        PostOptionsMenuSheet(
+            post = post,
+            currentUserId = currentUid,
+            isPinnedToProfile = isPinnedPost,
+            isArchived = isArchivedPost,
+            onArchiveToggle = { isArchivedPost = !isArchivedPost },
+            onEdit = {
+                Toast.makeText(context, "Edit post options", Toast.LENGTH_SHORT).show()
+            },
+            onPinToggle = { isPinnedPost = !isPinnedPost },
+            onRepost = {
+                Toast.makeText(context, "Post reposted to profile!", Toast.LENGTH_SHORT).show()
+            },
+            onSaveToggle = { isSavedInCollections = !isSavedInCollections },
+            isSaved = isSavedInCollections,
+            onDelete = {
+                showPostOptionsSheet = false
+                onDeleteClick()
+            },
+            onReport = {
+                showPostOptionsSheet = false
+                Toast.makeText(context, "Post reported for review.", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showPostOptionsSheet = false }
+        )
     }
 }
 

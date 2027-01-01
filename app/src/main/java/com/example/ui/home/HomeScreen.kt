@@ -227,6 +227,7 @@ fun HomeScreen(
 
     var showGuestGoogleDialog by remember { mutableStateOf(false) }
     var confirmActionDialog by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var showStoryArchive by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
@@ -408,6 +409,19 @@ fun HomeScreen(
                     mentionedUsernames = request.mentionedUsernames,
                     originalAuthorUsername = request.originalAuthorUsername,
                     originalAuthorName = request.originalAuthorName,
+                    saveToArchive = request.saveToArchive,
+                    closeFriendsOnly = request.closeFriendsOnly,
+                    hiddenFromUserIds = request.hiddenFromUserIds,
+                    allowReplies = request.allowReplies,
+                    allowShareToStory = request.allowShareToStory,
+                    allowShareAsMessage = request.allowShareAsMessage,
+                    overlayTextScale = request.overlayTextScale,
+                    overlayTextRotation = request.overlayTextRotation,
+                    overlayTextBgBox = request.overlayTextBgBox,
+                    overlayTextAlign = request.overlayTextAlign,
+                    overlayStickersJson = request.overlayStickersJson,
+                    drawStrokesJson = request.drawStrokesJson,
+                    captureMode = request.captureMode,
                     bypassDailyQuota = bypassQuota,
                     onNeedRewardAd = onNeedAd,
                     onPosted = {
@@ -612,7 +626,20 @@ fun HomeScreen(
                 viewerInitialGroupIndex = null
                 showGuestGoogleDialog = true
             },
+            onUpdateStoryOverlays = { storyId, cap, ovText, align, bgBox ->
+                viewModel.updateStoryOverlays(storyId, cap, ovText, align, bgBox)
+            },
+            onIncrementReplyCount = { storyId -> viewModel.incrementStoryReplyCount(storyId) },
+            onIncrementShareCount = { storyId -> viewModel.incrementStoryShareCount(storyId) },
             onClose = { viewerInitialGroupIndex = null }
+        )
+    }
+
+    if (showStoryArchive) {
+        com.example.ui.stories.StoryArchiveAndHighlightsScreen(
+            ownerUid = viewModel.currentUserId,
+            firestore = viewModel.firestoreForMedia(),
+            onDismiss = { showStoryArchive = false }
         )
     }
 
@@ -1955,7 +1982,8 @@ fun HomeScreen(
                                             onAddStoryClick = { showProCamera = true },
                                             onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },
                                             currentUserId = viewModel.currentUserId,
-                                            onLoadMoreStories = { viewModel.loadMoreStories() }
+                                            onLoadMoreStories = { viewModel.loadMoreStories() },
+                                            onOpenArchive = { showStoryArchive = true }
                                         )
                                     }
 
