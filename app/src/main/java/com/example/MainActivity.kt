@@ -60,17 +60,22 @@ import com.example.notifications.OwnerAlertBackgroundService
 import com.example.notifications.SukoonNotificationHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
+import androidx.compose.runtime.CompositionLocalProvider
 import com.example.data.ChatRequest
+import com.example.data.ConnectionStatus
 import com.example.data.GUPSHUP_ROOM_ID
 import com.example.data.GUPSHUP_ROOM_TITLE
 import com.example.data.GuestSessionStore
+import com.example.data.LocalAppStrings
 import com.example.data.MeraSukoonRepository
 import com.example.data.PrivateChat
+import com.example.data.ReelItem
 import com.example.data.SavedAccount
 import com.example.data.SavedAccountsStore
 import com.example.data.ThemePreferences
 import com.example.data.UiState
 import com.example.data.UserPublicProfile
+import com.example.data.appStringsFor
 import com.example.ui.FollowConnectionItem
 import com.example.ui.MeraSukoonViewModel
 import com.example.ui.ads.AdMobConfig
@@ -199,40 +204,43 @@ class MainActivity : ComponentActivity() {
         setContent {
             val savedDarkPref by themePrefs.isDarkMode.collectAsStateWithLifecycle()
             val appLanguage by themePrefs.appLanguage.collectAsStateWithLifecycle()
+            val currentAppStrings = remember(appLanguage) { appStringsFor(appLanguage) }
             val notificationsEnabled by themePrefs.notificationsEnabled.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = savedDarkPref ?: systemDark
 
-            MeraSukoonTheme(darkTheme = isDarkTheme) {
-                Crossfade(
-                    targetState = showSplash || !isFirebaseReady,
-                    animationSpec = tween(durationMillis = 450),
-                    label = "splash_to_app_transition"
-                ) { splashVisible ->
-                    if (splashVisible) {
-                        AnimatedSplashScreen(
-                            onSplashFinished = { showSplash = false }
-                        )
-                    } else {
-                        AppContent(
-                            isDarkTheme = isDarkTheme,
-                            onToggleTheme = {
-                                themePrefs.setDarkMode(!isDarkTheme)
-                            },
-                            notificationsEnabled = notificationsEnabled,
-                            onToggleNotifications = { enabled ->
-                                themePrefs.setNotificationsEnabled(enabled)
-                            },
-                            themePrefs = themePrefs,
-                            appLanguage = appLanguage,
-                            onSelectLanguage = { lang ->
-                                themePrefs.setAppLanguage(lang)
-                            },
-                            pendingDeepLink = pendingDeepLink,
-                            onConsumeDeepLink = { pendingDeepLink = null },
-                            incomingSharedMedia = incomingSharedMedia,
-                            onConsumeIncomingSharedMedia = { incomingSharedMedia = null }
-                        )
+            CompositionLocalProvider(LocalAppStrings provides currentAppStrings) {
+                MeraSukoonTheme(darkTheme = isDarkTheme) {
+                    Crossfade(
+                        targetState = showSplash || !isFirebaseReady,
+                        animationSpec = tween(durationMillis = 450),
+                        label = "splash_to_app_transition"
+                    ) { splashVisible ->
+                        if (splashVisible) {
+                            AnimatedSplashScreen(
+                                onSplashFinished = { showSplash = false }
+                            )
+                        } else {
+                            AppContent(
+                                isDarkTheme = isDarkTheme,
+                                onToggleTheme = {
+                                    themePrefs.setDarkMode(!isDarkTheme)
+                                },
+                                notificationsEnabled = notificationsEnabled,
+                                onToggleNotifications = { enabled ->
+                                    themePrefs.setNotificationsEnabled(enabled)
+                                },
+                                themePrefs = themePrefs,
+                                appLanguage = appLanguage,
+                                onSelectLanguage = { lang ->
+                                    themePrefs.setPreferredAppLanguage(lang)
+                                },
+                                pendingDeepLink = pendingDeepLink,
+                                onConsumeDeepLink = { pendingDeepLink = null },
+                                incomingSharedMedia = incomingSharedMedia,
+                                onConsumeIncomingSharedMedia = { incomingSharedMedia = null }
+                            )
+                        }
                     }
                 }
             }
@@ -1486,11 +1494,81 @@ private fun AuthenticatedApp(
             }
             val creatorReelsFlow = remember(creatorId) { viewModel.observeCreatorLiveReels(creatorId) }
             val creatorLiveReels by creatorReelsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+            val allConfessionsState by viewModel.confessions.collectAsStateWithLifecycle()
+            val privateChatsState by viewModel.privateChats.collectAsStateWithLifecycle()
+            val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
+            val isSelfProfile = creatorId == viewModel.currentUserId
+
+            val creatorMediaPosts = remember(allConfessionsState, creatorId) {
+                (allConfessionsState as? UiState.Success)?.data
+                    ?.filter { it.authorId == creatorId && it.isMediaPost() && it.isLive() }
+                    ?.sortedByDescending { it.createdAtMs }
+                    .orEmpty()
+            }
+
+            val connectionStatus = remember(privateChatsState, chatRequestsState, creatorId) {
+                if (creatorId.isBlank() || isSelfProfile) ConnectionStatus.NONE
+                else viewModel.connectionStateFor(creatorId).first
+            }
+
+            val (selfFollowersCount, selfFollowingCount) = remember(privateChatsState, chatRequestsState, viewModel.currentUserId, isSelfProfile) {
+                if (isSelfProfile) {
+                    val accepted = (privateChatsState as? UiState.Success)?.data.orEmpty()
+                    val reqs = (chatRequestsState as? UiState.Success)?.data.orEmpty()
+                    val (f, fl) = buildFollowConnections(viewModel.currentUserId, accepted, reqs)
+                    f.size to fl.size
+                } else {
+                    0 to 0
+                }
+            }
+
+            val targetProfile = remember(creatorProfile, creatorLiveReels, creatorId) {
+                creatorProfile ?: UserPublicProfile(
+                    id = creatorId,
+                    userId = creatorId,
+                    nickname = creatorLiveReels.firstOrNull()?.creatorName?.ifBlank { "Creator" } ?: "Creator",
+                    uniqueId = creatorLiveReels.firstOrNull()?.creatorUniqueId.orEmpty(),
+                    avatarIndex = creatorLiveReels.firstOrNull()?.creatorAvatarIndex ?: 0L,
+                    avatarBase64 = creatorLiveReels.firstOrNull()?.creatorAvatarBase64
+                )
+            }
+
             CreatorProfileScreen(
                 creatorId = creatorId,
                 creatorProfile = creatorProfile,
                 creatorLiveReels = creatorLiveReels,
-                isSelf = creatorId == viewModel.currentUserId,
+                creatorMediaPosts = creatorMediaPosts,
+                isSelf = isSelfProfile,
+                connectionStatus = connectionStatus,
+                followersCount = selfFollowersCount,
+                followingCount = selfFollowingCount,
+                onToggleFollow = {
+                    viewModel.toggleFollowCreatorFromReel(
+                        ReelItem(
+                            creatorId = creatorId,
+                            creatorName = targetProfile.publicDisplayName(),
+                            creatorUniqueId = targetProfile.uniqueId,
+                            creatorAvatarIndex = targetProfile.avatarIndex,
+                            creatorAvatarBase64 = targetProfile.avatarBase64
+                        )
+                    )
+                },
+                onMessageUser = {
+                    if (viewModel.isGuestMode) {
+                        viewModel.showStatusBanner("Message bhejne ke liye Google account se sign in karein.")
+                    } else if (creatorId.isNotBlank() && !isSelfProfile) {
+                        viewModel.startPrivateChatWith(targetProfile) { chatId ->
+                            val encName = Uri.encode(targetProfile.publicDisplayName())
+                            val encUnique = Uri.encode(targetProfile.uniqueId.ifBlank { "#SUK0000" })
+                            navController.navigate("private_chat/$chatId/$creatorId/$encName/${targetProfile.avatarIndex}/$encUnique") {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                },
+                onEditProfile = {
+                    navController.navigate("edit_profile") { launchSingleTop = true }
+                },
                 onOpenReelPlayer = { reel ->
                     val encReelId = Uri.encode(reel.id.ifBlank { "_" })
                     val encCreatorId = Uri.encode(creatorId.ifBlank { "_" })
@@ -1536,6 +1614,14 @@ private fun AuthenticatedApp(
                 if (reelsToDisplay.isNotEmpty()) {
                     viewModel.refreshLikedReelIds(reelsToDisplay)
                 }
+            }
+
+            val searchUserResults by viewModel.searchResults.collectAsStateWithLifecycle()
+            val confessionsForSearchState by viewModel.confessions.collectAsStateWithLifecycle()
+            val postsForSearch = remember(confessionsForSearchState) {
+                (confessionsForSearchState as? UiState.Success)?.data
+                    ?.filter { it.isMediaPost() && it.isLive() }
+                    .orEmpty()
             }
 
             ReelsFeedView(
@@ -1584,6 +1670,22 @@ private fun AuthenticatedApp(
                     if (mode != "creator" && mode != "admin") {
                         viewModel.loadMoreReels()
                     }
+                },
+                postsForSearch = postsForSearch,
+                searchUserResults = searchUserResults,
+                onSearchUsersQuery = { q ->
+                    if (q.isBlank()) viewModel.clearSearchResults() else viewModel.searchUsers(q)
+                },
+                onToggleFollowUser = { u ->
+                    viewModel.toggleFollowCreatorFromReel(
+                        ReelItem(
+                            creatorId = u.userId.ifBlank { u.id },
+                            creatorName = u.nickname,
+                            creatorUniqueId = u.uniqueId,
+                            creatorAvatarIndex = u.avatarIndex,
+                            creatorAvatarBase64 = u.avatarBase64
+                        )
+                    )
                 },
                 modifier = Modifier.fillMaxSize()
             )

@@ -555,7 +555,7 @@ fun CustomEmojiTouchDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(com.example.data.LocalAppStrings.current.cancelLabel)
             }
         }
     )

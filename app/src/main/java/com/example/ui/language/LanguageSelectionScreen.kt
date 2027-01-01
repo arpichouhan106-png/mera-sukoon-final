@@ -263,6 +263,9 @@ fun LanguageSelectionScreen(
         } ?: POST_LOGIN_LANGUAGES.first()
     }
     var selectedOption by remember { mutableStateOf(defaultOption) }
+    val previewStrings = remember(selectedOption.code) {
+        com.example.data.appStringsFor(selectedOption.code)
+    }
 
     Box(
         modifier = Modifier
@@ -288,7 +291,7 @@ fun LanguageSelectionScreen(
                 Spacer(modifier = Modifier.height(22.dp))
 
                 Text(
-                    text = "अपनी भाषा चुनें / Choose Your Language 🌐",
+                    text = previewStrings.languageSelectorTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -296,7 +299,7 @@ fun LanguageSelectionScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "15 languages & MP regional dialects",
+                    text = previewStrings.languageSelectorSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFA7F3D0).copy(alpha = 0.88f),
                     textAlign = TextAlign.Center
@@ -340,7 +343,7 @@ fun LanguageSelectionScreen(
                         .testTag("language_continue_button")
                 ) {
                     Text(
-                        text = "Continue / आगे बढ़ें ➔",
+                        text = previewStrings.continueLabel,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )

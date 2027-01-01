@@ -722,7 +722,7 @@ fun LoginScreen(
                             forgotSuccessResult = null
                         }
                     ) {
-                        Text("Cancel")
+                        Text(com.example.data.LocalAppStrings.current.cancelLabel)
                     }
                 }
             }

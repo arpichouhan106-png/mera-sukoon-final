@@ -763,7 +763,7 @@ fun StoryEditorDialog(
                                         maxLines = 1
                                     )
                                 } else {
-                                    Text("Share", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(com.example.data.LocalAppStrings.current.shareLabel, fontWeight = FontWeight.Bold, maxLines = 1)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
@@ -1010,7 +1010,7 @@ fun StoryEditorDialog(
                                     onClick = { showTextOverlayInput = false },
                                     modifier = Modifier.testTag("story_overlay_cancel_button")
                                 ) {
-                                    Text("Cancel", color = Color.White.copy(alpha = 0.85f))
+                                    Text(com.example.data.LocalAppStrings.current.cancelLabel, color = Color.White.copy(alpha = 0.85f))
                                 }
                             }
 

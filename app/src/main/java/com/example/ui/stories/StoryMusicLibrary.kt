@@ -2076,7 +2076,7 @@ fun InstagramFullTrimmerOverlay(
                         },
                         modifier = Modifier.testTag("trimmer_top_cancel")
                     ) {
-                        Text("Cancel", color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                        Text(com.example.data.LocalAppStrings.current.cancelLabel, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
                     }
 
                     Row(

@@ -291,7 +291,7 @@ fun AdminControlScreen(
             },
             dismissButton = {
                 TextButton(onClick = { reelToDelete = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -320,7 +320,7 @@ fun AdminControlScreen(
             },
             dismissButton = {
                 TextButton(onClick = { postToDelete = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )

@@ -655,7 +655,7 @@ fun PrivateChatScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showReportDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showReportDialog = false }) { Text(com.example.data.LocalAppStrings.current.cancelLabel) }
             }
         )
     }
@@ -677,7 +677,7 @@ fun PrivateChatScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConvConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConvConfirm = false }) { Text(com.example.data.LocalAppStrings.current.cancelLabel) }
             }
         )
     }
@@ -699,7 +699,7 @@ fun PrivateChatScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showUnfollowConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showUnfollowConfirm = false }) { Text(com.example.data.LocalAppStrings.current.cancelLabel) }
             }
         )
     }
@@ -789,7 +789,7 @@ fun PrivateChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { selectedPrivateMsgForOptions = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -1712,8 +1712,9 @@ private fun PrivateMessageBubbleItem(
                                     }
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    val callStrings = com.example.data.LocalAppStrings.current
                                     Text(
-                                        text = if (isVideoCall) "Video call" else "Voice call",
+                                        text = if (isVideoCall) callStrings.videoCallLabel else callStrings.voiceCallLabel,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         color = if (isMe) Color.White else incomingText

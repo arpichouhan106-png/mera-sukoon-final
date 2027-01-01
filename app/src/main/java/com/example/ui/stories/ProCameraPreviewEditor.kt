@@ -1498,7 +1498,7 @@ fun ProCameraPreviewEditor(
                     .testTag("preview_edit_video_button")
             ) {
                 Text(
-                    text = "Edit video",
+                    text = com.example.data.LocalAppStrings.current.editVideoLabel,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -1529,7 +1529,7 @@ fun ProCameraPreviewEditor(
                     .testTag("preview_next_button")
             ) {
                 Text(
-                    text = "Next",
+                    text = com.example.data.LocalAppStrings.current.nextLabel,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -1799,7 +1799,7 @@ fun ProCameraPreviewEditor(
             },
             confirmButton = {
                 TextButton(onClick = { showFriendPickerDialog = false }) {
-                    Text(if (acceptedChats.isEmpty()) "OK" else "Cancel")
+                    Text(if (acceptedChats.isEmpty()) "OK" else com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )

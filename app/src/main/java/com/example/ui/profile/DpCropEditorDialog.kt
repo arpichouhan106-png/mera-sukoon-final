@@ -461,7 +461,7 @@ fun DpCropEditorDialog(
                                 .weight(1f)
                                 .height(48.dp)
                         ) {
-                            Text("Cancel", color = Color.White, maxLines = 1)
+                            Text(com.example.data.LocalAppStrings.current.cancelLabel, color = Color.White, maxLines = 1)
                         }
                         Button(
                             onClick = {

@@ -57,7 +57,7 @@ fun LanguageSettingsScreen(
 ) {
     BackHandler { onBack() }
 
-    val strings = remember(appLanguage) { appStringsFor(appLanguage) }
+    val strings = com.example.data.LocalAppStrings.current
     val currentCode = remember(appLanguage) { normalizeLanguageCode(appLanguage) }
 
     Scaffold(
@@ -116,7 +116,7 @@ fun LanguageSettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "Apni pasand ki bhasha chunein — poora app turant us bhasha me update ho jayega.",
+                            text = strings.languageSettingsHint,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer

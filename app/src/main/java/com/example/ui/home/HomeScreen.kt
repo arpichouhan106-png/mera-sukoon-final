@@ -113,7 +113,7 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val strings = remember(appLanguage) { appStringsFor(appLanguage) }
+    val strings = com.example.data.LocalAppStrings.current
 
     // Tab 0: Meri Chats | Tab 1: Dil Ki Baat | Tab 2: Dil Se Sukoon | Tab 3: GupShup Room | Tab 4: Reels
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -314,7 +314,7 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmActionDialog = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -938,7 +938,7 @@ fun HomeScreen(
                             selected = selectedTab == 4,
                             onClick = { selectedTab = 4 },
                             icon = Icons.Default.VideoLibrary,
-                            label = "Reels",
+                            label = strings.tabReels,
                             testTag = "tab_reels",
                             modifier = Modifier.weight(1f)
                         )
@@ -946,7 +946,7 @@ fun HomeScreen(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
                             icon = Icons.Default.People,
-                            label = "Chat",
+                            label = strings.tabChat,
                             badgeCount = chatsBadgeCount,
                             testTag = "tab_meri_chats",
                             modifier = Modifier.weight(1f)
@@ -955,7 +955,7 @@ fun HomeScreen(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
                             icon = Icons.Default.AutoAwesome,
-                            label = "दिल की बात",
+                            label = strings.tabDilKiBaat,
                             testTag = "tab_dil_ki_baat",
                             modifier = Modifier.weight(1f)
                         )
@@ -963,7 +963,7 @@ fun HomeScreen(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
                             icon = Icons.Default.Favorite,
-                            label = "दिल से सुकून",
+                            label = strings.tabDilSeSukoon,
                             testTag = "tab_dil_se_saathi",
                             modifier = Modifier.weight(1f)
                         )
@@ -971,7 +971,7 @@ fun HomeScreen(
                             selected = selectedTab == 3,
                             onClick = { selectedTab = 3 },
                             icon = Icons.Default.Forum,
-                            label = "गपशप",
+                            label = strings.tabGupShup,
                             testTag = "tab_chat_rooms",
                             modifier = Modifier.weight(1f)
                         )
@@ -983,6 +983,12 @@ fun HomeScreen(
         if (selectedTab == 4) {
             val liveReels by viewModel.liveReels.collectAsState()
             val myLikedReelIds by viewModel.myLikedReelIds.collectAsState()
+            val confessionsState by viewModel.confessions.collectAsState()
+            val postsForSearch = remember(confessionsState) {
+                (confessionsState as? UiState.Success)?.data
+                    ?.filter { it.isMediaPost() && it.isLive() }
+                    .orEmpty()
+            }
             LaunchedEffect(liveReels.map { it.id }) {
                 if (liveReels.isNotEmpty()) {
                     viewModel.refreshLikedReelIds(liveReels)
@@ -1034,6 +1040,22 @@ fun HomeScreen(
                     }
                 },
                 onLoadMoreReels = { viewModel.loadMoreReels() },
+                postsForSearch = postsForSearch,
+                searchUserResults = searchResults,
+                onSearchUsersQuery = { q ->
+                    if (q.isBlank()) viewModel.clearSearchResults() else viewModel.searchUsers(q)
+                },
+                onToggleFollowUser = { u ->
+                    viewModel.toggleFollowCreatorFromReel(
+                        com.example.data.ReelItem(
+                            creatorId = u.userId.ifBlank { u.id },
+                            creatorName = u.nickname,
+                            creatorUniqueId = u.uniqueId,
+                            creatorAvatarIndex = u.avatarIndex,
+                            creatorAvatarBase64 = u.avatarBase64
+                        )
+                    )
+                },
                 onRequireGoogleLogin = { showGuestGoogleDialog = true },
                 modifier = Modifier
                     .fillMaxSize()
@@ -1522,7 +1544,7 @@ fun HomeScreen(
                                                         .testTag("cancel_live_search_button"),
                                                     shape = RoundedCornerShape(12.dp)
                                                 ) {
-                                                    Text("Cancel")
+                                                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                                                 }
                                                 Button(
                                                     onClick = {
@@ -2185,7 +2207,7 @@ private fun SentRequestCard(
                 )
             }
             TextButton(onClick = onCancel) {
-                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                Text(com.example.data.LocalAppStrings.current.cancelLabel, color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -2505,7 +2527,7 @@ private fun UserSearchResultRow(
                                 .heightIn(min = 48.dp)
                                 .testTag("search_result_requested_${user.userId}")
                         ) {
-                            Text("Requested", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(com.example.data.LocalAppStrings.current.requestedLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     ConnectionStatus.PENDING_RECEIVED -> {

@@ -95,7 +95,7 @@ fun AdminReelReviewCard(
                             else Color(0xFF0E7C61).copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = if (isHidden) "Hidden for Review" else "Live",
+                                text = if (isHidden) "Hidden for Review" else com.example.data.LocalAppStrings.current.modeLiveLabel,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isHidden) MaterialTheme.colorScheme.onErrorContainer else Color(0xFF0E7C61),
@@ -194,7 +194,7 @@ fun AdminReelReviewCard(
                 ) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(com.example.data.LocalAppStrings.current.deleteLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }

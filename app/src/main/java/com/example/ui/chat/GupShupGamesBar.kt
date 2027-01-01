@@ -1563,7 +1563,7 @@ private fun TambolaGameCard(
                         fontSize = 13.sp
                     )
                     Text(
-                        text = "Share",
+                        text = com.example.data.LocalAppStrings.current.shareLabel,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,

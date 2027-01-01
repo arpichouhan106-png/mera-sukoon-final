@@ -40,7 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.appStringsFor
+import com.example.data.LocalAppStrings
 import com.example.data.normalizeLanguageCode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,7 +51,7 @@ fun CommunityRulesScreen(
 ) {
     BackHandler { onBack() }
 
-    val strings = remember(appLanguage) { appStringsFor(appLanguage) }
+    val strings = LocalAppStrings.current
     val langCode = remember(appLanguage) { normalizeLanguageCode(appLanguage) }
 
     val introText = when (langCode) {

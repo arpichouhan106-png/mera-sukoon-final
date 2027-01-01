@@ -237,7 +237,7 @@ fun ChatRoomScreen(
                     onClick = { showOwnerClearRoomDialog = false },
                     modifier = Modifier.testTag("cancel_owner_clear_room_button")
                 ) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -411,7 +411,7 @@ fun ChatRoomScreen(
                                     .testTag("mini_profile_private_chat_button"),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text(if (viewModel.isGuestMode) "Follow" else "Follow / Chat Request Bhejein 🤝")
+                                Text(if (viewModel.isGuestMode) com.example.data.LocalAppStrings.current.followLabel else "Follow / Chat Request Bhejein 🤝")
                             }
                         }
                     }
@@ -427,7 +427,7 @@ fun ChatRoomScreen(
                             selectedMessageForProfile = null
                             showReportDialogFor = target
                         }) {
-                            Text("Report", color = MaterialTheme.colorScheme.error)
+                            Text(com.example.data.LocalAppStrings.current.reportLabel, color = MaterialTheme.colorScheme.error)
                         }
                         TextButton(onClick = {
                             viewModel.blockUser(msg.senderId)
@@ -471,7 +471,7 @@ fun ChatRoomScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showReportDialogFor = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -531,7 +531,7 @@ fun ChatRoomScreen(
             },
             dismissButton = {
                 TextButton(onClick = { selectedMessageForOptions = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )

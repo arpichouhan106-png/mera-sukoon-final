@@ -580,7 +580,7 @@ fun AccountSwitcherBottomSheet(
                         switchPasswordError = null
                     }
                 ) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -724,7 +724,7 @@ fun CreateLinkedUsernameDialog(
         },
         dismissButton = {
             TextButton(enabled = !isSaving, onClick = onDismiss) {
-                Text("Cancel")
+                Text(com.example.data.LocalAppStrings.current.cancelLabel)
             }
         }
     )
@@ -754,7 +754,7 @@ fun AccountsSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val strings = remember(appLanguage) { appStringsFor(appLanguage) }
+    val strings = com.example.data.LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
     val savedStore = remember(context) { SavedAccountsStore(context) }
 

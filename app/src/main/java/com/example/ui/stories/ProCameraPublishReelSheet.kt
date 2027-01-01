@@ -763,7 +763,7 @@ fun ProCameraPublishReelSheet(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(publishStatusText, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Text("Share", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(com.example.data.LocalAppStrings.current.shareLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
             }

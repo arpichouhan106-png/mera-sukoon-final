@@ -1752,8 +1752,15 @@ private fun MeraSukoonProCameraContent(
                             .testTag("camera_mode_tab_${mode.name.lowercase(Locale.US)}"),
                         contentAlignment = Alignment.Center
                     ) {
+                        val modeStrings = com.example.data.LocalAppStrings.current
+                        val localizedModeLabel = when (mode) {
+                            ProCameraMode.POST -> modeStrings.modePostLabel
+                            ProCameraMode.STORY -> modeStrings.modeStoryLabel
+                            ProCameraMode.REEL -> modeStrings.modeReelLabel
+                            ProCameraMode.LIVE -> modeStrings.modeLiveLabel
+                        }
                         Text(
-                            text = mode.label,
+                            text = localizedModeLabel,
                             color = if (selected) Color.White else Color.White.copy(alpha = 0.52f),
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,

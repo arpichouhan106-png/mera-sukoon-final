@@ -826,7 +826,7 @@ fun VoiceChatInputBar(
                     },
                     dismissButton = {
                         TextButton(onClick = { showCameraChooser = false }) {
-                            Text("Cancel")
+                            Text(com.example.data.LocalAppStrings.current.cancelLabel)
                         }
                     }
                 )

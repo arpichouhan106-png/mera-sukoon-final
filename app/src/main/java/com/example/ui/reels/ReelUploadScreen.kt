@@ -456,7 +456,7 @@ fun ReelUploadScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Uploading...")
                     } else {
-                        Text("Share", fontWeight = FontWeight.Bold)
+                        Text(com.example.data.LocalAppStrings.current.shareLabel, fontWeight = FontWeight.Bold)
                     }
                 }
             }

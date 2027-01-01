@@ -161,7 +161,7 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val strings = remember(appLanguage) { appStringsFor(appLanguage) }
+    val strings = com.example.data.LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -572,7 +572,7 @@ fun SettingsScreen(
                     enabled = !isSavingPassword && !isSendingResetFromSettings,
                     onClick = { showPasswordDialog = false }
                 ) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )

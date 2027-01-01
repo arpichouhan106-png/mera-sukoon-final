@@ -250,7 +250,7 @@ fun DeleteAccountConfirmDialog(
                 enabled = !isDeleting,
                 modifier = Modifier.testTag("cancel_delete_account_button")
             ) {
-                Text("Cancel")
+                Text(com.example.data.LocalAppStrings.current.cancelLabel)
             }
         }
     )

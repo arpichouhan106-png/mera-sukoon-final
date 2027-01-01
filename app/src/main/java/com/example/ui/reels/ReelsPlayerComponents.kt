@@ -54,12 +54,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.data.DilKiBaatPost
 import com.example.data.PrivateChat
 import com.example.data.ReelComment
 import com.example.data.ReelItem
 import com.example.data.UserPublicProfile
 import com.example.ui.components.AvatarBadge
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,9 +96,16 @@ fun ReelsFeedView(
     onLoadFriendProfile: (String) -> Unit = {},
     onRequireGoogleLogin: () -> Unit = {},
     onLoadMoreReels: () -> Unit = {},
+    postsForSearch: List<DilKiBaatPost> = emptyList(),
+    searchUserResults: List<UserPublicProfile> = emptyList(),
+    onSearchUsersQuery: (String) -> Unit = {},
+    onToggleFollowUser: (UserPublicProfile) -> Unit = {},
+    onOpenReelFromSearch: ((ReelItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val strings = com.example.data.LocalAppStrings.current
     var isLifecycleResumed by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
     var showFriendsOnly by remember { mutableStateOf(false) }
@@ -107,6 +116,7 @@ fun ReelsFeedView(
     var reelPendingDelete by remember { mutableStateOf<ReelItem?>(null) }
     var activeReportReel by remember { mutableStateOf<ReelItem?>(null) }
     var activeHashtagFilter by remember { mutableStateOf<String?>(null) }
+    var showSearchOverlay by remember { mutableStateOf(false) }
 
     val effectiveFriendIds = remember(friendIds, followingIds) {
         if (friendIds.isNotEmpty()) friendIds else followingIds
@@ -279,7 +289,8 @@ fun ReelsFeedView(
                     activeShareReel != null ||
                     activeMoreReel != null ||
                     reelPendingDelete != null ||
-                    activeReportReel != null
+                    activeReportReel != null ||
+                    showSearchOverlay
                 val isSettledActive = pagerState.settledPage == page &&
                     isLifecycleResumed &&
                     !isAnySheetOpen
@@ -362,7 +373,7 @@ fun ReelsFeedView(
                         .testTag("reels_tab_all")
                 ) {
                     Text(
-                        text = "Reels",
+                        text = strings.reelsTabLabel,
                         fontSize = 18.sp,
                         fontWeight = if (!showFriendsOnly) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = if (!showFriendsOnly) Color.White else Color.White.copy(alpha = 0.62f)
@@ -381,7 +392,7 @@ fun ReelsFeedView(
                         .testTag("reels_tab_friends")
                 ) {
                     Text(
-                        text = "Friends",
+                        text = strings.friendsTabLabel,
                         fontSize = 18.sp,
                         fontWeight = if (showFriendsOnly) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = if (showFriendsOnly) Color.White else Color.White.copy(alpha = 0.62f)
@@ -405,6 +416,17 @@ fun ReelsFeedView(
                             modifier = Modifier.size(22.dp)
                         )
                     }
+                }
+                IconButton(
+                    onClick = { showSearchOverlay = true },
+                    modifier = Modifier.testTag("reels_top_search_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search users or hashtags",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
                 IconButton(
                     onClick = {
@@ -525,6 +547,41 @@ fun ReelsFeedView(
                 activeReportReel = null
             },
             onDismiss = { activeReportReel = null }
+        )
+    }
+
+    if (showSearchOverlay) {
+        ReelsSearchOverlay(
+            reels = reels,
+            posts = postsForSearch,
+            currentUserId = currentUserId,
+            followingIds = followingIds,
+            pendingFollowIds = pendingFollowIds,
+            cachedProfiles = friendProfiles,
+            remoteUserResults = searchUserResults,
+            isGuestMode = isGuestMode,
+            onSearchUsersQuery = onSearchUsersQuery,
+            onToggleFollowUser = onToggleFollowUser,
+            onOpenCreatorProfile = onOpenCreatorProfile,
+            onSelectReel = { selected ->
+                if (onOpenReelFromSearch != null) {
+                    onOpenReelFromSearch(selected)
+                } else {
+                    showFriendsOnly = false
+                    activeHashtagFilter = null
+                    val targetIdx = reels.indexOfFirst { it.id == selected.id }
+                    if (targetIdx >= 0) {
+                        scope.launch {
+                            runCatching { pagerState.scrollToPage(targetIdx) }
+                        }
+                    }
+                }
+            },
+            onRequireGoogleLogin = {
+                showSearchOverlay = false
+                onRequireGoogleLogin()
+            },
+            onDismiss = { showSearchOverlay = false }
         )
     }
 }
@@ -821,10 +878,11 @@ private fun ReelVideoPage(
                     )
                 }
 
+                val pageStrings = com.example.data.LocalAppStrings.current
                 val followLabel = when {
-                    isFollowingCreator -> "Following"
-                    isPendingFollow -> "Requested"
-                    else -> "Follow"
+                    isFollowingCreator -> pageStrings.followingLabel
+                    isPendingFollow -> pageStrings.requestedLabel
+                    else -> pageStrings.followLabel
                 }
                 Box(
                     contentAlignment = Alignment.Center,

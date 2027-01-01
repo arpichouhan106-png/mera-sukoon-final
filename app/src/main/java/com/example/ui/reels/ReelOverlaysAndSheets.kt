@@ -96,7 +96,7 @@ fun ReelMoreOptionsBottomSheet(
                             tint = MaterialTheme.colorScheme.error
                         )
                         Text(
-                            text = "Delete",
+                            text = com.example.data.LocalAppStrings.current.deleteLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.error
@@ -126,7 +126,7 @@ fun ReelMoreOptionsBottomSheet(
                             tint = MaterialTheme.colorScheme.error
                         )
                         Text(
-                            text = "Report",
+                            text = com.example.data.LocalAppStrings.current.reportLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -163,7 +163,7 @@ fun ReelDeleteConfirmDialog(
                     .heightIn(min = 48.dp)
                     .testTag("reel_delete_cancel_button")
             ) {
-                Text("Cancel")
+                Text(com.example.data.LocalAppStrings.current.cancelLabel)
             }
         },
         confirmButton = {
@@ -174,7 +174,7 @@ fun ReelDeleteConfirmDialog(
                     .heightIn(min = 48.dp)
                     .testTag("reel_delete_confirm_button")
             ) {
-                Text("Delete", fontWeight = FontWeight.Bold)
+                Text(com.example.data.LocalAppStrings.current.deleteLabel, fontWeight = FontWeight.Bold)
             }
         }
     )

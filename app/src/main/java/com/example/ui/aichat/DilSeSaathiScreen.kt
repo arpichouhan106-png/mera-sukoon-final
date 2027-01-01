@@ -138,7 +138,7 @@ fun DilSeSaathiScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConvConfirm = false }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )
@@ -190,7 +190,7 @@ fun DilSeSaathiScreen(
             },
             dismissButton = {
                 TextButton(onClick = { selectedMessageForOptions = null }) {
-                    Text("Cancel")
+                    Text(com.example.data.LocalAppStrings.current.cancelLabel)
                 }
             }
         )

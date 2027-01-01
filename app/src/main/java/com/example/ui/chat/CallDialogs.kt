@@ -610,7 +610,7 @@ fun LiveCallScreenDialog(
                         }
                         if (isOutgoingRinging) {
                             Text(
-                                text = "Cancel",
+                                text = com.example.data.LocalAppStrings.current.cancelLabel,
                                 color = Color.White.copy(alpha = 0.9f),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,

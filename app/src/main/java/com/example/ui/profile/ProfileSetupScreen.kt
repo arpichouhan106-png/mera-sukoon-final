@@ -353,7 +353,7 @@ fun ProfileSetupScreen(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "Following",
+                                        text = com.example.data.LocalAppStrings.current.followingCountLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
