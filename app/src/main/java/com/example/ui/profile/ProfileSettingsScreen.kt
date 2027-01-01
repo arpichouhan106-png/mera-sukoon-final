@@ -1,8 +1,10 @@
 package com.example.ui.profile
 
 import android.content.Intent
+import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,13 +21,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,6 +48,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,31 +66,48 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.DilKiBaatPost
+import com.example.data.FriendProfileCache
 import com.example.data.PrivateChat
 import com.example.data.ReelItem
 import com.example.data.RewardClaim
 import com.example.data.SavedAccount
+import com.example.data.ThemePreferences
 import com.example.data.UserPublicProfile
+import com.example.data.formatFriendUsernameHandle
 import com.example.data.listenerTopicMatches
+import com.example.data.strictUsernameHandle
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import com.example.ui.FollowConnectionItem
-import com.example.ui.components.AvatarBadge
 import com.example.ui.components.GuestGoogleGateDialog
 import com.example.ui.reels.ProfileActionButtonsRow
 import com.example.ui.reels.ProfileGridEntry
@@ -94,6 +118,7 @@ import com.example.ui.reels.ProfilePostViewerDialog
 import com.example.ui.reels.ProfileReelGridTile
 import com.example.ui.reels.isPostVisibleOnProfile
 import com.example.ui.reels.isReelVisibleOnProfile
+import com.example.ui.reels.isVideoMediaPost
 import com.example.ui.settings.AccountSwitcherBottomSheet
 import com.example.ui.stories.StoryPublishRequest
 
@@ -103,6 +128,9 @@ private data class CompactListenerTopic(
 )
 
 private val COMPACT_LISTENER_TOPICS = listOf(
+    CompactListenerTopic("❤️ Love & Romance", "Love & Romance"),
+    CompactListenerTopic("🥺 Emotional & Deep Talk", "Emotional & Deep Talk"),
+    CompactListenerTopic("💔 Breakup & Heartbreak", "Breakup & Heartbreak"),
     CompactListenerTopic("🤝 Relationship Advice", "Relationship Advice"),
     CompactListenerTopic("🕊️ Zindagi & Sukoon", "Zindagi & Sukoon"),
     CompactListenerTopic("😂 Comedy & Fun", "Comedy & Fun")
@@ -194,7 +222,7 @@ fun ProfileSettingsScreen(
     var showAccountSwitcherSheet by remember { mutableStateOf(false) }
     var showListenerTopicSheet by remember { mutableStateOf(false) }
     var activeConnectionModalTitle by remember { mutableStateOf<String?>(null) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Grid (posts + reels), 1: Reels
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Posts only, 1: Reels/Videos only
     var selectedPostForViewer by remember { mutableStateOf<DilKiBaatPost?>(null) }
 
     val profileUid = profile?.userId?.ifBlank { currentUid } ?: currentUid
@@ -210,9 +238,12 @@ fun ProfileSettingsScreen(
             .filter { isPostVisibleOnProfile(it, isOwner = isOwnProfile, isFollowing = true) }
             .sortedByDescending { it.createdAtMs }
     }
-    val combinedEntries = remember(visiblePosts, visibleReels) {
-        (visiblePosts.map { ProfileGridEntry.PostEntry(it) } +
-            visibleReels.map { ProfileGridEntry.ReelEntry(it) })
+    val nonReelPosts = remember(visiblePosts) {
+        visiblePosts.filterNot { isVideoMediaPost(it) }
+    }
+    val videoReelEntries = remember(visiblePosts, visibleReels) {
+        (visibleReels.map { ProfileGridEntry.ReelEntry(it) } +
+            visiblePosts.filter { isVideoMediaPost(it) }.map { ProfileGridEntry.PostEntry(it) })
             .sortedByDescending { it.createdAtMs }
     }
     val totalVisiblePostsCount = visiblePosts.size + visibleReels.size
@@ -292,6 +323,7 @@ fun ProfileSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -368,75 +400,6 @@ fun ProfileSettingsScreen(
         }
     }
 
-    activeConnectionModalTitle?.let { title ->
-        val list = if (title == "Followers") followers else following
-        AlertDialog(
-            onDismissRequest = { activeConnectionModalTitle = null },
-            title = { Text("$title (${list.size})", fontWeight = FontWeight.Bold) },
-            text = {
-                if (list.isEmpty()) {
-                    Text(
-                        text = if (title == "Followers") "Abhi koi follower nahi hai." else "Aapne abhi kisi ko follow nahi kiya hai.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        list.forEach { item ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AvatarBadge(avatarIndex = item.avatarIndex, size = 36.dp)
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.nickname,
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                        Text(
-                                            text = if (item.isPending) "${item.uniqueId} • Pending" else item.uniqueId,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    if (item.isPending && title == "Followers") {
-                                        TextButton(onClick = { onAcceptFollowerRequest(item) }) {
-                                            Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                    TextButton(onClick = { onRemoveConnection(item) }) {
-                                        Text(
-                                            text = if (title == "Followers") "Remove" else "Unfollow",
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { activeConnectionModalTitle = null }) {
-                    Text("Close")
-                }
-            }
-        )
-    }
-
     val bioLines = remember(profile?.liveMood, isGuestMode) {
         buildList {
             profile?.liveMood?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -444,6 +407,7 @@ fun ProfileSettingsScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -587,10 +551,48 @@ fun ProfileSettingsScreen(
                 // 3. Single compact Listener Mode & Earnings card strictly on own profile ABOVE grid
                 if (isOwnProfile) {
                     item(key = "listener_earnings_card", span = { GridItemSpan(3) }) {
+                        val themePrefs = remember(context) { ThemePreferences(context) }
+                        val privacyScope = rememberCoroutineScope()
+                        var localHideIdOverride by remember(profile?.hideIdInSukoon) { mutableStateOf<Boolean?>(null) }
+                        val effectiveHideMyId = localHideIdOverride
+                            ?: profile?.hideIdInSukoon
+                            ?: themePrefs.isSukoonHideMyIdNow()
+
                         CompactListenerAndEarningsCard(
                             profile = profile,
                             estimatedRewardBalance = estimatedRewardBalance,
                             isGuestMode = isGuestMode,
+                            hideMyId = effectiveHideMyId,
+                            onSetHideMyId = { hidden ->
+                                if (isGuestMode) {
+                                    showGuestGoogleDialog = true
+                                } else {
+                                    val previous = effectiveHideMyId
+                                    localHideIdOverride = hidden
+                                    themePrefs.setSukoonHideMyId(hidden)
+                                    val targetUid = currentUid.ifBlank { profile?.userId.orEmpty() }
+                                    if (targetUid.isNotBlank()) {
+                                        runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+                                            ?.collection("users")
+                                            ?.document(targetUid)
+                                            ?.update(
+                                                mapOf(
+                                                    "hideIdInSukoon" to hidden,
+                                                    "updatedAt" to FieldValue.serverTimestamp()
+                                                )
+                                            )
+                                            ?.addOnFailureListener { err ->
+                                                localHideIdOverride = previous
+                                                themePrefs.setSukoonHideMyId(previous)
+                                                privacyScope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        err.localizedMessage ?: "Privacy mode update failed."
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            },
                             onRequireSignIn = { showGuestGoogleDialog = true },
                             onToggleListenerMode = { enabled ->
                                 val status = profile?.listenerStatus?.ifBlank { "ONLINE" } ?: "ONLINE"
@@ -616,9 +618,9 @@ fun ProfileSettingsScreen(
                     )
                 }
 
-                // 5. 3-column thumbnail grid (1.5.dp spacing)
+                // 5. 3-column thumbnail grid (1.5.dp spacing): Tab 0 = Posts only, Tab 1 = Reels/Videos only
                 if (selectedTab == 0) {
-                    if (combinedEntries.isEmpty()) {
+                    if (nonReelPosts.isEmpty()) {
                         item(key = "profile_empty_grid", span = { GridItemSpan(3) }) {
                             Box(
                                 modifier = Modifier
@@ -658,25 +660,18 @@ fun ProfileSettingsScreen(
                         }
                     } else {
                         items(
-                            items = combinedEntries,
-                            key = { it.key },
-                            contentType = { entry -> if (entry is ProfileGridEntry.ReelEntry) "reel" else "post" }
-                        ) { entry ->
-                            when (entry) {
-                                is ProfileGridEntry.PostEntry -> ProfilePostGridTile(
-                                    post = entry.post,
-                                    onClick = { selectedPostForViewer = entry.post }
-                                )
-                                is ProfileGridEntry.ReelEntry -> ProfileReelGridTile(
-                                    reel = entry.reel,
-                                    isTallAspect = false,
-                                    onClick = { onOpenReelPlayer(entry.reel) }
-                                )
-                            }
+                            items = nonReelPosts,
+                            key = { "profile_post_${it.id}" },
+                            contentType = { "post" }
+                        ) { post ->
+                            ProfilePostGridTile(
+                                post = post,
+                                onClick = { selectedPostForViewer = post }
+                            )
                         }
                     }
                 } else {
-                    if (visibleReels.isEmpty()) {
+                    if (videoReelEntries.isEmpty()) {
                         item(key = "profile_empty_reels", span = { GridItemSpan(3) }) {
                             Box(
                                 modifier = Modifier
@@ -716,15 +711,217 @@ fun ProfileSettingsScreen(
                         }
                     } else {
                         items(
-                            items = visibleReels,
-                            key = { "reels_tab_${it.id}" },
-                            contentType = { "reel_tall" }
-                        ) { reel ->
-                            ProfileReelGridTile(
-                                reel = reel,
-                                isTallAspect = true,
-                                onClick = { onOpenReelPlayer(reel) }
+                            items = videoReelEntries,
+                            key = { "reels_tab_${it.key}" },
+                            contentType = { entry -> if (entry is ProfileGridEntry.ReelEntry) "reel_tall" else "video_post" }
+                        ) { entry ->
+                            when (entry) {
+                                is ProfileGridEntry.ReelEntry -> ProfileReelGridTile(
+                                    reel = entry.reel,
+                                    isTallAspect = true,
+                                    onClick = { onOpenReelPlayer(entry.reel) }
+                                )
+                                is ProfileGridEntry.PostEntry -> ProfilePostGridTile(
+                                    post = entry.post,
+                                    isTallAspect = true,
+                                    onClick = { selectedPostForViewer = entry.post }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    activeConnectionModalTitle?.let { title ->
+        val list = if (title == "Followers") followers else following
+        FullScreenConnectionsOverlay(
+            title = title,
+            list = list,
+            onBack = { activeConnectionModalTitle = null },
+            onAcceptFollowerRequest = onAcceptFollowerRequest,
+            onRemoveConnection = onRemoveConnection
+        )
+    }
+    }
+}
+
+@Composable
+private fun FullScreenConnectionsOverlay(
+    title: String,
+    list: List<FollowConnectionItem>,
+    onBack: () -> Unit,
+    onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
+    onRemoveConnection: (FollowConnectionItem) -> Unit
+) {
+    BackHandler { onBack() }
+
+    val context = LocalContext.current
+    val resolvedProfiles = remember { mutableStateMapOf<String, UserPublicProfile>() }
+
+    LaunchedEffect(title, list) {
+        val uidsToFetch = list.map { it.userId }.filter { it.isNotBlank() }.distinct()
+        if (uidsToFetch.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val db = runCatching { FirebaseFirestore.getInstance() }.getOrNull() ?: return@withContext
+            uidsToFetch.forEach { uid ->
+                val cached = FriendProfileCache.get(context, uid)
+                if (cached != null && !cached.avatarBase64.isNullOrBlank() && cached.username.isNotBlank()) {
+                    withContext(Dispatchers.Main) {
+                        if (uid !in resolvedProfiles) {
+                            resolvedProfiles[uid] = cached.toUserPublicProfile()
+                        }
+                    }
+                    return@forEach
+                }
+                val fetched = runCatching {
+                    db.collection("users").document(uid).get().await()
+                        .toObject(UserPublicProfile::class.java)
+                }.getOrNull() ?: return@forEach
+                FriendProfileCache.putFromProfile(context, uid, fetched)
+                withContext(Dispatchers.Main) {
+                    resolvedProfiles[uid] = fetched
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("connections_fullscreen_overlay")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("connections_overlay_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "$title (${list.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+
+        if (list.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (title == "Followers") "Abhi koi follower nahi hai." else "Aapne abhi kisi ko follow nahi kiya hai.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(
+                    items = list,
+                    key = { it.pairId.ifBlank { it.userId } }
+                ) { item ->
+                    val cachedPreview = remember(context, item.userId) {
+                        FriendProfileCache.get(context, item.userId)
+                    }
+                    val remoteProfile = resolvedProfiles[item.userId]
+                    val strictHandle = remember(remoteProfile, cachedPreview, item.uniqueId) {
+                        remoteProfile?.strictUsernameHandle()?.takeIf { it.isNotBlank() }
+                            ?: formatFriendUsernameHandle(cachedPreview?.username).takeIf { it.isNotBlank() }
+                            ?: formatFriendUsernameHandle(item.uniqueId).takeIf { it.isNotBlank() }
+                            ?: "@user"
+                    }
+                    val rawDp = remoteProfile?.avatarBase64?.takeIf { it.isNotBlank() }
+                        ?: cachedPreview?.avatarBase64?.takeIf { it.isNotBlank() }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("connection_row_${item.userId}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ConnectionAvatarCircle(
+                                rawDp = rawDp,
+                                contentDescription = strictHandle,
+                                size = 44.dp
                             )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strictHandle,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.isPending && title == "Followers") {
+                                    Text(
+                                        text = "Pending",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (item.isPending && title == "Followers") {
+                                TextButton(
+                                    onClick = { onAcceptFollowerRequest(item) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            TextButton(
+                                onClick = { onRemoveConnection(item) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("connection_action_${item.userId}")
+                            ) {
+                                Text(
+                                    text = if (title == "Followers") "Remove" else "Unfollow",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -734,10 +931,51 @@ fun ProfileSettingsScreen(
 }
 
 @Composable
+private fun ConnectionAvatarCircle(
+    rawDp: String?,
+    contentDescription: String,
+    size: Dp
+) {
+    val imageModel by produceState<Any?>(initialValue = null, key1 = rawDp) {
+        val clean = rawDp?.trim().orEmpty()
+        if (clean.isBlank()) {
+            value = null
+            return@produceState
+        }
+        value = if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            clean
+        } else {
+            withContext(Dispatchers.Default) {
+                val payload = if (clean.contains(",")) clean.substringAfter(",") else clean
+                runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+    ) {
+        if (imageModel != null) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
 private fun CompactListenerAndEarningsCard(
     profile: UserPublicProfile?,
     estimatedRewardBalance: Long,
     isGuestMode: Boolean,
+    hideMyId: Boolean,
+    onSetHideMyId: (Boolean) -> Unit,
     onRequireSignIn: () -> Unit,
     onToggleListenerMode: (Boolean) -> Unit,
     onOpenTopicSheet: () -> Unit,
@@ -827,6 +1065,74 @@ private fun CompactListenerAndEarningsCard(
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             maxLines = 1,
                             softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Two-Way Privacy Toggle (Show My ID / Hide My ID) wired to hideIdInSukoon
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_listener_privacy_toggle_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = { if (hideMyId) onSetHideMyId(false) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (!hideMyId) Color(0xFF0E7C61)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                    border = if (!hideMyId) null else BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("profile_listener_privacy_show_id")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "👤 Show My ID",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (!hideMyId) Color.White
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { if (!hideMyId) onSetHideMyId(true) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (hideMyId) Color(0xFF6A1B9A)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                    border = if (hideMyId) null else BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("profile_listener_privacy_hide_id")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "🎭 Hide My ID",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hideMyId) Color.White
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

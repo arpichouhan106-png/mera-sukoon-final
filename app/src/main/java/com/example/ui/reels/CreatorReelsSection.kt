@@ -120,13 +120,70 @@ fun optimizeProfileImageUrl(rawUrl: String?): String {
     return "$prefix$PROFILE_IMAGE_TRANSFORM/$remainder"
 }
 
+private val VIDEO_EXT_REGEX = Regex("""\.(mp4|mov|webm|m3u8)$""", RegexOption.IGNORE_CASE)
+private val IMAGE_EXT_REGEX = Regex("""\.(jpg|jpeg|png|webp|gif)$""", RegexOption.IGNORE_CASE)
+private val CLOUDINARY_VERSION_OR_TRANSFORM_REGEX = Regex("""^(v\d+|[^/]*,[^/]*|[a-z]{1,3}_[^/]+)$""", RegexOption.IGNORE_CASE)
+
 private fun isVideoMediaUrl(url: String): Boolean {
-    val lower = url.lowercase()
-    return lower.contains("/video/upload/") ||
-        lower.endsWith(".mp4") ||
-        lower.endsWith(".mov") ||
-        lower.endsWith(".webm") ||
-        lower.endsWith(".m3u8")
+    val clean = url.substringBefore('?').substringBefore('#').lowercase()
+    return clean.contains("/video/upload/") ||
+        clean.endsWith(".mp4") ||
+        clean.endsWith(".mov") ||
+        clean.endsWith(".webm") ||
+        clean.endsWith(".m3u8")
+}
+
+private fun isImageMediaUrl(url: String): Boolean {
+    val clean = url.substringBefore('?').substringBefore('#').lowercase()
+    if (clean.contains("/video/upload/")) {
+        return IMAGE_EXT_REGEX.containsMatchIn(clean)
+    }
+    return clean.contains("/image/upload/") || IMAGE_EXT_REGEX.containsMatchIn(clean)
+}
+
+/**
+ * True when a DilKiBaatPost is actually a video/reel item (must live on Reels tab, not Posts tab).
+ */
+fun isVideoMediaPost(post: DilKiBaatPost): Boolean {
+    if (post.mediaType.equals("video", ignoreCase = true)) return true
+    if (!post.videoBase64.isNullOrBlank()) return true
+    val rawUrl = post.mediaUrl?.trim().orEmpty()
+    if (rawUrl.isNotBlank() && isVideoMediaUrl(rawUrl)) return true
+    return false
+}
+
+/**
+ * Derives an instant first-frame JPG poster from a video URL (`mediaUrl` / `videoUrl` / `url`):
+ * rewrites `/video/upload/...` to `/video/upload/so_0,w_540,f_jpg,q_70/<public_id>.jpg`
+ * (stripping transform/version segments while preserving folder prefixes so Cloudinary never 404s)
+ * and replaces trailing `.mp4`, `.mov`, `.webm`, `.m3u8` with `.jpg`.
+ */
+fun deriveProfileReelPosterUrl(rawMediaUrl: String?): String {
+    val raw = rawMediaUrl?.trim().orEmpty()
+    if (raw.isBlank()) return ""
+    val cleanNoQuery = raw.substringBefore('?').substringBefore('#')
+    val marker = "/video/upload/"
+    val markerIdx = cleanNoQuery.indexOf(marker, ignoreCase = true)
+    if (markerIdx >= 0) {
+        val prefix = cleanNoQuery.substring(0, markerIdx + marker.length)
+        val remainder = cleanNoQuery.substring(markerIdx + marker.length)
+        val segments = remainder.split('/').filter { it.isNotBlank() }.toMutableList()
+        while (segments.size > 1 && CLOUDINARY_VERSION_OR_TRANSFORM_REGEX.matches(segments.first())) {
+            segments.removeAt(0)
+        }
+        if (segments.isEmpty()) return ""
+        val joined = segments.joinToString("/")
+        val withJpgExt = when {
+            VIDEO_EXT_REGEX.containsMatchIn(joined) -> VIDEO_EXT_REGEX.replace(joined, ".jpg")
+            IMAGE_EXT_REGEX.containsMatchIn(joined) -> joined
+            else -> "$joined.jpg"
+        }
+        return "$prefix${CloudinaryMediaHelper.INSTANT_POSTER_TRANSFORM}/$withJpgExt"
+    }
+    if (IMAGE_EXT_REGEX.containsMatchIn(cleanNoQuery)) {
+        return optimizeProfileImageUrl(raw)
+    }
+    return ""
 }
 
 /**
@@ -607,18 +664,30 @@ fun ProfileReelGridTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val posterModel = remember(reel.thumbnailUrl, reel.videoUrl) {
-        when {
-            reel.thumbnailUrl.isNotBlank() -> {
-                if (isVideoMediaUrl(reel.thumbnailUrl)) {
-                    CloudinaryMediaHelper.videoPosterUrl(reel.thumbnailUrl)
-                } else {
+    val primaryPoster = remember(reel.videoUrl, reel.thumbnailUrl) {
+        deriveProfileReelPosterUrl(reel.videoUrl)
+            .ifBlank { deriveProfileReelPosterUrl(reel.thumbnailUrl) }
+            .ifBlank {
+                if (reel.thumbnailUrl.isNotBlank() && isImageMediaUrl(reel.thumbnailUrl)) {
                     optimizeProfileImageUrl(reel.thumbnailUrl)
+                } else {
+                    ""
                 }
             }
-            reel.videoUrl.isNotBlank() -> CloudinaryMediaHelper.videoPosterUrl(reel.videoUrl)
-            else -> ""
+    }
+    val fallbackPoster = remember(reel.thumbnailUrl, primaryPoster) {
+        val rawThumb = reel.thumbnailUrl.trim()
+        when {
+            rawThumb.isBlank() -> ""
+            !isImageMediaUrl(rawThumb) -> ""
+            else -> {
+                val normalized = optimizeProfileImageUrl(rawThumb)
+                if (normalized != primaryPoster) normalized else ""
+            }
         }
+    }
+    var activePosterModel by remember(reel.id, primaryPoster, fallbackPoster) {
+        mutableStateOf(primaryPoster.ifBlank { fallbackPoster })
     }
 
     Box(
@@ -631,11 +700,18 @@ fun ProfileReelGridTile(
             .clickable(onClick = onClick)
             .testTag("reel_grid_thumb_${reel.id}")
     ) {
-        if (posterModel.isNotBlank()) {
+        if (activePosterModel.isNotBlank()) {
             AsyncImage(
-                model = posterModel,
+                model = activePosterModel,
                 contentDescription = reel.caption.ifBlank { "Reel thumbnail" },
                 contentScale = ContentScale.Crop,
+                onError = {
+                    if (fallbackPoster.isNotBlank() && activePosterModel != fallbackPoster) {
+                        activePosterModel = fallbackPoster
+                    } else {
+                        activePosterModel = ""
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (reel.caption.isNotBlank()) {
@@ -734,27 +810,26 @@ fun ProfileReelGridTile(
 fun ProfilePostGridTile(
     post: DilKiBaatPost,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isTallAspect: Boolean = false
 ) {
     val resolvedMediaUrl = remember(post.mediaUrl, post.mediaType) {
         val raw = post.mediaUrl?.trim().orEmpty()
         when {
             raw.isBlank() -> ""
             post.mediaType.equals("video", ignoreCase = true) || isVideoMediaUrl(raw) -> {
-                CloudinaryMediaHelper.videoPosterUrl(raw)
+                deriveProfileReelPosterUrl(raw)
             }
             else -> optimizeProfileImageUrl(raw)
         }
     }
     val hasBase64Image = !post.imageBase64.isNullOrBlank()
-    val isVideoPost = post.mediaType.equals("video", ignoreCase = true) ||
-        (!post.mediaUrl.isNullOrBlank() && isVideoMediaUrl(post.mediaUrl)) ||
-        !post.videoBase64.isNullOrBlank()
+    val isVideoPost = isVideoMediaPost(post)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(1f)
+            .aspectRatio(if (isTallAspect) 3f / 4f else 1f)
             .background(
                 Brush.verticalGradient(listOf(Color(0xFF202A35), Color(0xFF101418)))
             )
@@ -1014,7 +1089,7 @@ fun CreatorReelsProfileSection(
     onPostClick: (DilKiBaatPost) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Grid (posts+reels), 1: Reels
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Posts only, 1: Reels/Videos only
 
     val visibleReels = remember(reels, isOwner, isFollowing) {
         reels.filter { isReelVisibleOnProfile(it, isOwner, isFollowing) }
@@ -1024,9 +1099,12 @@ fun CreatorReelsProfileSection(
         mediaPosts.filter { isPostVisibleOnProfile(it, isOwner, isFollowing) }
             .sortedByDescending { it.createdAtMs }
     }
-    val combinedEntries = remember(visiblePosts, visibleReels) {
-        (visiblePosts.map { ProfileGridEntry.PostEntry(it) } +
-            visibleReels.map { ProfileGridEntry.ReelEntry(it) })
+    val nonReelPosts = remember(visiblePosts) {
+        visiblePosts.filterNot { isVideoMediaPost(it) }
+    }
+    val videoReelEntries = remember(visiblePosts, visibleReels) {
+        (visibleReels.map { ProfileGridEntry.ReelEntry(it) } +
+            visiblePosts.filter { isVideoMediaPost(it) }.map { ProfileGridEntry.PostEntry(it) })
             .sortedByDescending { it.createdAtMs }
     }
 
@@ -1083,7 +1161,7 @@ fun CreatorReelsProfileSection(
             ProfileIconTabBar(selectedTab = selectedTab, onSelectTab = { selectedTab = it })
 
             if (selectedTab == 0) {
-                if (combinedEntries.isEmpty()) {
+                if (nonReelPosts.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1091,33 +1169,25 @@ fun CreatorReelsProfileSection(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Abhi koi post ya reel nahi hai.",
+                            text = "Abhi koi post nahi hai.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 } else {
-                    val rows = remember(combinedEntries) { combinedEntries.chunked(3) }
+                    val rows = remember(nonReelPosts) { nonReelPosts.chunked(3) }
                     Column(verticalArrangement = Arrangement.spacedBy(PROFILE_GRID_SPACING)) {
                         rows.forEach { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(PROFILE_GRID_SPACING)
                             ) {
-                                rowItems.forEach { entry ->
-                                    when (entry) {
-                                        is ProfileGridEntry.PostEntry -> ProfilePostGridTile(
-                                            post = entry.post,
-                                            onClick = { onPostClick(entry.post) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        is ProfileGridEntry.ReelEntry -> ProfileReelGridTile(
-                                            reel = entry.reel,
-                                            isTallAspect = false,
-                                            onClick = { onReelClick(entry.reel) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
+                                rowItems.forEach { post ->
+                                    ProfilePostGridTile(
+                                        post = post,
+                                        onClick = { onPostClick(post) },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                                 repeat(3 - rowItems.size) {
                                     Spacer(modifier = Modifier.weight(1f))
@@ -1127,7 +1197,7 @@ fun CreatorReelsProfileSection(
                     }
                 }
             } else {
-                if (visibleReels.isEmpty()) {
+                if (videoReelEntries.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1141,20 +1211,28 @@ fun CreatorReelsProfileSection(
                         )
                     }
                 } else {
-                    val rows = remember(visibleReels) { visibleReels.chunked(3) }
+                    val rows = remember(videoReelEntries) { videoReelEntries.chunked(3) }
                     Column(verticalArrangement = Arrangement.spacedBy(PROFILE_GRID_SPACING)) {
                         rows.forEach { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(PROFILE_GRID_SPACING)
                             ) {
-                                rowItems.forEach { reel ->
-                                    ProfileReelGridTile(
-                                        reel = reel,
-                                        isTallAspect = true,
-                                        onClick = { onReelClick(reel) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                rowItems.forEach { entry ->
+                                    when (entry) {
+                                        is ProfileGridEntry.ReelEntry -> ProfileReelGridTile(
+                                            reel = entry.reel,
+                                            isTallAspect = true,
+                                            onClick = { onReelClick(entry.reel) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        is ProfileGridEntry.PostEntry -> ProfilePostGridTile(
+                                            post = entry.post,
+                                            onClick = { onPostClick(entry.post) },
+                                            isTallAspect = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                                 repeat(3 - rowItems.size) {
                                     Spacer(modifier = Modifier.weight(1f))
@@ -1196,7 +1274,7 @@ fun CreatorProfileScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Grid (posts + reels), 1: Reels
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Posts only, 1: Reels/Videos only
     var selectedPostForViewer by remember { mutableStateOf<DilKiBaatPost?>(null) }
 
     val isFollowing = connectionStatus == ConnectionStatus.ACCEPTED
@@ -1222,9 +1300,12 @@ fun CreatorProfileScreen(
             .filter { isPostVisibleOnProfile(it, isOwner = isSelf, isFollowing = isFollowing) }
             .sortedByDescending { it.createdAtMs }
     }
-    val combinedEntries = remember(visiblePosts, visibleReels) {
-        (visiblePosts.map { ProfileGridEntry.PostEntry(it) } +
-            visibleReels.map { ProfileGridEntry.ReelEntry(it) })
+    val nonReelPosts = remember(visiblePosts) {
+        visiblePosts.filterNot { isVideoMediaPost(it) }
+    }
+    val videoReelEntries = remember(visiblePosts, visibleReels) {
+        (visibleReels.map { ProfileGridEntry.ReelEntry(it) } +
+            visiblePosts.filter { isVideoMediaPost(it) }.map { ProfileGridEntry.PostEntry(it) })
             .sortedByDescending { it.createdAtMs }
     }
     val totalVisiblePostsCount = visiblePosts.size + visibleReels.size
@@ -1371,9 +1452,9 @@ fun CreatorProfileScreen(
                     )
                 }
 
-                // Grid items
+                // Grid items: Tab 0 = Posts only, Tab 1 = Reels/Videos only
                 if (selectedTab == 0) {
-                    if (combinedEntries.isEmpty()) {
+                    if (nonReelPosts.isEmpty()) {
                         item(key = "creator_empty_grid", span = { GridItemSpan(3) }) {
                             Box(
                                 modifier = Modifier
@@ -1391,25 +1472,18 @@ fun CreatorProfileScreen(
                         }
                     } else {
                         items(
-                            items = combinedEntries,
-                            key = { it.key },
-                            contentType = { entry -> if (entry is ProfileGridEntry.ReelEntry) "reel" else "post" }
-                        ) { entry ->
-                            when (entry) {
-                                is ProfileGridEntry.PostEntry -> ProfilePostGridTile(
-                                    post = entry.post,
-                                    onClick = { selectedPostForViewer = entry.post }
-                                )
-                                is ProfileGridEntry.ReelEntry -> ProfileReelGridTile(
-                                    reel = entry.reel,
-                                    isTallAspect = false,
-                                    onClick = { onOpenReelPlayer(entry.reel) }
-                                )
-                            }
+                            items = nonReelPosts,
+                            key = { "creator_post_${it.id}" },
+                            contentType = { "post" }
+                        ) { post ->
+                            ProfilePostGridTile(
+                                post = post,
+                                onClick = { selectedPostForViewer = post }
+                            )
                         }
                     }
                 } else {
-                    if (visibleReels.isEmpty()) {
+                    if (videoReelEntries.isEmpty()) {
                         item(key = "creator_empty_reels", span = { GridItemSpan(3) }) {
                             Box(
                                 modifier = Modifier
@@ -1444,15 +1518,22 @@ fun CreatorProfileScreen(
                         }
                     } else {
                         items(
-                            items = visibleReels,
-                            key = { "reels_tab_${it.id}" },
-                            contentType = { "reel_tall" }
-                        ) { reel ->
-                            ProfileReelGridTile(
-                                reel = reel,
-                                isTallAspect = true,
-                                onClick = { onOpenReelPlayer(reel) }
-                            )
+                            items = videoReelEntries,
+                            key = { "reels_tab_${it.key}" },
+                            contentType = { entry -> if (entry is ProfileGridEntry.ReelEntry) "reel_tall" else "video_post" }
+                        ) { entry ->
+                            when (entry) {
+                                is ProfileGridEntry.ReelEntry -> ProfileReelGridTile(
+                                    reel = entry.reel,
+                                    isTallAspect = true,
+                                    onClick = { onOpenReelPlayer(entry.reel) }
+                                )
+                                is ProfileGridEntry.PostEntry -> ProfilePostGridTile(
+                                    post = entry.post,
+                                    isTallAspect = true,
+                                    onClick = { selectedPostForViewer = entry.post }
+                                )
+                            }
                         }
                     }
                 }
