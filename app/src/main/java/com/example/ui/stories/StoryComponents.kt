@@ -1128,7 +1128,8 @@ fun StoryViewerDialog(
 
                 when (currentStory.storyType) {
                     "PHOTO" -> {
-                        val remoteUrl = currentStory.imageUrl?.takeIf { it.isNotBlank() }
+                        val remoteUrl = currentStory.mediaUrl?.takeIf { it.isNotBlank() }
+                            ?: currentStory.imageUrl?.takeIf { it.isNotBlank() }
                         val bmp = produceState<Bitmap?>(initialValue = null, currentStory.imageBase64) {
                             value = if (!currentStory.imageBase64.isNullOrBlank()) {
                                 withContext(Dispatchers.Default) { decodeBase64Bitmap(currentStory.imageBase64) }

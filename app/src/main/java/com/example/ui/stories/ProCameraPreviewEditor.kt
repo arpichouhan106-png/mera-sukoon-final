@@ -8,9 +8,13 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -44,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -349,6 +354,77 @@ fun ProCameraPreviewEditor(
         }
     }
 
+    var editorRealSyncedLyrics by remember(
+        selectedMusic?.title,
+        selectedMusic?.artist,
+        selectedMusic?.showLyrics
+    ) { mutableStateOf<List<TimedLyricLine>?>(null) }
+
+    LaunchedEffect(selectedMusic?.title, selectedMusic?.artist, selectedMusic?.showLyrics) {
+        val m = selectedMusic
+        if (m != null && m.showLyrics && m.title.isNotBlank()) {
+            val fetched = fetchSyncedLyricsFromLrcLib(
+                title = m.title,
+                artist = m.artist,
+                totalDurationMs = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, m.startMs + m.durationMs)
+            )
+            if (!fetched.isNullOrEmpty()) {
+                editorRealSyncedLyrics = fetched
+            }
+        } else {
+            editorRealSyncedLyrics = null
+        }
+    }
+
+    val editorTimedLyrics = remember(
+        selectedMusic?.title,
+        selectedMusic?.artist,
+        selectedMusic?.startMs,
+        selectedMusic?.durationMs,
+        selectedMusic?.showLyrics,
+        editorRealSyncedLyrics
+    ) {
+        val m = selectedMusic
+        if (m == null || !m.showLyrics) {
+            emptyList()
+        } else {
+            editorRealSyncedLyrics ?: buildTimedLyricLines(
+                title = m.title,
+                artist = m.artist,
+                totalDurationMs = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, m.startMs + m.durationMs)
+            )
+        }
+    }
+
+    var editorMusicPosMs by remember(selectedMusic?.title, selectedMusic?.artist, selectedMusic?.startMs) {
+        mutableLongStateOf(selectedMusic?.startMs ?: 0L)
+    }
+
+    LaunchedEffect(selectedMusic, showMusicSheet, showPublishReelSheet) {
+        val m = selectedMusic
+        if (m != null && m.showLyrics && !showMusicSheet && !showPublishReelSheet) {
+            val baseStart = m.startMs.coerceAtLeast(0L)
+            val span = m.durationMs.coerceIn(3_000L, MAX_FULL_SONG_DURATION_MS)
+            val maxBound = maxOf(MAX_DYNAMIC_LYRICS_DURATION_MS, baseStart + span)
+            val startWall = System.currentTimeMillis()
+            while (true) {
+                val playerPos = musicPlayer.getCurrentPositionMs()
+                val resolved = if (playerPos > 0L) {
+                    (baseStart + (playerPos % span)).coerceIn(0L, maxBound)
+                } else {
+                    val elapsed = (System.currentTimeMillis() - startWall).coerceAtLeast(0L)
+                    (baseStart + (elapsed % span)).coerceIn(0L, maxBound)
+                }
+                editorMusicPosMs = resolved
+                delay(150L)
+            }
+        }
+    }
+
+    val activeEditorLyricIdx = remember(editorTimedLyrics, editorMusicPosMs) {
+        findTimedLyricIndex(editorTimedLyrics, editorMusicPosMs)
+    }
+
     LaunchedEffect(exoPlayer, selectedMusic, muteOriginalAudio) {
         exoPlayer?.volume = if (selectedMusic != null || muteOriginalAudio) 0f else 1f
     }
@@ -531,13 +607,6 @@ fun ProCameraPreviewEditor(
             return
         }
         val apiKey = AiChatHelper().resolveApiKey()
-        if (apiKey.isBlank()) {
-            val msg = "GEMINI_API_KEY configured nahi hai. AI Restyle ke liye API key set karein."
-            aiRestyleError = msg
-            inlinePreviewToast = msg
-            return
-        }
-
         aiRestyleJob?.cancel()
         aiRestyleError = null
         isAiRestyling = true
@@ -548,7 +617,8 @@ fun ProCameraPreviewEditor(
                 style = style,
                 apiKey = apiKey
             )
-            result.onSuccess { transformed ->
+            result.onSuccess { res ->
+                val transformed = res.bitmap
                 aiRestyleCache[style] = transformed
                 restyledPhoto = transformed
                 selectedAiStyle = style
@@ -607,44 +677,43 @@ fun ProCameraPreviewEditor(
                     onShowMessage("Photo export nahi ho saki. Dobara try karein.")
                     return@launch
                 }
-                var uploadedAiImageUrl: String? = null
-                if (isAiGenerated) {
-                    val tempFile = writeStoryBitmapToTempJpeg(context, framedBmp, quality = 88)
-                    if (tempFile != null) {
-                        try {
-                            val uploadRes = CloudinaryPostMediaUploader.uploadMediaFile(
-                                file = tempFile,
-                                isVideo = false,
-                                thumbnailUri = mediaUri,
-                                statusLabel = "Uploading AI Story...",
-                                clearOnSuccess = true
-                            )
-                            uploadRes.onSuccess { secureUrl ->
-                                uploadedAiImageUrl = secureUrl
-                            }.onFailure { err ->
-                                onShowMessage(
-                                    err.localizedMessage?.takeIf { it.isNotBlank() }
-                                        ?.let { "Cloudinary upload fallback: compressed copy share hogi." }
-                                        ?: "Cloudinary upload fallback: compressed copy share hogi."
-                                )
-                            }
-                        } finally {
-                            runCatching { tempFile.delete() }
+                var uploadedImageUrl: String? = null
+                val tempFile = writeStoryBitmapToTempJpeg(context, framedBmp, quality = 88)
+                if (tempFile != null) {
+                    try {
+                        val uploadRes = CloudinaryPostMediaUploader.uploadMediaFile(
+                            file = tempFile,
+                            isVideo = false,
+                            thumbnailUri = mediaUri,
+                            statusLabel = if (isAiGenerated) "Uploading AI Story..." else "Uploading Story...",
+                            clearOnSuccess = true
+                        )
+                        uploadRes.onSuccess { secureUrl ->
+                            uploadedImageUrl = secureUrl
+                        }.onFailure {
+                            onShowMessage("Cloudinary upload fallback: compressed copy share hogi.")
                         }
+                    } finally {
+                        runCatching { tempFile.delete() }
                     }
                 }
                 val b64 = encodeBitmapForStoryBase64(framedBmp).also {
                     runCatching { framedBmp.recycle() }
                 }
-                if (b64 == null && uploadedAiImageUrl.isNullOrBlank()) {
+                if (b64 == null && uploadedImageUrl.isNullOrBlank()) {
                     isBusy = false
                     onShowMessage("Photo export nahi ho saki (< 180 KB compression error). Dobara try karein.")
                     return@launch
                 }
+                val resolvedPhotoLyrics = selectedMusic?.let { m ->
+                    m.lyricsText?.takeIf { it.isNotBlank() } ?: if (m.showLyrics) {
+                        buildSyncedMusicLyricLine(m.title, m.artist, m.startMs, maxOf(m.durationMs, 30_000L))
+                    } else null
+                }
                 StoryPublishRequest(
                     storyType = "PHOTO",
                     imageBase64 = b64,
-                    imageUrl = uploadedAiImageUrl,
+                    imageUrl = uploadedImageUrl,
                     isAiGenerated = isAiGenerated,
                     aiStyleName = if (isAiGenerated) selectedAiStyle.label else null,
                     musicTitle = selectedMusic?.title,
@@ -655,7 +724,7 @@ fun ProCameraPreviewEditor(
                     musicStartMs = selectedMusic?.startMs ?: 0L,
                     musicDurationMs = selectedMusic?.durationMs ?: 0L,
                     musicShowLyrics = selectedMusic?.showLyrics ?: false,
-                    musicLyricsText = selectedMusic?.lyricsText,
+                    musicLyricsText = resolvedPhotoLyrics,
                     musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
                     overlayText = overlayText.takeIf { it.isNotBlank() },
                     overlayTextX = overlayXNorm.toDouble(),
@@ -692,6 +761,11 @@ fun ProCameraPreviewEditor(
                     onShowMessage("Video compress nahi ho saki (max 60s). Chhoti clip try karein.")
                     return@launch
                 }
+                val resolvedVideoLyrics = selectedMusic?.let { m ->
+                    m.lyricsText?.takeIf { it.isNotBlank() } ?: if (m.showLyrics) {
+                        buildSyncedMusicLyricLine(m.title, m.artist, m.startMs, maxOf(m.durationMs, 30_000L))
+                    } else null
+                }
                 StoryPublishRequest(
                     storyType = "VIDEO",
                     videoBase64 = trimmed.inlineBase64,
@@ -705,7 +779,7 @@ fun ProCameraPreviewEditor(
                     musicStartMs = selectedMusic?.startMs ?: 0L,
                     musicDurationMs = selectedMusic?.durationMs ?: 0L,
                     musicShowLyrics = selectedMusic?.showLyrics ?: false,
-                    musicLyricsText = selectedMusic?.lyricsText,
+                    musicLyricsText = resolvedVideoLyrics,
                     musicFontStyle = selectedMusic?.fontStyle ?: "POETIC_ITALIC",
                     overlayText = overlayText.takeIf { it.isNotBlank() },
                     overlayTextX = overlayXNorm.toDouble(),
@@ -1385,6 +1459,81 @@ fun ProCameraPreviewEditor(
 
                 Spacer(modifier = Modifier.width(8.dp))
                 Spacer(modifier = Modifier.width(40.dp))
+            }
+
+            // Live Auto-Scrolling Synced Music Lyrics Overlay on Story Preview
+            val activeMusicForLyrics = selectedMusic
+            if (activeMusicForLyrics != null && activeMusicForLyrics.showLyrics && editorTimedLyrics.isNotEmpty() && !isDrawingMode) {
+                val lyricStyle = MusicLyricFontStyle.fromId(activeMusicForLyrics.fontStyle)
+                val baseStyle = lyricStyle.toTextStyle(18f)
+                val prevLine = editorTimedLyrics.getOrNull(activeEditorLyricIdx - 1)?.text
+                val nextLine = editorTimedLyrics.getOrNull(activeEditorLyricIdx + 1)?.text
+                val lyricsBottomPad = when {
+                    showRestyleTray -> 198.dp
+                    showStickersRow && showCaptionBar -> 148.dp
+                    showStickersRow || showCaptionBar -> 92.dp
+                    else -> 58.dp
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 22.dp, end = 64.dp, bottom = lyricsBottomPad)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .clickable { showMusicSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("story_editor_live_lyrics_overlay")
+                ) {
+                    if (!prevLine.isNullOrBlank()) {
+                        Text(
+                            text = prevLine,
+                            style = baseStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                            color = Color.White.copy(alpha = 0.48f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    AnimatedContent(
+                        targetState = activeEditorLyricIdx,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 2 }) togetherWith
+                                (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 })
+                        },
+                        label = "editorSyncedLyricLine"
+                    ) { lineIdx ->
+                        val lineText = editorTimedLyrics.getOrNull(lineIdx)?.text
+                            ?: activeMusicForLyrics.lyricsText.orEmpty()
+                        Text(
+                            text = lineText,
+                            style = baseStyle.copy(
+                                fontWeight = FontWeight.Bold,
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.88f),
+                                    offset = Offset(0f, 2f),
+                                    blurRadius = 10f
+                                )
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
+                    if (!nextLine.isNullOrBlank()) {
+                        Text(
+                            text = nextLine,
+                            style = baseStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                            color = Color.White.copy(alpha = 0.52f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // Optional Caption Input Overlay above bottom edge of rounded preview

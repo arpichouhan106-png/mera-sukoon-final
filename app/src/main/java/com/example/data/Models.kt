@@ -477,6 +477,7 @@ data class StoryItem(
     val storyType: String = "TEXT", // "PHOTO", "VIDEO", or "TEXT"
     val imageBase64: String? = null,
     val imageUrl: String? = null,
+    val mediaUrl: String? = null,
     val isAiGenerated: Boolean = false,
     val aiStyleName: String? = null,
     val videoBase64: String? = null,

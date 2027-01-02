@@ -1282,7 +1282,7 @@ fun StoryMusicPickerSheet(
                 initialStartMs = matchingPrev?.startMs ?: 0L,
                 initialClipSec = ((matchingPrev?.durationMs ?: 15_000L) / 1000L).toInt()
                     .coerceIn(15, (MAX_FULL_SONG_DURATION_MS / 1000L).toInt()),
-                initialShowLyrics = matchingPrev?.showLyrics ?: false,
+                initialShowLyrics = matchingPrev?.showLyrics ?: true,
                 initialLyricsText = matchingPrev?.lyricsText,
                 initialFontStyle = matchingPrev?.fontStyle ?: "POETIC_ITALIC",
                 onCancel = {

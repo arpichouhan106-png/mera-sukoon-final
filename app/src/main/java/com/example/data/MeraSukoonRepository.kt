@@ -3836,19 +3836,37 @@ class MeraSukoonRepository(
 
         var path = "stories"
         return try {
+            val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                ?.takeIf { it.isNotBlank() }
+                ?: return Result.failure(
+                    IllegalStateException("Story upload ke liye login zaroori hai (auth uid missing at stories/$storyId).")
+                )
             val firestore = requireDb()
             val ref = firestore.collection("stories").document(storyId)
             path = ref.path
-            val currentOwnerUid = auth.currentUser?.uid ?: uid
+            val safeAuthorName = myProfile.publicDisplayName()
+                .trim()
+                .take(30)
+                .ifBlank { "Dost" }
+                .let { if (it.length < 2) "$it." else it }
+            val rawHandle = myProfile.uniqueId.trim()
+            val safeAuthorUniqueId = when {
+                rawHandle.matches(Regex("^#SUK[0-9]{4,6}$")) -> rawHandle
+                rawHandle.matches(Regex("^@[a-z0-9_]{3,24}$")) -> rawHandle
+                else -> "#SUK0000"
+            }
             val cleanAllowedOwners = if (cleanVisibility == "FOLLOWERS") {
                 (cleanAllowed + allowedOwnerUids).filter { it.isNotBlank() }.distinct().take(400)
             } else emptyList()
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
-                "ownerUid" to currentOwnerUid,
-                "authorName" to myProfile.publicDisplayName(),
-                "authorUniqueId" to myProfile.uniqueId.ifBlank { "#SUK0000" },
-                "authorAvatarIndex" to myProfile.avatarIndex,
+                "ownerUid" to authUid,
+                "authorUid" to authUid,
+                "userId" to authUid,
+                "uid" to authUid,
+                "authorName" to safeAuthorName,
+                "authorUniqueId" to safeAuthorUniqueId,
+                "authorAvatarIndex" to myProfile.avatarIndex.coerceIn(0L, 6L),
                 "authorVipUntilMs" to myProfile.vipFrameUntilMs.coerceAtLeast(0L),
                 "authorIsFoundingVip" to myProfile.isFoundingVip,
                 "authorIsSundayVipWinner" to myProfile.isSundayVipWinner,
@@ -3898,6 +3916,7 @@ class MeraSukoonRepository(
                 val cleanImageUrl = imageUrl?.trim()?.take(500)?.takeIf { it.startsWith("https://", ignoreCase = true) }
                 if (cleanImageUrl != null) {
                     payload["imageUrl"] = cleanImageUrl
+                    payload["mediaUrl"] = cleanImageUrl
                 }
                 if (isAiGenerated) {
                     payload["isAiGenerated"] = true
@@ -3923,7 +3942,7 @@ class MeraSukoonRepository(
                 if (musicStartMs > 0L) payload["musicStartMs"] = musicStartMs.coerceIn(0L, 3_600_000L)
                 if (musicDurationMs > 0L) payload["musicDurationMs"] = musicDurationMs.coerceIn(0L, 420_000L)
                 val cleanLyrics = musicLyricsText?.trim()?.take(240)?.takeIf { musicShowLyrics && it.isNotBlank() }
-                payload["musicShowLyrics"] = musicShowLyrics && cleanLyrics != null
+                payload["musicShowLyrics"] = musicShowLyrics
                 if (cleanLyrics != null) payload["musicLyricsText"] = cleanLyrics
                 val cleanMusicFont = musicFontStyle.trim().take(32).ifBlank { "POETIC_ITALIC" }
                 payload["musicFontStyle"] = cleanMusicFont
@@ -3956,7 +3975,8 @@ class MeraSukoonRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            Result.failure(IllegalStateException("Story save failed at $path: $detail", e))
         }
     }
 

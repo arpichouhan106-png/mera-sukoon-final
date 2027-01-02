@@ -647,6 +647,9 @@ service cloud.firestore {
     function isValidStory(data) {
       return data.authorId is string && isOwnerOfProfile(data.authorId) &&
              (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid)) &&
+             (!('authorUid' in data) || (data.authorUid is string && data.authorUid == request.auth.uid)) &&
+             (!('userId' in data) || (data.userId is string && data.userId == request.auth.uid)) &&
+             (!('uid' in data) || (data.uid is string && data.uid == request.auth.uid)) &&
              data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 30 &&
              isValidUniqueId(data.authorUniqueId) &&
              data.authorAvatarIndex is int && data.authorAvatarIndex >= 0 && data.authorAvatarIndex <= 6 &&
@@ -657,26 +660,28 @@ service cloud.firestore {
              data.storyType in ['PHOTO', 'TEXT', 'VIDEO'] &&
              (data.storyType != 'PHOTO' || (
                ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 750000) ||
-               ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 10 && data.imageUrl.size() <= 500)
+               ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 10 && data.imageUrl.size() <= 500) ||
+               ('mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() >= 10 && data.mediaUrl.size() <= 500)
              )) &&
              (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 750000)) &&
              (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 500)) &&
              (!('isAiGenerated' in data) || (data.isAiGenerated is bool)) &&
              (!('aiStyleName' in data) || (data.aiStyleName is string && data.aiStyleName.size() <= 60)) &&
              (data.storyType != 'VIDEO' || (
                ('videoBase64' in data && data.videoBase64 is string && data.videoBase64.size() >= 10 && data.videoBase64.size() <= 760000) ||
-               ('videoChunkCount' in data && data.videoChunkCount is int && data.videoChunkCount >= 1 && data.videoChunkCount <= 30)
+               ('videoChunkCount' in data && data.videoChunkCount is int && data.videoChunkCount >= 1 && data.videoChunkCount <= 40)
              )) &&
              (!('videoBase64' in data) || (data.videoBase64 is string && data.videoBase64.size() <= 760000)) &&
-             (!('videoChunkCount' in data) || (data.videoChunkCount is int && data.videoChunkCount >= 0 && data.videoChunkCount <= 30)) &&
-             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 30000)) &&
+             (!('videoChunkCount' in data) || (data.videoChunkCount is int && data.videoChunkCount >= 0 && data.videoChunkCount <= 40)) &&
+             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 60000)) &&
              (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 100)) &&
              (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 80)) &&
              (!('musicCoverUrl' in data) || (data.musicCoverUrl is string && data.musicCoverUrl.size() <= 500)) &&
              (!('musicUrl' in data) || (data.musicUrl is string && data.musicUrl.size() <= 500)) &&
              (!('musicAudioBase64' in data) || (data.musicAudioBase64 is string && data.musicAudioBase64.size() <= 500000)) &&
              (!('musicStartMs' in data) || (data.musicStartMs is int && data.musicStartMs >= 0 && data.musicStartMs <= 3600000)) &&
-             (!('musicDurationMs' in data) || (data.musicDurationMs is int && data.musicDurationMs >= 0 && data.musicDurationMs <= 30000)) &&
+             (!('musicDurationMs' in data) || (data.musicDurationMs is int && data.musicDurationMs >= 0 && data.musicDurationMs <= 420000)) &&
              (!('musicShowLyrics' in data) || (data.musicShowLyrics is bool)) &&
              (!('musicLyricsText' in data) || (data.musicLyricsText is string && data.musicLyricsText.size() <= 240)) &&
              (!('musicFontStyle' in data) || (data.musicFontStyle is string && data.musicFontStyle.size() <= 32)) &&
@@ -734,7 +739,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'storyType', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'viewerIds', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'authorIsFoundingVip', 'authorIsSundayVipWinner', 'storyType', 'imageBase64', 'imageUrl', 'isAiGenerated', 'aiStyleName', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'mentionedUserIds', 'mentionedUsernames', 'originalAuthorUsername', 'originalAuthorName', 'saveToArchive', 'closeFriendsOnly', 'hiddenFromUserIds', 'allowReplies', 'allowShareToStory', 'allowShareAsMessage', 'replyCount', 'shareCount', 'overlayTextScale', 'overlayTextRotation', 'overlayTextBgBox', 'overlayTextAlign', 'overlayStickersJson', 'drawStrokesJson', 'captureMode', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'ownerUid', 'authorUid', 'userId', 'uid', 'authorName', 'authorUniqueId', 'authorAvatarIndex', 'authorAvatarBase64', 'authorVipUntilMs', 'authorIsFoundingVip', 'authorIsSundayVipWinner', 'storyType', 'imageBase64', 'imageUrl', 'mediaUrl', 'isAiGenerated', 'aiStyleName', 'videoBase64', 'videoChunkCount', 'videoDurationMs', 'musicTitle', 'musicArtist', 'musicCoverUrl', 'musicUrl', 'musicAudioBase64', 'musicStartMs', 'musicDurationMs', 'musicShowLyrics', 'musicLyricsText', 'musicFontStyle', 'overlayText', 'overlayTextColor', 'overlayTextFont', 'overlayTextX', 'overlayTextY', 'caption', 'bgStyleIndex', 'visibility', 'allowedViewerIds', 'allowedOwnerUids', 'viewerIds', 'likes', 'mentionedUserIds', 'mentionedUsernames', 'originalAuthorUsername', 'originalAuthorName', 'saveToArchive', 'closeFriendsOnly', 'hiddenFromUserIds', 'allowReplies', 'allowShareToStory', 'allowShareAsMessage', 'replyCount', 'shareCount', 'overlayTextScale', 'overlayTextRotation', 'overlayTextBgBox', 'overlayTextAlign', 'overlayStickersJson', 'drawStrokesJson', 'captureMode', 'createdAtMs', 'expiresAtMs', 'createdAt']) &&
                        isValidStory(incoming());
 
       allow update: if isSignedIn() &&
