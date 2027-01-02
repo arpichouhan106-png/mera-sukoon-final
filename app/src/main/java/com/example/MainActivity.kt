@@ -393,7 +393,9 @@ fun AppContent(
         LoginScreen(
             infoBanner = loginInfoBanner,
             onFreshLoginOrSignup = {
-                requireLanguageSelection = true
+                if (!themePrefs.hasSelectedLanguage()) {
+                    requireLanguageSelection = true
+                }
             },
             onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
                 loginInfoBanner = null
@@ -476,7 +478,9 @@ fun AppContent(
                         isAddingAnotherAccount = false
                     },
                     onFreshLoginOrSignup = {
-                        requireLanguageSelection = true
+                        if (!themePrefs.hasSelectedLanguage()) {
+                            requireLanguageSelection = true
+                        }
                     },
                     onAuthSuccess = { loggedInUser, preferredProfileId, preferredUsername ->
                         loginInfoBanner = null
@@ -711,8 +715,10 @@ private fun AuthenticatedApp(
         }
         LaunchedEffect(viewModel.isOwner) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !SukoonNotificationHelper.hasNotificationPermission(context)
+                !SukoonNotificationHelper.hasNotificationPermission(context) &&
+                !themePrefs.hasPromptedNotifications()
             ) {
+                themePrefs.markPromptedNotifications()
                 ownerNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 OwnerAlertBackgroundService.startIfOwner(context)
@@ -749,14 +755,14 @@ private fun AuthenticatedApp(
         mutableStateOf(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !SukoonNotificationHelper.hasNotificationPermission(context) &&
-                !themePrefs.hasAskedNotificationPermission()
+                !themePrefs.hasPromptedNotifications()
         )
     }
 
     if (showNotificationRationale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AlertDialog(
             onDismissRequest = {
-                themePrefs.markAskedNotificationPermission()
+                themePrefs.markPromptedNotifications()
                 showNotificationRationale = false
             },
             icon = {
@@ -777,7 +783,7 @@ private fun AuthenticatedApp(
             confirmButton = {
                 Button(
                     onClick = {
-                        themePrefs.markAskedNotificationPermission()
+                        themePrefs.markPromptedNotifications()
                         showNotificationRationale = false
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
@@ -788,7 +794,7 @@ private fun AuthenticatedApp(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        themePrefs.markAskedNotificationPermission()
+                        themePrefs.markPromptedNotifications()
                         showNotificationRationale = false
                     }
                 ) {
@@ -843,7 +849,7 @@ private fun AuthenticatedApp(
     val initialDestination = remember(sessionKey) {
         when {
             viewModel.isOwner -> "host_panel"
-            requireLanguageSelection || !themePrefs.hasCompletedLanguageSelection(activeProfileId) -> "language_selection"
+            !themePrefs.hasCompletedLanguageSelection(activeProfileId) -> "language_selection"
             else -> "home"
         }
     }
@@ -860,7 +866,7 @@ private fun AuthenticatedApp(
                 initialSelectedCode = themePrefs.getPreferredAppLanguage(),
                 onContinue = { selectedLang ->
                     themePrefs.setPreferredAppLanguage(selectedLang.code)
-                    themePrefs.markLanguageSelectionCompleted(activeProfileId)
+                    themePrefs.markLanguageSelectionCompleted(activeProfileId, selectedLang.code)
                     onSelectLanguage(selectedLang.code)
                     viewModel.savePreferredAppLanguage(selectedLang.code)
                     onLanguageSelectionCompleted()
@@ -927,23 +933,44 @@ private fun AuthenticatedApp(
             val unreadCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
             val chatRequestsState by viewModel.chatRequests.collectAsStateWithLifecycle()
             val privateInfoState by viewModel.myPrivateInfo.collectAsStateWithLifecycle()
+            val optAccepted by viewModel.optimisticAcceptedRequests.collectAsStateWithLifecycle()
+            val optRemoved by viewModel.optimisticRemovedRequestIds.collectAsStateWithLifecycle()
+            val pendingFollowBack by viewModel.pendingFollowBackUserIds.collectAsStateWithLifecycle()
+            val followingIds by viewModel.acceptedFollowerIds.collectAsStateWithLifecycle()
             val blockedIds = (privateInfoState as? UiState.Success)?.data?.blockedUserIds.orEmpty()
-            val pendingIncomingRequests = remember(chatRequestsState, blockedIds, viewModel.currentUserId) {
+            val pendingIncomingRequests = remember(chatRequestsState, blockedIds, optAccepted, optRemoved, viewModel.currentUserId) {
                 (chatRequestsState as? UiState.Success)?.data.orEmpty().filter {
                     it.status == "PENDING" &&
                         it.receiverId == viewModel.currentUserId &&
-                        it.requesterId !in blockedIds
+                        it.requesterId !in blockedIds &&
+                        it.id !in optAccepted &&
+                        it.id !in optRemoved
                 }
+            }
+            val recentlyAcceptedRequests = remember(optAccepted, viewModel.currentUserId) {
+                optAccepted.values
+                    .filter { it.receiverId == viewModel.currentUserId }
+                    .toList()
             }
             val ownerEscalations by viewModel.ownerEscalations.collectAsStateWithLifecycle()
             NotificationsScreen(
                 notificationsState = notificationsState,
                 unreadCount = unreadCount,
                 incomingRequests = pendingIncomingRequests,
+                recentlyAcceptedRequests = recentlyAcceptedRequests,
+                pendingFollowBackUserIds = pendingFollowBack,
+                followingUserIds = followingIds,
                 ownerEscalations = if (viewModel.isOwner) ownerEscalations else emptyList(),
                 onFetchUserProfile = { uid, cb -> viewModel.fetchUserProfile(uid, cb) },
                 onAcceptRequest = { req -> viewModel.acceptFollowRequest(req) },
                 onRejectRequest = { req -> viewModel.declineOrCancelRequest(req.id) },
+                onFollowBack = { req ->
+                    viewModel.followBackUser(
+                        targetUserId = req.requesterId,
+                        uniqueId = req.requesterUniqueId,
+                        avatarIndex = req.requesterAvatarIndex
+                    )
+                },
                 onMarkRead = { notifId -> viewModel.markNotificationAsRead(notifId) },
                 onMarkAllRead = { viewModel.markAllNotificationsAsRead() },
                 onMarkEscalationRead = { escId -> viewModel.markOwnerEscalationRead(escId) },
@@ -962,8 +989,11 @@ private fun AuthenticatedApp(
             val myRewardClaims by viewModel.myRewardClaims.collectAsStateWithLifecycle()
             val acceptedChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
             val allRequests = (chatRequestsState as? UiState.Success)?.data.orEmpty()
-            val (followers, following) = remember(acceptedChats, allRequests, viewModel.currentUserId) {
-                buildFollowConnections(viewModel.currentUserId, acceptedChats, allRequests)
+            val optAccepted by viewModel.optimisticAcceptedRequests.collectAsStateWithLifecycle()
+            val optRemoved by viewModel.optimisticRemovedRequestIds.collectAsStateWithLifecycle()
+            val pendingFollowBack by viewModel.pendingFollowBackUserIds.collectAsStateWithLifecycle()
+            val (followers, following) = remember(acceptedChats, allRequests, optAccepted, optRemoved, viewModel.currentUserId) {
+                buildFollowConnections(viewModel.currentUserId, acceptedChats, allRequests, optAccepted, optRemoved)
             }
             val availableFriendsForStory = remember(followers, following) {
                 (followers + following)
@@ -986,6 +1016,7 @@ private fun AuthenticatedApp(
                 isGuestMode = false,
                 followers = followers,
                 following = following,
+                pendingFollowBackUserIds = pendingFollowBack,
                 acceptedChats = acceptedChats,
                 availableFriends = availableFriendsForStory,
                 remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
@@ -1004,6 +1035,13 @@ private fun AuthenticatedApp(
                 },
                 onAcceptFollowerRequest = { item ->
                     item.request?.let { viewModel.acceptFollowRequest(it) }
+                },
+                onFollowBackUser = { item ->
+                    viewModel.followBackUser(
+                        targetUserId = item.userId,
+                        uniqueId = item.uniqueId,
+                        avatarIndex = item.avatarIndex
+                    )
                 },
                 onRemoveConnection = { item ->
                     if (item.isPending) {
@@ -1458,7 +1496,7 @@ private fun AuthenticatedApp(
             ReelUploadScreen(
                 uploadsUsedToday = uploadsUsedToday,
                 onCheckDuplicateHash = { hash -> viewModel.checkDuplicateReelHash(hash) },
-                onPublishReel = { videoUrl, thumbUrl, caption, durationSec, fileHash, hashtags, cat, aud, isAi, copyrightOk, hq, hideCounts, onResult ->
+                onPublishReel = { videoUrl, thumbUrl, caption, durationSec, fileHash, hashtags, cat, aud, isAi, copyrightOk, hq, hideCounts, hideId, onResult ->
                     viewModel.publishReel(
                         videoUrl = videoUrl,
                         thumbnailUrl = thumbUrl,
@@ -1472,6 +1510,7 @@ private fun AuthenticatedApp(
                         copyrightConfirmed = copyrightOk,
                         highQualityUpload = hq,
                         hideLikeShareCounts = hideCounts,
+                        hideId = hideId,
                         onResult = onResult
                     )
                 },
@@ -1522,12 +1561,14 @@ private fun AuthenticatedApp(
                 else viewModel.connectionStateFor(creatorId).first
             }
 
-            val (selfFollowersCount, selfFollowingCount) = remember(privateChatsState, chatRequestsState, viewModel.currentUserId, isSelfProfile) {
+            val optAcceptedSelf by viewModel.optimisticAcceptedRequests.collectAsStateWithLifecycle()
+            val optRemovedSelf by viewModel.optimisticRemovedRequestIds.collectAsStateWithLifecycle()
+            val (selfFollowersCount, selfFollowingCount) = remember(privateChatsState, chatRequestsState, optAcceptedSelf, optRemovedSelf, viewModel.currentUserId, isSelfProfile) {
                 if (isSelfProfile) {
                     val accepted = (privateChatsState as? UiState.Success)?.data.orEmpty()
                     val reqs = (chatRequestsState as? UiState.Success)?.data.orEmpty()
-                    val (f, fl) = buildFollowConnections(viewModel.currentUserId, accepted, reqs)
-                    f.size to fl.size
+                    val (f, fl) = buildFollowConnections(viewModel.currentUserId, accepted, reqs, optAcceptedSelf, optRemovedSelf)
+                    f.count { !it.isPending } to fl.size
                 } else {
                     0 to 0
                 }
@@ -1667,7 +1708,7 @@ private fun AuthenticatedApp(
                 onToggleLike = { reel -> viewModel.toggleReelLike(reel) },
                 onToggleFollowCreator = { reel -> viewModel.toggleFollowCreatorFromReel(reel) },
                 observeComments = { reelId -> viewModel.observeReelComments(reelId) },
-                onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
+                onPostComment = { reelId, text, hideId, onDone -> viewModel.postReelComment(reelId, text, hideId, onDone) },
                 onShareToFriend = { reel, chat, onDone -> viewModel.shareReelToFriend(reel, chat, onDone) },
                 onExternalShare = { reel -> viewModel.incrementReelShareCount(reel.id) },
                 onDeleteReel = { reel -> viewModel.deleteOwnReel(reel) },
@@ -1759,7 +1800,9 @@ private fun AuthenticatedApp(
 private fun buildFollowConnections(
     currentUserId: String,
     acceptedChats: List<PrivateChat>,
-    allRequests: List<ChatRequest>
+    allRequests: List<ChatRequest>,
+    optimisticAccepted: Map<String, ChatRequest> = emptyMap(),
+    optimisticRemovedIds: Set<String> = emptySet()
 ): Pair<List<FollowConnectionItem>, List<FollowConnectionItem>> {
     val acceptedList = acceptedChats.map { chat ->
         val isU1 = chat.user1Id == currentUserId
@@ -1772,8 +1815,24 @@ private fun buildFollowConnections(
             isPending = false
         )
     }
+    val optimisticAcceptedFollowers = optimisticAccepted.values
+        .filter { it.receiverId == currentUserId && it.id !in optimisticRemovedIds }
+        .map { req ->
+            FollowConnectionItem(
+                pairId = req.id,
+                userId = req.requesterId,
+                nickname = req.requesterName,
+                uniqueId = req.requesterUniqueId,
+                avatarIndex = req.requesterAvatarIndex,
+                isPending = false,
+                request = req
+            )
+        }
     val pendingIncoming = allRequests.filter {
-        it.status == "PENDING" && it.receiverId == currentUserId
+        it.status == "PENDING" &&
+            it.receiverId == currentUserId &&
+            it.id !in optimisticAccepted &&
+            it.id !in optimisticRemovedIds
     }.map { req ->
         FollowConnectionItem(
             pairId = req.id,
@@ -1786,7 +1845,9 @@ private fun buildFollowConnections(
         )
     }
     val pendingOutgoing = allRequests.filter {
-        it.status == "PENDING" && it.requesterId == currentUserId
+        it.status == "PENDING" &&
+            it.requesterId == currentUserId &&
+            it.id !in optimisticRemovedIds
     }.map { req ->
         FollowConnectionItem(
             pairId = req.id,
@@ -1798,7 +1859,7 @@ private fun buildFollowConnections(
             request = req
         )
     }
-    val followers = (acceptedList + pendingIncoming).distinctBy { it.userId }
+    val followers = (acceptedList + optimisticAcceptedFollowers + pendingIncoming).distinctBy { it.userId }
     val following = (acceptedList + pendingOutgoing).distinctBy { it.userId }
     return followers to following
 }

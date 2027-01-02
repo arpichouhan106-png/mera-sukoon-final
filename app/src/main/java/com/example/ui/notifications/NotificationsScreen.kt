@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,10 +69,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ChatRequest
+import com.example.data.FriendProfileCache
 import com.example.data.OwnerEscalationNotification
 import com.example.data.UiState
 import com.example.data.UserNotificationItem
 import com.example.data.UserPublicProfile
+import com.example.data.formatFriendUsernameHandle
+import com.example.data.strictUsernameHandle
 import com.example.ui.components.AvatarBadge
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -140,15 +144,20 @@ fun NotificationsScreen(
     notificationsState: UiState<List<UserNotificationItem>>,
     unreadCount: Int,
     incomingRequests: List<ChatRequest> = emptyList(),
+    recentlyAcceptedRequests: List<ChatRequest> = emptyList(),
+    pendingFollowBackUserIds: Set<String> = emptySet(),
+    followingUserIds: Set<String> = emptySet(),
     ownerEscalations: List<OwnerEscalationNotification> = emptyList(),
     onFetchUserProfile: (String, (UserPublicProfile?) -> Unit) -> Unit = { _, _ -> },
     onAcceptRequest: (ChatRequest) -> Unit = {},
     onRejectRequest: (ChatRequest) -> Unit = {},
+    onFollowBack: (ChatRequest) -> Unit = {},
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
     onMarkEscalationRead: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf(NotificationFilter.REQUESTS) }
     val resolvedProfiles = remember { mutableStateMapOf<String, UserPublicProfile?>() }
 
@@ -159,18 +168,23 @@ fun NotificationsScreen(
                 it.type == "CHAT_REQUEST"
         }
 
-    LaunchedEffect(incomingRequests, rawNotifications) {
+    LaunchedEffect(incomingRequests, recentlyAcceptedRequests, rawNotifications) {
         val uids = (
             incomingRequests.map { it.requesterId } +
+                recentlyAcceptedRequests.map { it.requesterId } +
                 rawNotifications.map { it.senderUid }
             )
             .filter { it.isNotBlank() }
             .distinct()
         uids.forEach { uid ->
             if (!resolvedProfiles.containsKey(uid)) {
-                resolvedProfiles[uid] = null
+                val cached = FriendProfileCache.get(context, uid)
+                resolvedProfiles[uid] = cached?.toUserPublicProfile()
                 onFetchUserProfile(uid) { profile ->
-                    resolvedProfiles[uid] = profile
+                    if (profile != null) {
+                        FriendProfileCache.putFromProfile(context, uid, profile)
+                        resolvedProfiles[uid] = profile
+                    }
                 }
             }
         }
@@ -290,6 +304,11 @@ fun NotificationsScreen(
                     } else {
                         emptyList()
                     }
+                    val visibleAcceptedRequests = if (selectedFilter == NotificationFilter.REQUESTS) {
+                        recentlyAcceptedRequests
+                    } else {
+                        emptyList()
+                    }
 
                     val filteredNotifs = remember(rawNotifications, selectedFilter) {
                         when (selectedFilter) {
@@ -302,7 +321,7 @@ fun NotificationsScreen(
                         }
                     }
 
-                    if (visibleRequests.isEmpty() && filteredNotifs.isEmpty()) {
+                    if (visibleRequests.isEmpty() && visibleAcceptedRequests.isEmpty() && filteredNotifs.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -349,7 +368,7 @@ fun NotificationsScreen(
                             if (visibleRequests.isNotEmpty()) {
                                 item(key = "header_pending_requests", contentType = "section_header") {
                                     Text(
-                                        text = "Follow / Chat Requests (${visibleRequests.size})",
+                                        text = "Follow Requests (${visibleRequests.size})",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
@@ -361,11 +380,18 @@ fun NotificationsScreen(
                                     key = { "req_${it.id}" },
                                     contentType = { "follow_request" }
                                 ) { req ->
+                                    val cachedPreview = remember(context, req.requesterId) {
+                                        FriendProfileCache.get(context, req.requesterId)
+                                    }
                                     val senderProfile = resolvedProfiles[req.requesterId]
-                                    val displayName = senderProfile?.publicDisplayName()
-                                        ?.takeIf { it.isNotBlank() } ?: req.requesterName.ifBlank { "Dost" }
-                                    val displayHandle = senderProfile?.uniqueId?.ifBlank { req.requesterUniqueId }
-                                        ?: req.requesterUniqueId
+                                    val strictHandle = remember(senderProfile, cachedPreview, req.requesterUniqueId) {
+                                        senderProfile?.strictUsernameHandle()?.takeIf { it.isNotBlank() }
+                                            ?: formatFriendUsernameHandle(cachedPreview?.username).takeIf { it.isNotBlank() }
+                                            ?: formatFriendUsernameHandle(req.requesterUniqueId).takeIf { it.isNotBlank() }
+                                            ?: "@user"
+                                    }
+                                    val avatarBase64 = senderProfile?.avatarBase64?.takeIf { it.isNotBlank() }
+                                        ?: cachedPreview?.avatarBase64?.takeIf { it.isNotBlank() }
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
@@ -374,75 +400,149 @@ fun NotificationsScreen(
                                             .fillMaxWidth()
                                             .testTag("notif_request_card_${req.id}")
                                     ) {
-                                        Column(modifier = Modifier.padding(14.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                AvatarBadge(
-                                                    avatarIndex = senderProfile?.avatarIndex ?: req.requesterAvatarIndex,
-                                                    avatarBase64 = senderProfile?.avatarBase64,
-                                                    size = 46.dp,
-                                                    showOnlineDot = senderProfile?.showOnlineStatus == true,
-                                                    isOnline = senderProfile?.effectiveIsOnline() == true,
-                                                    isVip = senderProfile?.hasActiveVipFrame() == true
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AvatarBadge(
+                                                avatarIndex = senderProfile?.avatarIndex ?: cachedPreview?.avatarIndex ?: req.requesterAvatarIndex,
+                                                avatarBase64 = avatarBase64,
+                                                size = 44.dp,
+                                                showOnlineDot = senderProfile?.showOnlineStatus == true,
+                                                isOnline = senderProfile?.effectiveIsOnline() == true,
+                                                isVip = senderProfile?.hasActiveVipFrame() == true
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = strictHandle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = displayName,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = "${displayHandle.ifBlank { "@saathi" }} • Aapke saath judna chahte hain",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
+                                                Text(
+                                                    text = "Follow request",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            Spacer(modifier = Modifier.height(10.dp))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Button(
+                                                onClick = { onAcceptRequest(req) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF0E7C61),
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("notif_accept_req_${req.id}")
                                             ) {
+                                                Text("Accept", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                            }
+                                            TextButton(
+                                                onClick = { onRejectRequest(req) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("notif_reject_req_${req.id}")
+                                            ) {
+                                                Text(
+                                                    "Remove",
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (visibleAcceptedRequests.isNotEmpty()) {
+                                items(
+                                    items = visibleAcceptedRequests,
+                                    key = { "accepted_req_${it.id}" },
+                                    contentType = { "accepted_follow_request" }
+                                ) { req ->
+                                    val cachedPreview = remember(context, req.requesterId) {
+                                        FriendProfileCache.get(context, req.requesterId)
+                                    }
+                                    val senderProfile = resolvedProfiles[req.requesterId]
+                                    val strictHandle = remember(senderProfile, cachedPreview, req.requesterUniqueId) {
+                                        senderProfile?.strictUsernameHandle()?.takeIf { it.isNotBlank() }
+                                            ?: formatFriendUsernameHandle(cachedPreview?.username).takeIf { it.isNotBlank() }
+                                            ?: formatFriendUsernameHandle(req.requesterUniqueId).takeIf { it.isNotBlank() }
+                                            ?: "@user"
+                                    }
+                                    val avatarBase64 = senderProfile?.avatarBase64?.takeIf { it.isNotBlank() }
+                                        ?: cachedPreview?.avatarBase64?.takeIf { it.isNotBlank() }
+                                    val needsFollowBack = req.requesterId in pendingFollowBackUserIds
+                                    val isFollowing = !needsFollowBack && req.requesterId in followingUserIds
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("notif_accepted_req_card_${req.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AvatarBadge(
+                                                avatarIndex = senderProfile?.avatarIndex ?: cachedPreview?.avatarIndex ?: req.requesterAvatarIndex,
+                                                avatarBase64 = avatarBase64,
+                                                size = 44.dp,
+                                                isVip = senderProfile?.hasActiveVipFrame() == true
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = strictHandle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Accepted • Follower",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFF0E7C61),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            if (needsFollowBack) {
                                                 Button(
-                                                    onClick = { onAcceptRequest(req) },
+                                                    onClick = { onFollowBack(req) },
                                                     shape = RoundedCornerShape(12.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = Color(0xFF0E7C61),
-                                                        contentColor = Color.White
-                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                                     modifier = Modifier
-                                                        .weight(1f)
                                                         .heightIn(min = 48.dp)
-                                                        .testTag("notif_accept_req_${req.id}")
+                                                        .testTag("notif_follow_back_${req.id}")
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text("✓ Accept", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                    Text("Follow Back", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                                                 }
-                                                OutlinedButton(
-                                                    onClick = { onRejectRequest(req) },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("notif_reject_req_${req.id}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text("✕ Reject", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                                }
+                                            } else if (isFollowing) {
+                                                Text(
+                                                    text = "Following",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -535,7 +635,7 @@ fun NotificationsScreen(
                                             Spacer(modifier = Modifier.height(3.dp))
                                             Text(
                                                 text = item.body.ifBlank {
-                                                    senderProfile?.publicDisplayName() ?: item.senderName
+                                                    senderProfile?.strictUsernameHandle()?.takeIf { it.isNotBlank() } ?: "@user"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

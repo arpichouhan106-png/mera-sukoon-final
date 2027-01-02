@@ -252,8 +252,12 @@ suspend fun completeNewAccountRegistration(
     password: String,
     confirmPassword: String,
     avatarBase64: String? = null,
+    isAdultConfirmed: Boolean = false,
     targetAuth: FirebaseAuth = FirebaseAuth.getInstance()
 ): Result<PasswordLoginResult> {
+    if (!isAdultConfirmed) {
+        return Result.failure(IllegalArgumentException("Ye app sirf 18+ users ke liye hai"))
+    }
     val trimmedName = fullName.trim()
     if (trimmedName.length < 2 || trimmedName.length > 30) {
         return Result.failure(IllegalArgumentException("Full Name must be between 2 and 30 characters."))
@@ -373,6 +377,7 @@ suspend fun completeNewAccountRegistration(
                     "extraMessagesUnlocked" to false,
                     "dailyAiCount" to 0L,
                     "dailyAiDate" to todayStr,
+                    "isAdultConfirmed" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

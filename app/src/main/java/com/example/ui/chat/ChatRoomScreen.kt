@@ -537,7 +537,7 @@ fun ChatRoomScreen(
         )
     }
 
-    if (showProCamera) {
+    if (showProCamera && com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
         val acceptedChats = remember(privateChatsState, blockedIds, viewModel.currentUserId) {
             (privateChatsState as? UiState.Success)?.data.orEmpty().filter { chat ->
                 val otherId = if (chat.user1Id == viewModel.currentUserId) chat.user2Id else chat.user1Id
@@ -840,7 +840,7 @@ fun ChatRoomScreen(
                         showMagicVoicePicker = false
                     },
                     onShowMessage = { msg -> viewModel.showStatusBanner(msg) },
-                    onOpenCamera = if (!viewModel.isGuestMode) {
+                    onOpenCamera = if (!viewModel.isGuestMode && com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA && com.example.data.AppFeatureFlags.ENABLE_CHAT_CAMERA_AND_GALLERY) {
                         { showProCamera = true }
                     } else null
                 )

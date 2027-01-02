@@ -397,7 +397,8 @@ class ReelsRepository(
         isAiGenerated: Boolean,
         copyrightConfirmed: Boolean,
         highQualityUpload: Boolean = false,
-        hideLikeShareCounts: Boolean = false
+        hideLikeShareCounts: Boolean = false,
+        hideId: Boolean = true
     ): Result<String> {
         if (isGuestMode || db == null) {
             return Result.failure(IllegalStateException("Reels upload karne ke liye Google account se sign in karein."))
@@ -445,9 +446,10 @@ class ReelsRepository(
         val nowMs = System.currentTimeMillis()
         val payload = hashMapOf<String, Any>(
             "creatorId" to uid,
-            "creatorName" to creatorProfile.publicDisplayName(),
-            "creatorUniqueId" to creatorProfile.uniqueId.ifBlank { "@user" },
-            "creatorAvatarIndex" to creatorProfile.avatarIndex,
+            "creatorName" to if (hideId) "Ajnabi Sathi" else creatorProfile.publicDisplayName(),
+            "creatorUniqueId" to if (hideId) "@ajnabisathi" else creatorProfile.uniqueId.ifBlank { "@user" },
+            "creatorAvatarIndex" to if (hideId) 0L else creatorProfile.avatarIndex,
+            "hideId" to hideId,
             "videoUrl" to cleanVideoUrl,
             "thumbnailUrl" to cleanThumbUrl,
             "caption" to cleanCaption,
@@ -470,7 +472,7 @@ class ReelsRepository(
             "createdAtMs" to nowMs,
             "createdAt" to FieldValue.serverTimestamp()
         )
-        val safeAvatar = creatorProfile.avatarBase64?.takeIf { it.isNotBlank() && it.length <= 240_000 }
+        val safeAvatar = if (hideId) null else creatorProfile.avatarBase64?.takeIf { it.isNotBlank() && it.length <= 240_000 }
         if (safeAvatar != null) {
             payload["creatorAvatarBase64"] = safeAvatar
         }
@@ -534,6 +536,7 @@ class ReelsRepository(
     suspend fun addReelComment(
         reelId: String,
         rawText: String,
+        hideId: Boolean = true,
         commenterProfile: UserPublicProfile
     ): Result<Unit> {
         val cleanText = rawText.trim().take(400)
@@ -553,10 +556,11 @@ class ReelsRepository(
                 id = commentId,
                 reelId = reelId,
                 userId = currentUserId,
-                userName = commenterProfile.publicDisplayName(),
-                userUniqueId = commenterProfile.uniqueId,
-                userAvatarIndex = commenterProfile.avatarIndex,
-                userAvatarBase64 = commenterProfile.avatarBase64,
+                userName = if (hideId) "Ajnabi Sathi" else commenterProfile.publicDisplayName(),
+                userUniqueId = if (hideId) "@ajnabisathi" else commenterProfile.uniqueId,
+                userAvatarIndex = if (hideId) 0L else commenterProfile.avatarIndex,
+                userAvatarBase64 = if (hideId) null else commenterProfile.avatarBase64,
+                hideId = hideId,
                 text = cleanText,
                 createdAtMs = nowMs,
                 createdAt = Timestamp.now()
@@ -573,14 +577,15 @@ class ReelsRepository(
             val payload = hashMapOf<String, Any>(
                 "reelId" to reelId,
                 "userId" to currentUserId,
-                "userName" to commenterProfile.publicDisplayName(),
-                "userUniqueId" to commenterProfile.uniqueId.ifBlank { "@user" },
-                "userAvatarIndex" to commenterProfile.avatarIndex,
+                "userName" to if (hideId) "Ajnabi Sathi" else commenterProfile.publicDisplayName(),
+                "userUniqueId" to if (hideId) "@ajnabisathi" else commenterProfile.uniqueId.ifBlank { "@user" },
+                "userAvatarIndex" to if (hideId) 0L else commenterProfile.avatarIndex,
+                "hideId" to hideId,
                 "text" to cleanText,
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            val safeAvatar = commenterProfile.avatarBase64?.takeIf { it.isNotBlank() && it.length <= 160_000 }
+            val safeAvatar = if (hideId) null else commenterProfile.avatarBase64?.takeIf { it.isNotBlank() && it.length <= 160_000 }
             if (safeAvatar != null) {
                 payload["userAvatarBase64"] = safeAvatar
             }

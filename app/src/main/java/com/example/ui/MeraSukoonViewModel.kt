@@ -54,6 +54,7 @@ import com.example.data.ANONYMOUS_SESSION_HANDLE
 import com.example.data.ANONYMOUS_USER_SESSION_NAME
 import com.example.data.effectivePostLikeGoal
 import com.example.data.formatAudioDuration
+import com.example.data.formatFriendUsernameHandle
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -214,6 +215,15 @@ class MeraSukoonViewModel(
     private val _optimisticRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
     private val _optimisticPrivateMessages = MutableStateFlow<Map<String, List<PrivateMessage>>>(emptyMap())
     private val _optimisticHostMessages = MutableStateFlow<List<HostChatMessage>>(emptyList())
+
+    private val _optimisticAcceptedRequests = MutableStateFlow<Map<String, ChatRequest>>(emptyMap())
+    val optimisticAcceptedRequests: StateFlow<Map<String, ChatRequest>> = _optimisticAcceptedRequests.asStateFlow()
+
+    private val _optimisticRemovedRequestIds = MutableStateFlow<Set<String>>(emptySet())
+    val optimisticRemovedRequestIds: StateFlow<Set<String>> = _optimisticRemovedRequestIds.asStateFlow()
+
+    private val _pendingFollowBackUserIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingFollowBackUserIds: StateFlow<Set<String>> = _pendingFollowBackUserIds.asStateFlow()
 
     private val _activeRoomId = MutableStateFlow<String?>(null)
     private val _activePrivateChatId = MutableStateFlow<String?>(null)
@@ -572,11 +582,18 @@ class MeraSukoonViewModel(
     val acceptedFollowerIds: StateFlow<Set<String>> = combine(
         chatRequests,
         privateChats,
-        _unfollowedPairIds
-    ) { reqState, chatState, unfollowed ->
+        _unfollowedPairIds,
+        _optimisticAcceptedRequests
+    ) { reqState, chatState, unfollowed, optAccepted ->
         val ids = mutableSetOf<String>()
         (reqState as? UiState.Success)?.data.orEmpty().forEach { req ->
             if (req.status == "ACCEPTED" && req.id !in unfollowed) {
+                val otherId = if (req.requesterId == currentUserId) req.receiverId else req.requesterId
+                if (otherId.isNotBlank() && otherId != currentUserId) ids.add(otherId)
+            }
+        }
+        optAccepted.values.forEach { req ->
+            if (req.id !in unfollowed) {
                 val otherId = if (req.requesterId == currentUserId) req.receiverId else req.requesterId
                 if (otherId.isNotBlank() && otherId != currentUserId) ids.add(otherId)
             }
@@ -683,6 +700,7 @@ class MeraSukoonViewModel(
             (state as? UiState.Success)?.data
                 ?.filter { it.authorId == currentUserId && it.isMediaPost() && it.isLive() }
                 ?.sortedByDescending { it.createdAtMs }
+                ?.take(com.example.data.AppFeatureFlags.MAX_PERSONAL_PROFILE_POSTS)
                 .orEmpty()
         }
         .flowOn(Dispatchers.Default)
@@ -763,13 +781,17 @@ class MeraSukoonViewModel(
     val unreadNotificationCount: StateFlow<Int> = combine(
         notificationsList,
         chatRequests,
-        myPrivateInfo
-    ) { notifsState, chatReqsState, privState ->
+        myPrivateInfo,
+        _optimisticAcceptedRequests,
+        _optimisticRemovedRequestIds
+    ) { notifsState, chatReqsState, privState, optAccepted, optRemoved ->
         val blockedIds = (privState as? UiState.Success)?.data?.blockedUserIds.orEmpty().toSet()
         val pendingRequests = (chatReqsState as? UiState.Success)?.data.orEmpty().filter {
             it.status == "PENDING" &&
                 it.receiverId == currentUserId &&
-                it.requesterId !in blockedIds
+                it.requesterId !in blockedIds &&
+                it.id !in optAccepted &&
+                it.id !in optRemoved
         }
         val pendingRequesterIds = pendingRequests.map { it.requesterId }.toSet()
         val notifs = (notifsState as? UiState.Success)?.data.orEmpty()
@@ -2025,26 +2047,76 @@ class MeraSukoonViewModel(
 
     fun acceptFollowRequest(request: ChatRequest, onChatReady: (String) -> Unit = {}) {
         val pairId = request.id.ifBlank { repository.pairIdFor(request.requesterId, request.receiverId) }
+        val wasAlreadyFollowing = request.requesterId in acceptedFollowerIds.value ||
+            request.requesterId in pendingFollowUserIds.value
+        val acceptedCopy = request.copy(id = pairId, status = "ACCEPTED")
+        // Apply instantly in local state so follower count increments and pending entry clears on frame 0
+        _optimisticAcceptedRequests.value = _optimisticAcceptedRequests.value + (pairId to acceptedCopy)
+        _optimisticRemovedRequestIds.value = _optimisticRemovedRequestIds.value - pairId
+        _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+        _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - pairId
+        if (!wasAlreadyFollowing && request.requesterId.isNotBlank() && request.requesterId != currentUserId) {
+            _pendingFollowBackUserIds.value = _pendingFollowBackUserIds.value + request.requesterId
+        }
         viewModelScope.launch {
             repository.acceptChatRequest(request)
                 .onSuccess { chatId ->
                     _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
                     _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - chatId
                     themePrefs?.clearPairUnfollowed(currentUserId, pairId)
-                    _statusBannerMessage.value = "${request.requesterName} ki request accept ho gayi! Ab aap chat kar sakte hain."
+                    val safeHandle = formatFriendUsernameHandle(request.requesterUniqueId).ifBlank { "@user" }
+                    _statusBannerMessage.value = "$safeHandle ab aapke followers mein aa gaye hain."
                     onChatReady(chatId)
                 }
                 .onFailure { err ->
+                    _optimisticAcceptedRequests.value = _optimisticAcceptedRequests.value - pairId
+                    if (!wasAlreadyFollowing && request.requesterId.isNotBlank()) {
+                        _pendingFollowBackUserIds.value = _pendingFollowBackUserIds.value - request.requesterId
+                    }
                     _statusBannerMessage.value = err.localizedMessage ?: "Request accept nahi ho saki."
                 }
         }
     }
 
+    fun followBackUser(
+        targetUserId: String,
+        uniqueId: String = "",
+        avatarIndex: Long = 0L
+    ) {
+        if (targetUserId.isBlank() || targetUserId == currentUserId) return
+        val handle = formatFriendUsernameHandle(uniqueId).ifBlank { "@user" }
+        _pendingFollowBackUserIds.value = _pendingFollowBackUserIds.value - targetUserId
+        val pairId = repository.pairIdFor(currentUserId, targetUserId)
+        _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+        themePrefs?.clearPairUnfollowed(currentUserId, pairId)
+        val targetProfile = UserPublicProfile(
+            id = targetUserId,
+            userId = targetUserId,
+            username = handle.removePrefix("@"),
+            uniqueId = handle,
+            avatarIndex = avatarIndex
+        )
+        viewModelScope.launch {
+            repository.sendChatRequest(effectiveProfile(), targetProfile)
+                .onSuccess {
+                    _statusBannerMessage.value = "Aapne $handle ko follow back kiya."
+                }
+                .onFailure { err ->
+                    _pendingFollowBackUserIds.value = _pendingFollowBackUserIds.value + targetUserId
+                    _statusBannerMessage.value = err.localizedMessage ?: "Follow back nahi ho saka."
+                }
+        }
+    }
+
     fun declineOrCancelRequest(pairId: String) {
+        _optimisticRemovedRequestIds.value = _optimisticRemovedRequestIds.value + pairId
         viewModelScope.launch {
             repository.declineOrCancelChatRequest(pairId)
                 .onSuccess { _statusBannerMessage.value = "Request hata di gayi." }
-                .onFailure { err -> _statusBannerMessage.value = err.localizedMessage ?: "Action failed." }
+                .onFailure { err ->
+                    _optimisticRemovedRequestIds.value = _optimisticRemovedRequestIds.value - pairId
+                    _statusBannerMessage.value = err.localizedMessage ?: "Action failed."
+                }
         }
     }
 
@@ -2138,31 +2210,47 @@ class MeraSukoonViewModel(
         friendProfile: UserPublicProfile,
         onChatReady: (String) -> Unit
     ) {
-        val (status, req) = connectionStateFor(friendProfile.userId)
+        if (isGuestMode) {
+            _statusBannerMessage.value = "Message bhejne ke liye Google account se sign in karein."
+            return
+        }
+        val (status, _) = connectionStateFor(friendProfile.userId)
         val pairId = repository.pairIdFor(currentUserId, friendProfile.userId)
-        if (status == ConnectionStatus.ACCEPTED) {
-            val myProfile = effectiveProfile()
-            viewModelScope.launch {
-                repository.createOrGetPrivateChat(myProfile, friendProfile)
-                    .onSuccess { chatId ->
-                        _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - chatId
-                        _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
-                        themePrefs?.clearPairUnfollowed(currentUserId, pairId)
-                        onChatReady(chatId)
-                    }
-                    .onFailure { err ->
-                        _statusBannerMessage.value = err.localizedMessage ?: "Could not open chat."
-                    }
-            }
-        } else if (status == ConnectionStatus.PENDING_RECEIVED && req != null) {
-            acceptFollowRequest(req, onChatReady)
-        } else {
-            sendFollowRequest(friendProfile) { resultStatus ->
-                if (resultStatus == "ACCEPTED") {
-                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - pairId
-                    onChatReady(pairId)
+        val myProfile = effectiveProfile()
+        val initialConsent = if (status == ConnectionStatus.ACCEPTED) "interested" else "pending"
+        viewModelScope.launch {
+            repository.createOrGetPrivateChat(
+                myProfile = myProfile,
+                friendProfile = friendProfile,
+                initialConsentStatus = initialConsent,
+                initiatorUid = currentUserId
+            )
+                .onSuccess { chatId ->
+                    _deletedPrivateChatIds.value = _deletedPrivateChatIds.value - chatId
+                    _unfollowedPairIds.value = _unfollowedPairIds.value - pairId
+                    themePrefs?.clearPairUnfollowed(currentUserId, pairId)
+                    onChatReady(chatId)
                 }
-            }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Could not open chat."
+                }
+        }
+    }
+
+    fun respondToChatConsent(chatId: String, consentStatus: String) {
+        if (chatId.isBlank() || isGuestMode) return
+        viewModelScope.launch {
+            repository.updateChatConsentStatus(chatId, consentStatus)
+                .onSuccess {
+                    _statusBannerMessage.value = if (consentStatus == "interested") {
+                        "Chat active ho gayi!"
+                    } else {
+                        "Is chat mein aage message band hain"
+                    }
+                }
+                .onFailure { err ->
+                    _statusBannerMessage.value = err.localizedMessage ?: "Update fail ho gaya."
+                }
         }
     }
 
@@ -2199,6 +2287,14 @@ class MeraSukoonViewModel(
         }
         if (ProfanityFilter.containsProfanity(trimmed)) {
             _statusBannerMessage.value = "Kripya shisht bhasha ka upyog karein. Abusive words blocked hain."
+            return
+        }
+        val activeChat = (privateChats.value as? UiState.Success)?.data?.firstOrNull { it.id == chatId }
+        if (activeChat?.consentStatus == "not_interested" &&
+            activeChat.initiatorUid.isNotBlank() &&
+            activeChat.initiatorUid == currentUserId
+        ) {
+            _statusBannerMessage.value = "Is chat mein aage message band hain"
             return
         }
         val cleanReplyText = replyToText.trim().take(300)
@@ -3685,7 +3781,13 @@ class MeraSukoonViewModel(
         onResult: (Result<String>) -> Unit = {}
     ) {
         val myProfile = effectiveProfile()
-        val privateFlag = isPrivateAccount.value
+        if (myMediaPosts.value.size >= com.example.data.AppFeatureFlags.MAX_PERSONAL_PROFILE_POSTS) {
+            val limitErr = IllegalStateException("Max ${com.example.data.AppFeatureFlags.MAX_PERSONAL_PROFILE_POSTS} personal profile posts allowed. Naya post daalne ke liye purana delete karein.")
+            _statusBannerMessage.value = limitErr.message
+            onResult(Result.failure(limitErr))
+            return
+        }
+        val privateFlag = true
         viewModelScope.launch {
             val res = repository.createMediaPost(
                 myProfile = myProfile,
@@ -3711,11 +3813,7 @@ class MeraSukoonViewModel(
                 musicFontStyle = musicFontStyle
             )
             res.onSuccess {
-                _statusBannerMessage.value = if (privateFlag) {
-                    "🔒 Private post Dil Ki Baat feed mein share ho gayi!"
-                } else {
-                    "🌐 Public post Dil Ki Baat feed mein share ho gayi!"
-                }
+                _statusBannerMessage.value = "🔒 Private post aapke Profile par save ho gayi!"
             }.onFailure { err ->
                 val rawMsg = err.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: err.message?.takeIf { it.isNotBlank() }
@@ -4325,6 +4423,7 @@ class MeraSukoonViewModel(
         copyrightConfirmed: Boolean,
         highQualityUpload: Boolean = false,
         hideLikeShareCounts: Boolean = false,
+        hideId: Boolean = true,
         onResult: (Result<String>) -> Unit
     ) {
         viewModelScope.launch {
@@ -4341,7 +4440,8 @@ class MeraSukoonViewModel(
                 isAiGenerated = isAiGenerated,
                 copyrightConfirmed = copyrightConfirmed,
                 highQualityUpload = highQualityUpload,
-                hideLikeShareCounts = hideLikeShareCounts
+                hideLikeShareCounts = hideLikeShareCounts,
+                hideId = hideId
             )
             result.onSuccess {
                 refreshMyReelUploadsQuota()
@@ -4374,14 +4474,14 @@ class MeraSukoonViewModel(
         }
     }
 
-    fun postReelComment(reelId: String, text: String, onDone: (Boolean) -> Unit = {}) {
+    fun postReelComment(reelId: String, text: String, hideId: Boolean = true, onDone: (Boolean) -> Unit = {}) {
         if (isGuestMode) {
             _statusBannerMessage.value = "Comment karne ke liye Google account se sign in karein."
             onDone(false)
             return
         }
         viewModelScope.launch {
-            reelsRepository.addReelComment(reelId, text, currentUserReelProfile())
+            reelsRepository.addReelComment(reelId, text, hideId, currentUserReelProfile())
                 .onSuccess { onDone(true) }
                 .onFailure { err ->
                     _statusBannerMessage.value = err.localizedMessage ?: "Comment post nahi ho saka."

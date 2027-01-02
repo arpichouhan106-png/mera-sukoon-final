@@ -263,7 +263,7 @@ fun AdminControlScreen(
                 onOpenAdminReview = { previewReel = null },
                 onToggleLike = { viewModel.toggleReelLike(it) },
                 observeComments = { viewModel.observeReelComments(it) },
-                onPostComment = { rId, txt, done -> viewModel.postReelComment(rId, txt, done) },
+                onPostComment = { rId, txt, hideId, done -> viewModel.postReelComment(rId, txt, hideId, done) },
                 onSubmitReport = { rId, reason, note -> viewModel.reportReel(rId, reason, note) },
                 modifier = Modifier.fillMaxSize().safeDrawingPadding()
             )
@@ -275,7 +275,7 @@ fun AdminControlScreen(
             onDismissRequest = { reelToDelete = null },
             title = { Text("Delete Reel Permanently?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Creator: ${targetReel.creatorName.ifBlank { "User" }}\nYeh reel aur iski reports permanently delete ho jayengi.")
+                Text("Creator: ${if (targetReel.hideId) "Ajnabi Sathi" else targetReel.creatorName.ifBlank { "User" }}\nYeh reel aur iski reports permanently delete ho jayengi.")
             },
             confirmButton = {
                 Button(

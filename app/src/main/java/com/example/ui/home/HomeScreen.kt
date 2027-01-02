@@ -126,7 +126,11 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            if (!com.example.notifications.SukoonNotificationHelper.hasNotificationPermission(context)) {
+            val prefs = com.example.data.ThemePreferences(context)
+            if (!com.example.notifications.SukoonNotificationHelper.hasNotificationPermission(context) &&
+                !prefs.hasPromptedNotifications()
+            ) {
+                prefs.markPromptedNotifications()
                 notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         }
@@ -245,8 +249,10 @@ fun HomeScreen(
 
     LaunchedEffect(incomingSharedMedia) {
         if (incomingSharedMedia != null) {
-            pendingIncomingMedia = incomingSharedMedia
-            showProCamera = true
+            if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                pendingIncomingMedia = incomingSharedMedia
+                showProCamera = true
+            }
             onConsumeIncomingSharedMedia()
         }
     }
@@ -371,7 +377,7 @@ fun HomeScreen(
             .distinctBy { it.first }
     }
 
-    if (showProCamera) {
+    if (showProCamera && com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
         MeraSukoonProCamera(
             initialCameraMode = cameraInitialMode,
             remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
@@ -1037,21 +1043,25 @@ fun HomeScreen(
                 onOpenUpload = {
                     if (viewModel.isGuestMode) {
                         showGuestGoogleDialog = true
-                    } else {
+                    } else if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
                         cameraInitialMode = com.example.ui.stories.ProCameraMode.REEL
                         showProCamera = true
+                    } else {
+                        onOpenReelUpload()
                     }
                 },
                 onOpenStoryCamera = {
-                    cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
-                    showProCamera = true
+                    if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                        cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
+                        showProCamera = true
+                    }
                 },
                 onOpenCreatorProfile = onOpenCreatorProfile,
                 onOpenAdminReview = onOpenHostPanel,
                 onToggleLike = { reel -> viewModel.toggleReelLike(reel) },
                 onToggleFollowCreator = { reel -> viewModel.toggleFollowCreatorFromReel(reel) },
                 observeComments = { reelId -> viewModel.observeReelComments(reelId) },
-                onPostComment = { reelId, text, onDone -> viewModel.postReelComment(reelId, text, onDone) },
+                onPostComment = { reelId, text, hideId, onDone -> viewModel.postReelComment(reelId, text, hideId, onDone) },
                 onShareToFriend = { reel, chat, onDone -> viewModel.shareReelToFriend(reel, chat, onDone) },
                 onExternalShare = { reel -> viewModel.incrementReelShareCount(reel.id) },
                 onDeleteReel = { reel -> viewModel.deleteOwnReel(reel) },
@@ -1979,7 +1989,11 @@ fun HomeScreen(
                                         StoriesBar(
                                             myProfile = myProfile,
                                             storyGroups = storyGroups,
-                                            onAddStoryClick = { showProCamera = true },
+                                            onAddStoryClick = {
+                                                if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                                                    showProCamera = true
+                                                }
+                                            },
                                             onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },
                                             currentUserId = viewModel.currentUserId,
                                             onLoadMoreStories = { viewModel.loadMoreStories() },

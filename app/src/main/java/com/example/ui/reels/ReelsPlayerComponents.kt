@@ -94,7 +94,7 @@ fun ReelsFeedView(
     onToggleLike: (ReelItem) -> Unit,
     onToggleFollowCreator: (ReelItem) -> Unit = {},
     observeComments: (String) -> Flow<List<ReelComment>>,
-    onPostComment: (reelId: String, text: String, onDone: (Boolean) -> Unit) -> Unit,
+    onPostComment: (reelId: String, text: String, hideId: Boolean, onDone: (Boolean) -> Unit) -> Unit,
     onShareToFriend: (ReelItem, PrivateChat, (Boolean) -> Unit) -> Unit = { _, _, onDone -> onDone(false) },
     onExternalShare: (ReelItem) -> Unit = {},
     onDeleteReel: (ReelItem) -> Unit = {},
@@ -199,7 +199,9 @@ fun ReelsFeedView(
                     onDragEnd = {
                         if (swipeDragX >= 80f) {
                             swipeDragX = 0f
-                            if (isGuestMode) onRequireGoogleLogin() else onOpenStoryCamera()
+                            if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                                if (isGuestMode) onRequireGoogleLogin() else onOpenStoryCamera()
+                            }
                         } else {
                             swipeDragX = 0f
                         }
@@ -503,8 +505,8 @@ fun ReelsFeedView(
             reel = targetReel,
             isGuestMode = isGuestMode,
             observeComments = observeComments,
-            onPostComment = { text, onDone ->
-                onPostComment(targetReel.id, text, onDone)
+            onPostComment = { text, hideId, onDone ->
+                onPostComment(targetReel.id, text, hideId, onDone)
             },
             onRequireGoogleLogin = onRequireGoogleLogin,
             onDismiss = { activeCommentReel = null }
@@ -865,14 +867,18 @@ private fun ReelVideoPage(
                 }
             }
 
-            // Compact Single-Line Creator Row (@username only + visible Follow/Following pill)
-            val creatorHandle = remember(reel.creatorUniqueId, reel.creatorName) {
-                val raw = reel.creatorUniqueId.trim()
-                    .ifBlank { reel.creatorName.trim().replace(Regex("\\s+"), "_").lowercase(Locale.ROOT) }
-                when {
-                    raw.isBlank() -> "@user"
-                    raw.startsWith("@") -> raw
-                    else -> "@$raw"
+            val isAnonymousReel = reel.hideId
+            val creatorHandle = remember(reel.creatorUniqueId, reel.creatorName, reel.hideId) {
+                if (isAnonymousReel) {
+                    "Ajnabi Sathi"
+                } else {
+                    val raw = reel.creatorUniqueId.trim()
+                        .ifBlank { reel.creatorName.trim().replace(Regex("\\s+"), "_").lowercase(Locale.ROOT) }
+                    when {
+                        raw.isBlank() -> "@user"
+                        raw.startsWith("@") -> raw
+                        else -> "@$raw"
+                    }
                 }
             }
             Row(
@@ -887,16 +893,17 @@ private fun ReelVideoPage(
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(
+                            enabled = !isAnonymousReel,
                             role = Role.Button,
                             onClickLabel = "Open creator profile",
-                            onClick = onOpenCreatorProfile
+                            onClick = { if (!isAnonymousReel) onOpenCreatorProfile() }
                         )
                         .padding(vertical = 2.dp)
                         .testTag("reel_creator_profile_link_${reel.id}")
                 ) {
                     AvatarBadge(
-                        avatarIndex = reel.creatorAvatarIndex,
-                        avatarBase64 = reel.creatorAvatarBase64,
+                        avatarIndex = if (isAnonymousReel) 0L else reel.creatorAvatarIndex,
+                        avatarBase64 = if (isAnonymousReel) null else reel.creatorAvatarBase64,
                         size = 34.dp,
                         showOnlineDot = false
                     )
@@ -911,41 +918,43 @@ private fun ReelVideoPage(
                     )
                 }
 
-                val pageStrings = com.example.data.LocalAppStrings.current
-                val followLabel = when {
-                    isFollowingCreator -> pageStrings.followingLabel
-                    isPendingFollow -> pageStrings.requestedLabel
-                    else -> pageStrings.followLabel
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(
-                            enabled = !isOwnReel && reel.creatorId.isNotBlank(),
-                            role = Role.Button,
-                            onClick = onToggleFollowCreator
-                        )
-                        .testTag("reel_follow_button_${reel.id}")
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isFollowingCreator || isPendingFollow) {
-                            Color.White.copy(alpha = 0.16f)
-                        } else {
-                            Color.Transparent
-                        },
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.80f))
+                if (!isAnonymousReel) {
+                    val pageStrings = com.example.data.LocalAppStrings.current
+                    val followLabel = when {
+                        isFollowingCreator -> pageStrings.followingLabel
+                        isPendingFollow -> pageStrings.requestedLabel
+                        else -> pageStrings.followLabel
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                enabled = !isOwnReel && reel.creatorId.isNotBlank(),
+                                role = Role.Button,
+                                onClick = onToggleFollowCreator
+                            )
+                            .testTag("reel_follow_button_${reel.id}")
                     ) {
-                        Text(
-                            text = followLabel,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isFollowingCreator || isPendingFollow) {
+                                Color.White.copy(alpha = 0.16f)
+                            } else {
+                                Color.Transparent
+                            },
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.80f))
+                        ) {
+                            Text(
+                                text = followLabel,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }

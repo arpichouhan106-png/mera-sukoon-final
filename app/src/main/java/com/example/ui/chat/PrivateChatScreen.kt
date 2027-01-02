@@ -135,7 +135,17 @@ fun PrivateChatScreen(
     val currentChats = (privateChatsState as? UiState.Success)?.data.orEmpty()
     val currentChat = currentChats.firstOrNull { it.id == chatId }
     val (connStatus, connReq) = viewModel.connectionStateFor(friendId)
-    val isConnected = connStatus == ConnectionStatus.ACCEPTED || (currentChat?.listenerChat == true)
+    val isConnected = true
+    val isBlockedByNotInterested = currentChat?.consentStatus == "not_interested" &&
+        currentChat.initiatorUid.isNotBlank() &&
+        currentChat.initiatorUid == viewModel.currentUserId
+    val showConsentBanner = !viewModel.isGuestMode &&
+        connStatus != ConnectionStatus.ACCEPTED &&
+        currentChat != null &&
+        currentChat.listenerChat != true &&
+        currentChat.consentStatus == "pending" &&
+        currentChat.initiatorUid.isNotBlank() &&
+        viewModel.currentUserId != currentChat.initiatorUid
 
     val cachedFriendProfile = remember(friendId) {
         com.example.data.FriendProfileCache.get(context, friendId)?.toUserPublicProfile()
@@ -456,7 +466,7 @@ fun PrivateChatScreen(
         )
     }
 
-    if (showProCamera) {
+    if (showProCamera && com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
         val directChatTarget = currentChat ?: PrivateChat(
             id = chatId,
             user1Id = viewModel.currentUserId,
@@ -808,39 +818,104 @@ fun PrivateChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val chatTopHandle = remember(hideFriendIdentity, friendRoleIsListener, friendProfile?.username, friendProfile?.uniqueId, friendUniqueId) {
+                        if (hideFriendIdentity) {
+                            if (friendRoleIsListener) ANONYMOUS_LISTENER_SESSION_NAME else ANONYMOUS_USER_SESSION_NAME
+                        } else {
+                            val raw = friendProfile?.username?.trim()?.takeIf { it.isNotBlank() && !it.contains("@") }
+                                ?: friendProfile?.uniqueId?.trim()?.takeIf { it.isNotBlank() && !it.contains("@gmail", ignoreCase = true) }
+                                ?: friendUniqueId.trim().takeIf { it.isNotBlank() && !it.contains("@gmail", ignoreCase = true) }
+                                ?: "user"
+                            val safe = raw.substringBefore("@").ifBlank { raw }.removePrefix("@").trim()
+                            "@${safe.ifBlank { "user" }}"
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         AvatarBadge(
                             avatarIndex = if (hideFriendIdentity) 0L else (friendProfile?.avatarIndex ?: friendAvatarIndex),
                             avatarBase64 = if (hideFriendIdentity) null else friendProfile?.avatarBase64,
-                            size = 38.dp,
+                            size = 34.dp,
                             showOnlineDot = friendProfile?.showOnlineStatus == true,
                             isOnline = friendProfile?.effectiveIsOnline() == true,
                             isVip = !hideFriendIdentity && friendProfile?.hasGoldenVipLook() == true
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = maskedFriendDisplayName,
+                                text = chatTopHandle,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
+                                fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val listenerLangSuffix = if (isListenerTarget && !friendProfile?.listenerLanguages.isNullOrEmpty()) {
-                                val cleaned = friendProfile!!.listenerLanguages.joinToString(" • ") { raw ->
-                                    raw.substringAfter(" ").ifBlank { raw }
-                                }
-                                " • 🗣️ $cleaned"
-                            } else ""
                             val presenceStatus = friendProfile?.formatPresenceStatus()
-                            val presenceSegment = presenceStatus?.let { " • $it" }.orEmpty()
+                            val subText = presenceStatus ?: friendLiveMood
                             Text(
-                                text = "$maskedFriendUniqueId$presenceSegment • $friendLiveMood$listenerLangSuffix",
-                                fontSize = 11.sp,
+                                text = subText,
+                                fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                             )
+                        }
+                        if (!viewModel.isGuestMode && !hideFriendIdentity && friendId.isNotBlank() && friendId != viewModel.currentUserId) {
+                            val followPillLabel = when (connStatus) {
+                                ConnectionStatus.ACCEPTED -> "Following"
+                                ConnectionStatus.PENDING_SENT -> "Requested"
+                                ConnectionStatus.PENDING_RECEIVED -> "Accept"
+                                ConnectionStatus.NONE -> "Follow"
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        val pairId = if (viewModel.currentUserId < friendId) {
+                                            "${viewModel.currentUserId}_$friendId"
+                                        } else {
+                                            "${friendId}_${viewModel.currentUserId}"
+                                        }
+                                        when (connStatus) {
+                                            ConnectionStatus.ACCEPTED -> viewModel.unfollowOnly(pairId, friendId)
+                                            ConnectionStatus.PENDING_SENT -> viewModel.declineOrCancelRequest(pairId)
+                                            ConnectionStatus.PENDING_RECEIVED -> connReq?.let { viewModel.acceptFollowRequest(it) }
+                                            ConnectionStatus.NONE -> {
+                                                val target = friendProfile ?: UserPublicProfile(
+                                                    id = friendId,
+                                                    userId = friendId,
+                                                    nickname = chatTopHandle,
+                                                    uniqueId = friendUniqueId,
+                                                    avatarIndex = friendAvatarIndex
+                                                )
+                                                viewModel.sendFollowRequest(target)
+                                            }
+                                        }
+                                    }
+                                    .testTag("private_chat_follow_button")
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (connStatus == ConnectionStatus.ACCEPTED) {
+                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
+                                ) {
+                                    Text(
+                                        text = followPillLabel,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -1004,6 +1079,38 @@ fun PrivateChatScreen(
                             testTag = "private_chat_continue_google_button"
                         )
                     }
+                } else if (isBlockedByNotInterested) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("chat_not_interested_disabled_bar"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Is chat mein aage message band hain",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 } else if (isConnected) {
                     val participants = remember(viewModel.currentUserId, friendId) {
                         listOf(viewModel.currentUserId, friendId).sorted()
@@ -1084,7 +1191,9 @@ fun PrivateChatScreen(
                         },
                         isTouchTrayOpen = showTouchTray,
                         onOpenTouchTray = { showTouchTray = !showTouchTray },
-                        onOpenCamera = { showProCamera = true },
+                        onOpenCamera = if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA && com.example.data.AppFeatureFlags.ENABLE_CHAT_CAMERA_AND_GALLERY) {
+                            { showProCamera = true }
+                        } else null,
                         onSendMedia = { base64, isVideo ->
                             viewModel.sendDirectSnapToFriend(
                                 chat = currentChat ?: PrivateChat(
@@ -1218,6 +1327,60 @@ fun PrivateChatScreen(
                         bannerText = friendMoodAlertBanner.orEmpty(),
                         onDismiss = { friendMoodAlertBanner = null }
                     )
+                }
+                AnimatedVisibility(
+                    visible = showConsentBanner,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("chat_consent_banner"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Kya aap is chat ko continue karna chahte hain?",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { viewModel.respondToChatConsent(chatId, "interested") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_consent_interested_button"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Interested", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.respondToChatConsent(chatId, "not_interested") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_consent_not_interested_button"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Not Interested", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (isListenerSession && !viewModel.isGuestMode) {

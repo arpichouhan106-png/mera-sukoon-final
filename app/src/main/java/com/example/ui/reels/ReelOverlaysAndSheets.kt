@@ -494,7 +494,7 @@ fun ReelCommentsBottomSheet(
     reel: ReelItem,
     isGuestMode: Boolean,
     observeComments: (String) -> Flow<List<ReelComment>>,
-    onPostComment: (String, (Boolean) -> Unit) -> Unit,
+    onPostComment: (String, Boolean, (Boolean) -> Unit) -> Unit,
     onRequireGoogleLogin: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -502,6 +502,7 @@ fun ReelCommentsBottomSheet(
     val comments by commentsFlow.collectAsState(initial = emptyList())
     var inputText by remember(reel.id) { mutableStateOf("") }
     var isSending by remember(reel.id) { mutableStateOf(false) }
+    var commentHideId by remember(reel.id) { mutableStateOf(true) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -516,12 +517,33 @@ fun ReelCommentsBottomSheet(
                 .heightIn(min = 320.dp, max = 520.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            Text(
-                text = "Comments (${comments.size.coerceAtLeast(reel.commentsCount.toInt())})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 10.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Comments (${comments.size.coerceAtLeast(reel.commentsCount.toInt())})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (commentHideId) "🔒 Ajnabi Sathi" else "👤 Show ID",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Switch(
+                        checked = commentHideId,
+                        onCheckedChange = { commentHideId = it },
+                        modifier = Modifier.testTag("reel_comment_hide_id_switch")
+                    )
+                }
+            }
             HorizontalDivider()
 
             LazyColumn(
@@ -548,14 +570,16 @@ fun ReelCommentsBottomSheet(
                     }
                 } else {
                     items(comments, key = { it.id }, contentType = { "reel_comment" }) { comment ->
+                        val isAnonComment = comment.hideId
+                        val commentAuthorName = if (isAnonComment) "Ajnabi Sathi" else comment.userName.ifBlank { "Dost" }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             AvatarBadge(
-                                avatarIndex = comment.userAvatarIndex,
-                                avatarBase64 = comment.userAvatarBase64,
+                                avatarIndex = if (isAnonComment) 0L else comment.userAvatarIndex,
+                                avatarBase64 = if (isAnonComment) null else comment.userAvatarBase64,
                                 size = 34.dp,
                                 showOnlineDot = false
                             )
@@ -565,7 +589,7 @@ fun ReelCommentsBottomSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = comment.userName.ifBlank { "Dost" },
+                                        text = commentAuthorName,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -616,7 +640,7 @@ fun ReelCommentsBottomSheet(
                         val trimmed = inputText.trim()
                         if (trimmed.isNotEmpty() && !isSending) {
                             isSending = true
-                            onPostComment(trimmed) { ok ->
+                            onPostComment(trimmed, commentHideId) { ok ->
                                 isSending = false
                                 if (ok) inputText = ""
                             }

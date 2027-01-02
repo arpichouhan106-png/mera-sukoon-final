@@ -101,8 +101,8 @@ fun formatCompactReelCount(count: Long): String {
 }
 
 fun buildReelShareText(reel: ReelItem): String {
-    val creatorLabel = reel.creatorName.ifBlank { "Creator" }
-    val handle = reel.creatorUniqueId.trim()
+    val creatorLabel = if (reel.hideId) "Ajnabi Sathi" else reel.creatorName.ifBlank { "Creator" }
+    val handle = if (reel.hideId) "" else reel.creatorUniqueId.trim()
     val captionPart = reel.caption.trim().take(180)
     val aiNote = if (reel.isAiGenerated) "\n[AI-Generated Content]" else ""
     return buildString {

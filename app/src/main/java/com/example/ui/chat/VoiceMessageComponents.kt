@@ -897,7 +897,7 @@ fun VoiceChatInputBar(
                             .testTag(inputTestTag)
                     )
 
-                    if (onOpenCamera != null && enabled) {
+                    if (onOpenCamera != null && enabled && com.example.data.AppFeatureFlags.ENABLE_CHAT_CAMERA_AND_GALLERY) {
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
@@ -941,7 +941,7 @@ fun VoiceChatInputBar(
                         }
                     }
 
-                    if (enabled) {
+                    if (enabled && com.example.data.AppFeatureFlags.ENABLE_CHAT_CAMERA_AND_GALLERY) {
                         Box(
                             modifier = Modifier
                                 .size(30.dp)

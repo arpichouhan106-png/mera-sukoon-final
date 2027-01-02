@@ -53,6 +53,7 @@ fun ReelUploadScreen(
         copyrightConfirmed: Boolean,
         highQualityUpload: Boolean,
         hideLikeShareCounts: Boolean,
+        hideId: Boolean,
         onResult: (Result<String>) -> Unit
     ) -> Unit,
     onBack: () -> Unit,
@@ -79,6 +80,7 @@ fun ReelUploadScreen(
     var showMoreOptions by remember { mutableStateOf(false) }
     var highQualityUpload by remember { mutableStateOf(true) }
     var hideLikeShareCounts by remember { mutableStateOf(false) }
+    var hideId by remember { mutableStateOf(true) }
     var showCloudinarySetupDialog by remember { mutableStateOf(false) }
 
     var isPublishing by remember { mutableStateOf(false) }
@@ -336,6 +338,42 @@ fun ReelUploadScreen(
                         Text("Also share to Your Story", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         Switch(checked = alsoShareToStory, onCheckedChange = { alsoShareToStory = it })
                     }
+                    // Two-way Identity Privacy Toggle (default: Hide My ID -> Ajnabi Sathi)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Identity Privacy",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = hideId,
+                                onClick = { hideId = true },
+                                label = { Text("Hide My ID") },
+                                leadingIcon = if (hideId) {
+                                    { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                modifier = Modifier.weight(1f).testTag("reel_hide_id_chip")
+                            )
+                            FilterChip(
+                                selected = !hideId,
+                                onClick = { hideId = false },
+                                label = { Text("Show My ID") },
+                                leadingIcon = if (!hideId) {
+                                    { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                modifier = Modifier.weight(1f).testTag("reel_show_id_chip")
+                            )
+                        }
+                        Text(
+                            text = if (hideId) "Reel par 'Ajnabi Sathi' aur neutral avatar dikhega." else "Reel par aapka @username handle dikhega.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -443,7 +481,8 @@ fun ReelUploadScreen(
                                     isAiGenerated,
                                     copyrightConfirmed,
                                     highQualityUpload,
-                                    hideLikeShareCounts
+                                    hideLikeShareCounts,
+                                    hideId
                                 ) { res ->
                                     com.example.data.UploadProgressManager.completeAndClear()
                                     isPublishing = false

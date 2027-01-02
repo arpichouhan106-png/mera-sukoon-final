@@ -1879,38 +1879,45 @@ class MeraSukoonRepository(
             val firestore = requireDb()
             require(request.receiverId == uid) { "Sirf receiver hi request accept kar sakta hai." }
             val mergedOwners = (request.ownerUids + myOwnerUid + request.requesterId).filter { it.isNotBlank() }.distinct()
-            firestore.collection("chat_requests").document(pairId).update(
-                mapOf(
-                    "status" to "ACCEPTED",
-                    "ownerUids" to mergedOwners,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
+            val reqRef = firestore.collection("chat_requests").document(pairId)
             val chatRef = firestore.collection("private_chats").document(pairId)
-            val chatSnap = chatRef.get().await()
-            if (!chatSnap.exists()) {
-                val sortedIds = request.participantIds.ifEmpty { listOf(request.requesterId, request.receiverId).sorted() }
-                val u1IsRequester = request.requesterId == sortedIds[0]
-                val payload = mapOf(
-                    "participantIds" to sortedIds,
-                    "ownerUids" to mergedOwners,
-                    "user1Id" to if (u1IsRequester) request.requesterId else request.receiverId,
-                    "user1Name" to if (u1IsRequester) request.requesterName else request.receiverName,
-                    "user1UniqueId" to if (u1IsRequester) request.requesterUniqueId else request.receiverUniqueId,
-                    "user1AvatarIndex" to if (u1IsRequester) request.requesterAvatarIndex else request.receiverAvatarIndex,
-                    "user2Id" to if (u1IsRequester) request.receiverId else request.requesterId,
-                    "user2Name" to if (u1IsRequester) request.receiverName else request.requesterName,
-                    "user2UniqueId" to if (u1IsRequester) request.receiverUniqueId else request.requesterUniqueId,
-                    "user2AvatarIndex" to if (u1IsRequester) request.receiverAvatarIndex else request.requesterAvatarIndex,
-                    "lastMessage" to "Follow Request Accepted! Ab aap chat kar sakte hain 🤝",
-                    "lastSenderId" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                path = chatRef.path
-                chatRef.set(payload).await()
-            }
+            val sortedIds = request.participantIds.ifEmpty { listOf(request.requesterId, request.receiverId).sorted() }
+            val u1IsRequester = request.requesterId == sortedIds[0]
+            val chatPayload = mapOf(
+                "participantIds" to sortedIds,
+                "ownerUids" to mergedOwners,
+                "user1Id" to if (u1IsRequester) request.requesterId else request.receiverId,
+                "user1Name" to if (u1IsRequester) request.requesterName else request.receiverName,
+                "user1UniqueId" to if (u1IsRequester) request.requesterUniqueId else request.receiverUniqueId,
+                "user1AvatarIndex" to if (u1IsRequester) request.requesterAvatarIndex else request.receiverAvatarIndex,
+                "user2Id" to if (u1IsRequester) request.receiverId else request.requesterId,
+                "user2Name" to if (u1IsRequester) request.receiverName else request.requesterName,
+                "user2UniqueId" to if (u1IsRequester) request.receiverUniqueId else request.requesterUniqueId,
+                "user2AvatarIndex" to if (u1IsRequester) request.receiverAvatarIndex else request.requesterAvatarIndex,
+                "lastMessage" to "Follow Request Accepted! Ab aap chat kar sakte hain 🤝",
+                "lastSenderId" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            path = "$pairId (transaction)"
+            firestore.runTransaction { tx ->
+                val reqSnap = tx.get(reqRef)
+                val chatSnap = tx.get(chatRef)
+                if (reqSnap.exists() && reqSnap.getString("status") == "PENDING") {
+                    tx.update(
+                        reqRef,
+                        mapOf(
+                            "status" to "ACCEPTED",
+                            "ownerUids" to mergedOwners,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (!chatSnap.exists()) {
+                    tx.set(chatRef, chatPayload)
+                }
+                null
+            }.await()
             if (request.requesterId.isNotBlank() && request.requesterId != uid) {
                 val myProfileSnap = runCatching {
                     firestore.collection("users").document(uid).get().await()
@@ -2106,7 +2113,9 @@ class MeraSukoonRepository(
         friendProfile: UserPublicProfile,
         listenerChat: Boolean = false,
         listenerId: String = "",
-        listenerMood: String = ""
+        listenerMood: String = "",
+        initialConsentStatus: String = "pending",
+        initiatorUid: String = ""
     ): Result<String> {
         if (friendProfile.userId == myProfile.userId) {
             return Result.failure(IllegalArgumentException("Aap khud ke saath private chat nahi shuru kar sakte."))
@@ -2136,6 +2145,8 @@ class MeraSukoonRepository(
                     listenerChat = listenerChat,
                     listenerId = listenerId,
                     listenerMood = listenerMood,
+                    consentStatus = if (listenerChat) "interested" else initialConsentStatus.ifBlank { "pending" },
+                    initiatorUid = initiatorUid.ifBlank { GUEST_UID },
                     createdAt = Timestamp.now(),
                     updatedAt = Timestamp.now()
                 )
@@ -2176,6 +2187,8 @@ class MeraSukoonRepository(
                     "user2AvatarIndex" to u2.avatarIndex,
                     "lastMessage" to if (listenerChat) "🎧 Live Sukoon session shuru! ($listenerMood)" else "Dosti ki shuruwat! ✨",
                     "lastSenderId" to uid,
+                    "consentStatus" to if (listenerChat) "interested" else initialConsentStatus.ifBlank { "pending" },
+                    "initiatorUid" to initiatorUid.ifBlank { uid },
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -2470,13 +2483,12 @@ class MeraSukoonRepository(
         return try {
             val uid = requireUserId()
             val firestore = requireDb()
-            if (cleanType != "story_reaction" && cleanType != "image" && cleanType != "video") {
-                val reqSnap = firestore.collection("chat_requests").document(chatId).get().await()
-                if (reqSnap.exists() && reqSnap.getString("status") != "ACCEPTED") {
-                    return Result.failure(IllegalStateException("Private message bhejne ke liye pehle Follow / Chat Request accept hona zaroori hai."))
-                }
-            }
             val chatSnap = firestore.collection("private_chats").document(chatId).get().await()
+            val consent = chatSnap.getString("consentStatus").orEmpty()
+            val chatInitiator = chatSnap.getString("initiatorUid").orEmpty()
+            if (consent == "not_interested" && chatInitiator.isNotBlank() && uid == chatInitiator) {
+                return Result.failure(IllegalStateException("Is chat mein aage message band hain"))
+            }
             val chatOwnerUids = (chatSnap.get("ownerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
             val chatParticipants = (chatSnap.get("participantIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
             val safeParticipantIds = chatParticipants.ifEmpty { participantIds }
@@ -2569,6 +2581,37 @@ class MeraSukoonRepository(
         }
     }
 
+    suspend fun updateChatConsentStatus(
+        chatId: String,
+        consentStatus: String
+    ): Result<Unit> {
+        val cleanStatus = consentStatus.trim().lowercase()
+        if (cleanStatus != "interested" && cleanStatus != "not_interested") {
+            return Result.failure(IllegalArgumentException("Invalid consent status"))
+        }
+        if (isGuestMode || db == null) {
+            guestPrivateChats.value = guestPrivateChats.value.map { chat ->
+                if (chat.id == chatId) chat.copy(consentStatus = cleanStatus, updatedAt = Timestamp.now()) else chat
+            }
+            return Result.success(Unit)
+        }
+        val path = "private_chats/$chatId"
+        return try {
+            requireDb().collection("private_chats").document(chatId).update(
+                mapOf(
+                    "consentStatus" to cleanStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun markPrivateMessagesSeen(chatId: String, messageIds: List<String>): Result<Unit> {
         val cleanIds = messageIds.filter { it.isNotBlank() }.distinct()
         if (chatId.isBlank() || cleanIds.isEmpty()) return Result.success(Unit)
@@ -2622,6 +2665,7 @@ class MeraSukoonRepository(
             requireDb().collection("users").document(uid).update(
                 mapOf(
                     "preferredAppLanguage" to cleanLang,
+                    "selectedLanguage" to cleanLang,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

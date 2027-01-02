@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -154,6 +155,7 @@ fun ProfileSettingsScreen(
     isGuestMode: Boolean,
     followers: List<FollowConnectionItem>,
     following: List<FollowConnectionItem>,
+    pendingFollowBackUserIds: Set<String> = emptySet(),
     acceptedChats: List<PrivateChat> = emptyList(),
     availableFriends: List<Pair<String, String>> = emptyList(),
     remainingPostsToday: Int = 2,
@@ -165,6 +167,7 @@ fun ProfileSettingsScreen(
     onSaveUpiId: (String) -> Unit = {},
     onWithdrawToUpi: (String) -> Unit = {},
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
+    onFollowBackUser: (FollowConnectionItem) -> Unit = {},
     onRemoveConnection: (FollowConnectionItem) -> Unit,
     onEditProfile: () -> Unit,
     onSwitchSavedAccount: (SavedAccount) -> Unit = {},
@@ -508,7 +511,7 @@ fun ProfileSettingsScreen(
                         isVip = hasVipFrame,
                         isSundayVipWinner = profile?.isSundayVipWinner == true,
                         postsCount = totalVisiblePostsCount,
-                        followersCount = followers.size,
+                        followersCount = followers.count { !it.isPending },
                         followingCount = following.size,
                         bioLines = bioLines,
                         showDpAddBadge = isOwnProfile,
@@ -740,8 +743,10 @@ fun ProfileSettingsScreen(
         FullScreenConnectionsOverlay(
             title = title,
             list = list,
+            pendingFollowBackUserIds = pendingFollowBackUserIds,
             onBack = { activeConnectionModalTitle = null },
             onAcceptFollowerRequest = onAcceptFollowerRequest,
+            onFollowBackUser = onFollowBackUser,
             onRemoveConnection = onRemoveConnection
         )
     }
@@ -752,14 +757,22 @@ fun ProfileSettingsScreen(
 private fun FullScreenConnectionsOverlay(
     title: String,
     list: List<FollowConnectionItem>,
+    pendingFollowBackUserIds: Set<String> = emptySet(),
     onBack: () -> Unit,
     onAcceptFollowerRequest: (FollowConnectionItem) -> Unit,
+    onFollowBackUser: (FollowConnectionItem) -> Unit = {},
     onRemoveConnection: (FollowConnectionItem) -> Unit
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
     val resolvedProfiles = remember { mutableStateMapOf<String, UserPublicProfile>() }
+    val pendingRequests = remember(title, list) {
+        if (title == "Followers") list.filter { it.isPending } else emptyList()
+    }
+    val acceptedList = remember(title, list) {
+        if (title == "Followers") list.filter { !it.isPending } else list
+    }
 
     LaunchedEffect(title, list) {
         val uidsToFetch = list.map { it.userId }.filter { it.isNotBlank() }.distinct()
@@ -815,7 +828,7 @@ private fun FullScreenConnectionsOverlay(
             }
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = "$title (${list.size})",
+                text = if (title == "Followers") "$title (${acceptedList.size})" else "$title (${list.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -829,7 +842,7 @@ private fun FullScreenConnectionsOverlay(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         )
 
-        if (list.isEmpty()) {
+        if (pendingRequests.isEmpty() && acceptedList.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -849,8 +862,117 @@ private fun FullScreenConnectionsOverlay(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (pendingRequests.isNotEmpty() && title == "Followers") {
+                    item(key = "followers_pending_header") {
+                        Text(
+                            text = "Follow Requests (${pendingRequests.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                    items(
+                        items = pendingRequests,
+                        key = { "pending_${it.pairId.ifBlank { it.userId }}" }
+                    ) { item ->
+                        val cachedPreview = remember(context, item.userId) {
+                            FriendProfileCache.get(context, item.userId)
+                        }
+                        val remoteProfile = resolvedProfiles[item.userId]
+                        val strictHandle = remember(remoteProfile, cachedPreview, item.uniqueId) {
+                            remoteProfile?.strictUsernameHandle()?.takeIf { it.isNotBlank() }
+                                ?: formatFriendUsernameHandle(cachedPreview?.username).takeIf { it.isNotBlank() }
+                                ?: formatFriendUsernameHandle(item.uniqueId).takeIf { it.isNotBlank() }
+                                ?: "@user"
+                        }
+                        val rawDp = remoteProfile?.avatarBase64?.takeIf { it.isNotBlank() }
+                            ?: cachedPreview?.avatarBase64?.takeIf { it.isNotBlank() }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("connection_pending_row_${item.userId}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ConnectionAvatarCircle(
+                                    rawDp = rawDp,
+                                    contentDescription = strictHandle,
+                                    size = 44.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strictHandle,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Follow request",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Button(
+                                    onClick = { onAcceptFollowerRequest(item) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF0E7C61),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("connection_accept_${item.userId}")
+                                ) {
+                                    Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                                TextButton(
+                                    onClick = { onRemoveConnection(item) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("connection_action_${item.userId}")
+                                ) {
+                                    Text(
+                                        text = "Remove",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (acceptedList.isNotEmpty()) {
+                        item(key = "followers_accepted_header") {
+                            Text(
+                                text = "Followers (${acceptedList.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                    }
+                }
+
                 items(
-                    items = list,
+                    items = acceptedList,
                     key = { it.pairId.ifBlank { it.userId } }
                 ) { item ->
                     val cachedPreview = remember(context, item.userId) {
@@ -865,6 +987,7 @@ private fun FullScreenConnectionsOverlay(
                     }
                     val rawDp = remoteProfile?.avatarBase64?.takeIf { it.isNotBlank() }
                         ?: cachedPreview?.avatarBase64?.takeIf { it.isNotBlank() }
+                    val needsFollowBack = title == "Followers" && item.userId in pendingFollowBackUserIds
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -894,24 +1017,22 @@ private fun FullScreenConnectionsOverlay(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (item.isPending && title == "Followers") {
-                                    Text(
-                                        text = "Pending",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
                             }
-                            if (item.isPending && title == "Followers") {
-                                TextButton(
-                                    onClick = { onAcceptFollowerRequest(item) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                            if (needsFollowBack) {
+                                Button(
+                                    onClick = { onFollowBackUser(item) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("connection_follow_back_${item.userId}")
                                 ) {
-                                    Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Follow Back", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                             TextButton(
                                 onClick = { onRemoveConnection(item) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("connection_action_${item.userId}")
@@ -920,7 +1041,9 @@ private fun FullScreenConnectionsOverlay(
                                     text = if (title == "Followers") "Remove" else "Unfollow",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

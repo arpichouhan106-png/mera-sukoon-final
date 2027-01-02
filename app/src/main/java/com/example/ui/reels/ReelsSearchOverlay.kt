@@ -141,7 +141,7 @@ fun ReelsSearchOverlay(
         }
         reels.forEach { reel ->
             val uid = reel.creatorId.trim()
-            if (uid.isNotBlank() && !merged.containsKey(uid) && reel.creatorUniqueId.isNotBlank()) {
+            if (!reel.hideId && uid.isNotBlank() && !merged.containsKey(uid) && reel.creatorUniqueId.isNotBlank()) {
                 merged[uid] = UserPublicProfile(
                     id = uid,
                     userId = uid,
@@ -247,7 +247,7 @@ fun ReelsSearchOverlay(
                     reel.caption.contains(qClean, ignoreCase = true) ||
                         reel.caption.contains(snapshotQuery, ignoreCase = true) ||
                         reel.hashtags.any { it.contains(qClean, ignoreCase = true) } ||
-                        reel.creatorUniqueId.contains(qClean, ignoreCase = true)
+                        (!reel.hideId && reel.creatorUniqueId.contains(qClean, ignoreCase = true))
                 }
             }
             val matchingPosts = visiblePosts.filter { post ->

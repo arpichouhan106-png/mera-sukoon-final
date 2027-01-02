@@ -135,6 +135,7 @@ fun LoginScreen(
     var profileCreationError by remember { mutableStateOf<String?>(null) }
     var isRegistering by remember { mutableStateOf(false) }
     var registerAvatarBase64 by remember { mutableStateOf<String?>(null) }
+    var isAdultConfirmed by remember { mutableStateOf<Boolean?>(null) }
 
     // Forgot Password Dialog State
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
@@ -488,15 +489,25 @@ fun LoginScreen(
                     isRegistering = isRegistering,
                     avatarBase64 = registerAvatarBase64,
                     onAvatarBase64Change = { registerAvatarBase64 = it },
+                    isAdultConfirmed = isAdultConfirmed,
+                    onAdultConfirmedChange = { confirmed ->
+                        isAdultConfirmed = confirmed
+                        profileCreationError = null
+                    },
                     profileCreationError = profileCreationError,
                     onBack = {
                         signOutUser(credentialManager, scope, context = context, targetAuth = activeAuth)
                         savedAccountsStore.setRegistrationPending(false)
                         verifiedGoogleUser = null
                         registerAvatarBase64 = null
+                        isAdultConfirmed = null
                         screenState = LoginScreenState.WELCOME
                     },
                     onSubmit = {
+                        if (isAdultConfirmed != true) {
+                            profileCreationError = "Ye app sirf 18+ users ke liye hai"
+                            return@CompleteProfileScreenContent
+                        }
                         isRegistering = true
                         profileCreationError = null
                         scope.launch {
@@ -508,6 +519,7 @@ fun LoginScreen(
                                 password = registerPassword,
                                 confirmPassword = confirmPassword,
                                 avatarBase64 = registerAvatarBase64,
+                                isAdultConfirmed = true,
                                 targetAuth = activeAuth
                             )
                             if (res.isSuccess) {
@@ -1205,6 +1217,8 @@ private fun CompleteProfileScreenContent(
     isRegistering: Boolean,
     avatarBase64: String?,
     onAvatarBase64Change: (String?) -> Unit,
+    isAdultConfirmed: Boolean?,
+    onAdultConfirmedChange: (Boolean) -> Unit,
     profileCreationError: String?,
     onBack: () -> Unit,
     onSubmit: () -> Unit
@@ -1243,7 +1257,8 @@ private fun CompleteProfileScreenContent(
         isValidNewAccountUsername(username) &&
         usernameAvailableStatus == true &&
         password.length >= 6 &&
-        password == confirmPassword
+        password == confirmPassword &&
+        isAdultConfirmed == true
 
     Column(
         modifier = Modifier
@@ -1449,6 +1464,57 @@ private fun CompleteProfileScreenContent(
                 .fillMaxWidth()
                 .testTag("register_confirm_password_input")
         )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Kya aap 18+ hain?",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = isAdultConfirmed == true,
+                    onClick = { onAdultConfirmedChange(true) },
+                    label = { Text("Yes", fontWeight = FontWeight.SemiBold) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("register_adult_yes_chip")
+                )
+                FilterChip(
+                    selected = isAdultConfirmed == false,
+                    onClick = { onAdultConfirmedChange(false) },
+                    label = { Text("No", fontWeight = FontWeight.SemiBold) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("register_adult_no_chip")
+                )
+            }
+        }
+
+        if (isAdultConfirmed == false) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Ye app sirf 18+ users ke liye hai",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .testTag("register_adult_blocked_message")
+            )
+        }
 
         if (!profileCreationError.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(14.dp))

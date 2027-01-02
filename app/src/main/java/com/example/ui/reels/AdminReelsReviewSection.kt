@@ -119,7 +119,7 @@ fun AdminReelReviewCard(
                     }
 
                     Text(
-                        text = "${reel.creatorName.ifBlank { "Creator" }} ${reel.creatorUniqueId}",
+                        text = if (reel.hideId) "Ajnabi Sathi" else "${reel.creatorName.ifBlank { "Creator" }} ${reel.creatorUniqueId}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,

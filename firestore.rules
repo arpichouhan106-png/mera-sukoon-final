@@ -139,6 +139,7 @@ service cloud.firestore {
              (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120)) &&
              (!('liveMood' in data) || (data.liveMood is string && data.liveMood.size() <= 80)) &&
              (!('preferredAppLanguage' in data) || (data.preferredAppLanguage is string && data.preferredAppLanguage.size() <= 40)) &&
+             (!('selectedLanguage' in data) || (data.selectedLanguage is string && data.selectedLanguage.size() <= 40)) &&
              (!('blockedByOwner' in data) || (data.blockedByOwner is bool)) &&
              (!('hideIdInSukoon' in data) || (data.hideIdInSukoon is bool)) &&
              (!('isFoundingVip' in data) || (data.isFoundingVip is bool)) &&
@@ -161,6 +162,7 @@ service cloud.firestore {
              (!('dailyStoryPostDate' in data) || (data.dailyStoryPostDate is string && data.dailyStoryPostDate.size() <= 20)) &&
              (!('dailyPostCount' in data) || (data.dailyPostCount is int && data.dailyPostCount >= 0 && data.dailyPostCount <= 1000)) &&
              (!('extraPostBonus' in data) || (data.extraPostBonus is int && data.extraPostBonus >= 0 && data.extraPostBonus <= 1000)) &&
+             (!('isAdultConfirmed' in data) || data.isAdultConfirmed is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -221,6 +223,8 @@ service cloud.firestore {
              (!('lastMoodText' in data) || (data.lastMoodText is string && data.lastMoodText.size() <= 60)) &&
              (!('lastMoodAt' in data) || (data.lastMoodAt is int && data.lastMoodAt >= 0)) &&
              (!('moodFromUid' in data) || (data.moodFromUid is string && data.moodFromUid.size() <= 128)) &&
+             (!('consentStatus' in data) || (data.consentStatus is string && data.consentStatus in ['', 'pending', 'interested', 'not_interested'])) &&
+             (!('initiatorUid' in data) || (data.initiatorUid is string && data.initiatorUid.size() <= 128)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -333,7 +337,7 @@ service cloud.firestore {
                               incoming().email.lower() == request.auth.token.email.lower())
                            ) &&
                            isValidUserPublicProfile(incoming(), userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'hideIdInSukoon', 'isFoundingVip', 'vipNumber', 'lastSeenAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'ownerUid', 'email', 'name', 'nickname', 'nicknameLower', 'username', 'uniqueId', 'usernameLower', 'avatarIndex', 'avatarBase64', 'photoBase64', 'online', 'showOnlineStatus', 'isCurrentlyOnline', 'lastActiveAt', 'vipFrameUntilMs', 'listenerMode', 'listenerStatus', 'listenerTopics', 'listenerLanguages', 'listenerSessionsCount', 'paidTalkMinutes', 'upiId', 'liveMood', 'preferredAppLanguage', 'selectedLanguage', 'hideIdInSukoon', 'isFoundingVip', 'vipNumber', 'lastSeenAt', 'updatedAt'])
                          ) ||
                          (
                            !isOwnerOfProfile(userId) &&
@@ -375,7 +379,7 @@ service cloud.firestore {
                          docId == 'info' &&
                          isOwnerOfProfileAfter(userId) &&
                          incoming().keys().hasAll(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'googleName', 'blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'isAdultConfirmed', 'createdAt', 'updatedAt']) &&
                          isValidUserPrivateInfo(incoming(), userId);
 
         allow update: if isSignedIn() &&
@@ -385,7 +389,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidUserPrivateInfo(incoming(), userId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['blockedUserIds', 'sukoonUnlocked', 'extraMessagesUnlocked', 'dailyAiCount', 'dailyAiDate', 'dailyStoryPostDate', 'dailyPostCount', 'extraPostBonus', 'isAdultConfirmed', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(userId) && docId == 'info' && isOwnerOfProfile(userId);
       }
@@ -483,7 +487,7 @@ service cloud.firestore {
                        hasParticipantAccess(incoming()) &&
                        (isOwnerOfProfile(incoming().user1Id) || isOwnerOfProfile(incoming().user2Id)) &&
                        incoming().keys().hasAll(['participantIds', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['participantIds', 'ownerUids', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'lastGestureAt', 'gestureFromUid', 'lastMoodEmoji', 'lastMoodText', 'lastMoodAt', 'moodFromUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantIds', 'ownerUids', 'user1Id', 'user1Name', 'user1UniqueId', 'user1AvatarIndex', 'user2Id', 'user2Name', 'user2UniqueId', 'user2AvatarIndex', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'lastGestureAt', 'gestureFromUid', 'lastMoodEmoji', 'lastMoodText', 'lastMoodAt', 'moodFromUid', 'consentStatus', 'initiatorUid', 'createdAt', 'updatedAt']) &&
                        isValidPrivateChat(incoming());
 
       allow update: if isSignedIn() &&
@@ -494,7 +498,7 @@ service cloud.firestore {
                        incoming().user2Id == existing().user2Id &&
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateChat(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUids', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'lastGestureAt', 'gestureFromUid', 'lastMoodEmoji', 'lastMoodText', 'lastMoodAt', 'moodFromUid', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUids', 'lastMessage', 'lastSenderId', 'listenerChat', 'listenerId', 'listenerMood', 'lastHeartbeatAt', 'heartbeatFromUid', 'lastGestureEmoji', 'lastGestureLabel', 'lastGestureAt', 'gestureFromUid', 'lastMoodEmoji', 'lastMoodText', 'lastMoodAt', 'moodFromUid', 'consentStatus', 'initiatorUid', 'updatedAt', 'user1Name', 'user1AvatarIndex', 'user2Name', 'user2AvatarIndex']);
 
       allow delete: if isSignedIn() && isValidId(chatId) && hasParticipantAccess(existing());
 
@@ -513,8 +517,8 @@ service cloud.firestore {
                          incoming().participantIds == get(/databases/$(database)/documents/private_chats/$(chatId)).data.participantIds &&
                          (
                            incoming().get('messageType', 'text') == 'story_reaction' ||
-                           !exists(/databases/$(database)/documents/chat_requests/$(chatId)) ||
-                           get(/databases/$(database)/documents/chat_requests/$(chatId)).data.status == 'ACCEPTED'
+                           get(/databases/$(database)/documents/private_chats/$(chatId)).data.get('consentStatus', '') != 'not_interested' ||
+                           !isOwnerOfProfile(get(/databases/$(database)/documents/private_chats/$(chatId)).data.get('initiatorUid', ''))
                          );
 
         allow update: if isSignedIn() &&

@@ -6,6 +6,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private const val THEME_PREFS_NAME = "mera_sukoon_settings_prefs"
+private const val DEVICE_PREFS_NAME = "mera_sukoon_device_prefs"
+private const val KEY_HAS_SELECTED_LANGUAGE = "hasSelectedLanguage"
+private const val KEY_SELECTED_LANGUAGE = "selectedLanguage"
+private const val KEY_HAS_PROMPTED_NOTIFICATIONS = "hasPromptedNotifications"
 private const val KEY_DARK_MODE_SET = "dark_mode_is_set"
 private const val KEY_DARK_MODE_ENABLED = "dark_mode_enabled"
 private const val KEY_APP_LANGUAGE = "app_language"
@@ -19,6 +23,7 @@ private const val KEY_PRIVATE_ACCOUNT_PREFIX = "is_private_account_"
 
 class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+    private val devicePrefs = context.applicationContext.getSharedPreferences(DEVICE_PREFS_NAME, Context.MODE_PRIVATE)
 
     private fun readDarkMode(): Boolean? {
         return if (prefs.getBoolean(KEY_DARK_MODE_SET, false)) {
@@ -81,14 +86,34 @@ class ThemePreferences(context: Context) {
         setAppLanguage(clean)
     }
 
-    fun hasCompletedLanguageSelection(uid: String): Boolean {
-        if (uid.isBlank()) return false
-        return prefs.getBoolean("$KEY_LANGUAGE_SETUP_DONE_PREFIX$uid", false)
+    fun hasSelectedLanguage(): Boolean {
+        return devicePrefs.getBoolean(KEY_HAS_SELECTED_LANGUAGE, false)
     }
 
-    fun markLanguageSelectionCompleted(uid: String) {
-        if (uid.isBlank()) return
-        prefs.edit().putBoolean("$KEY_LANGUAGE_SETUP_DONE_PREFIX$uid", true).apply()
+    fun getDeviceSelectedLanguage(): String {
+        return devicePrefs.getString(KEY_SELECTED_LANGUAGE, "").orEmpty()
+    }
+
+    fun hasCompletedLanguageSelection(uid: String): Boolean {
+        if (hasSelectedLanguage()) return true
+        if (uid.isNotBlank() && prefs.getBoolean("$KEY_LANGUAGE_SETUP_DONE_PREFIX$uid", false)) {
+            // Promote existing per-user completion flag into device-level prefs so it never repeats on account switch
+            devicePrefs.edit().putBoolean(KEY_HAS_SELECTED_LANGUAGE, true).apply()
+            return true
+        }
+        return false
+    }
+
+    fun markLanguageSelectionCompleted(uid: String = "", selectedLanguage: String = "") {
+        val deviceEditor = devicePrefs.edit().putBoolean(KEY_HAS_SELECTED_LANGUAGE, true)
+        val cleanLang = selectedLanguage.trim().take(40)
+        if (cleanLang.isNotBlank()) {
+            deviceEditor.putString(KEY_SELECTED_LANGUAGE, cleanLang)
+        }
+        deviceEditor.apply()
+        if (uid.isNotBlank()) {
+            prefs.edit().putBoolean("$KEY_LANGUAGE_SETUP_DONE_PREFIX$uid", true).apply()
+        }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
@@ -100,11 +125,23 @@ class ThemePreferences(context: Context) {
 
     fun isNotificationsEnabledNow(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
 
-    fun hasAskedNotificationPermission(): Boolean = prefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+    fun hasPromptedNotifications(): Boolean {
+        if (devicePrefs.getBoolean(KEY_HAS_PROMPTED_NOTIFICATIONS, false)) return true
+        if (prefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)) {
+            devicePrefs.edit().putBoolean(KEY_HAS_PROMPTED_NOTIFICATIONS, true).apply()
+            return true
+        }
+        return false
+    }
 
-    fun markAskedNotificationPermission() {
+    fun markPromptedNotifications() {
+        devicePrefs.edit().putBoolean(KEY_HAS_PROMPTED_NOTIFICATIONS, true).apply()
         prefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
     }
+
+    fun hasAskedNotificationPermission(): Boolean = hasPromptedNotifications()
+
+    fun markAskedNotificationPermission() = markPromptedNotifications()
 
     fun isOnlineVisibilityEnabledNow(): Boolean = prefs.getBoolean(KEY_ONLINE_VISIBILITY_ENABLED, true)
 

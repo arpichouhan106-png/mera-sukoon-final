@@ -277,6 +277,7 @@ data class UserPrivateInfo(
     val dailyStoryPostDate: String = "",
     val dailyPostCount: Long = 0L,
     val extraPostBonus: Long = 0L,
+    val isAdultConfirmed: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -371,6 +372,8 @@ data class PrivateChat(
     val lastMoodText: String = "",
     val lastMoodAt: Long = 0L,
     val moodFromUid: String = "",
+    val consentStatus: String = "",
+    val initiatorUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -584,7 +587,7 @@ fun canViewDilKiBaatFeedPost(
     currentUserId: String,
     acceptedFollowerIds: Set<String>
 ): Boolean {
-    if (!post.isMediaPost()) return true
+    if (post.isMediaPost()) return false
     if (!post.isPrivateVisibility()) return true
     if (currentUserId.isBlank()) return false
     if (post.authorId == currentUserId) return true

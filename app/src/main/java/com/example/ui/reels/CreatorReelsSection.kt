@@ -1595,20 +1595,24 @@ fun CreatorProfileScreen(
 
     val isFollowing = connectionStatus == ConnectionStatus.ACCEPTED
 
+    val publicNonAnonReel = creatorLiveReels.firstOrNull { !it.hideId }
     val fallbackName = creatorProfile?.publicDisplayName()
-        ?: creatorLiveReels.firstOrNull()?.creatorName?.ifBlank { "Creator" }
+        ?: publicNonAnonReel?.creatorName?.ifBlank { "Creator" }
         ?: "Creator"
     val fallbackHandle = creatorProfile?.uniqueId
-        ?: creatorLiveReels.firstOrNull()?.creatorUniqueId.orEmpty()
+        ?: publicNonAnonReel?.creatorUniqueId.orEmpty()
     val fallbackAvatarIdx = creatorProfile?.avatarIndex
-        ?: creatorLiveReels.firstOrNull()?.creatorAvatarIndex
+        ?: publicNonAnonReel?.creatorAvatarIndex
         ?: 0L
     val fallbackAvatarB64 = creatorProfile?.avatarBase64
-        ?: creatorLiveReels.firstOrNull()?.creatorAvatarBase64
+        ?: publicNonAnonReel?.creatorAvatarBase64
 
     val visibleReels = remember(creatorLiveReels, isSelf, isFollowing) {
         creatorLiveReels
-            .filter { isReelVisibleOnProfile(it, isOwner = isSelf, isFollowing = isFollowing) }
+            .filter {
+                (isSelf || !it.hideId) &&
+                    isReelVisibleOnProfile(it, isOwner = isSelf, isFollowing = isFollowing)
+            }
             .sortedByDescending { it.createdAtMs }
     }
     val visiblePosts = remember(creatorMediaPosts, isSelf, isFollowing) {

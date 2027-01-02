@@ -35,6 +35,7 @@ data class ReelItem(
     val creatorUniqueId: String = "",
     val creatorAvatarIndex: Long = 0L,
     val creatorAvatarBase64: String? = null,
+    val hideId: Boolean = true,
     val videoUrl: String = "",
     val thumbnailUrl: String = "",
     val caption: String = "",
@@ -75,6 +76,7 @@ data class ReelComment(
     val userUniqueId: String = "",
     val userAvatarIndex: Long = 0L,
     val userAvatarBase64: String? = null,
+    val hideId: Boolean = true,
     val text: String = "",
     val createdAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null

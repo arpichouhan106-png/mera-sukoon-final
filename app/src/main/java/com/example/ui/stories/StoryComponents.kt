@@ -412,23 +412,25 @@ fun StoriesBar(
                                     (myGroup != null && (myGroup.authorVipUntilMs > nowMs || myGroup.authorIsFoundingVip || myGroup.authorIsSundayVipWinner))
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = "Add Story",
-                                    onClick = onAddStoryClick
+                        if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Add Story",
+                                        onClick = onAddStoryClick
+                                    )
+                                    .testTag("add_story_plus_badge"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                GlowingAddStoryBadge(
+                                    badgeSize = 22.dp,
+                                    contentDescription = "Add Story"
                                 )
-                                .testTag("add_story_plus_badge"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            GlowingAddStoryBadge(
-                                badgeSize = 22.dp,
-                                contentDescription = "Add Story"
-                            )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
