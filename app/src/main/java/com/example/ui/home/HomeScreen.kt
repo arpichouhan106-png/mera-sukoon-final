@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -247,10 +248,23 @@ fun HomeScreen(
     var pendingIncomingMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var viewerInitialGroupIndex by remember { mutableStateOf<Int?>(null) }
 
+    val storyGalleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            val mediaType = if (mime.startsWith("video/")) "VIDEO" else "PHOTO"
+            pendingIncomingMedia = mediaType to uri
+            cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
+            showProCamera = true
+        }
+    }
+
     LaunchedEffect(incomingSharedMedia) {
         if (incomingSharedMedia != null) {
-            if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+            if (com.example.data.AppFeatureFlags.ENABLE_STORY || com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
                 pendingIncomingMedia = incomingSharedMedia
+                cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
                 showProCamera = true
             }
             onConsumeIncomingSharedMedia()
@@ -377,7 +391,7 @@ fun HomeScreen(
             .distinctBy { it.first }
     }
 
-    if (showProCamera && com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+    if (showProCamera && (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA || pendingIncomingMedia != null)) {
         MeraSukoonProCamera(
             initialCameraMode = cameraInitialMode,
             remainingPostsToday = viewModel.remainingDailyPostsAndStories(),
@@ -390,6 +404,9 @@ fun HomeScreen(
                 viewModel.postRichStory(
                     storyType = request.storyType,
                     imageBase64 = request.imageBase64,
+                    imageUrl = request.imageUrl,
+                    isAiGenerated = request.isAiGenerated,
+                    aiStyleName = request.aiStyleName,
                     videoBase64 = request.videoBase64,
                     videoChunks = request.videoChunks,
                     videoDurationMs = request.videoDurationMs,
@@ -861,6 +878,18 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    if (!viewModel.isGuestMode && (com.example.data.AppFeatureFlags.ENABLE_REELS || com.example.data.AppFeatureFlags.ENABLE_STORY)) {
+                        IconButton(
+                            onClick = onOpenReelUpload,
+                            modifier = Modifier.testTag("home_top_create_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddCircleOutline,
+                                contentDescription = "Create Reel or Story"
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onToggleTheme,
                         modifier = Modifier.testTag("theme_toggle_button")
@@ -1054,6 +1083,8 @@ fun HomeScreen(
                     if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
                         cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
                         showProCamera = true
+                    } else if (com.example.data.AppFeatureFlags.ENABLE_REELS || com.example.data.AppFeatureFlags.ENABLE_STORY) {
+                        onOpenReelUpload()
                     }
                 },
                 onOpenCreatorProfile = onOpenCreatorProfile,
@@ -1749,9 +1780,37 @@ fun HomeScreen(
                     if (viewModel.isGuestMode) {
                         GuestGoogleCenteredGate()
                     } else {
+                    var meriChatsSwipeX by remember { mutableFloatStateOf(0f) }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .pointerInput(viewModel.isGuestMode) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { meriChatsSwipeX = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        if (dragAmount > 0f || meriChatsSwipeX > 0f) {
+                                            val next = (meriChatsSwipeX + dragAmount).coerceIn(0f, 320f)
+                                            if (next > 0f) {
+                                                change.consume()
+                                                meriChatsSwipeX = next
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (meriChatsSwipeX >= 80f) {
+                                            meriChatsSwipeX = 0f
+                                            if (viewModel.isGuestMode) {
+                                                showGuestGoogleDialog = true
+                                            } else if (com.example.data.AppFeatureFlags.ENABLE_REELS || com.example.data.AppFeatureFlags.ENABLE_STORY) {
+                                                onOpenReelUpload()
+                                            }
+                                        } else {
+                                            meriChatsSwipeX = 0f
+                                        }
+                                    },
+                                    onDragCancel = { meriChatsSwipeX = 0f }
+                                )
+                            }
                             .testTag("meri_chats_container")
                     ) {
                         Column(
@@ -1990,8 +2049,15 @@ fun HomeScreen(
                                             myProfile = myProfile,
                                             storyGroups = storyGroups,
                                             onAddStoryClick = {
-                                                if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                                                if (viewModel.isGuestMode) {
+                                                    showGuestGoogleDialog = true
+                                                } else if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                                                    cameraInitialMode = com.example.ui.stories.ProCameraMode.STORY
                                                     showProCamera = true
+                                                } else if (com.example.data.AppFeatureFlags.ENABLE_STORY) {
+                                                    storyGalleryPickerLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                    )
                                                 }
                                             },
                                             onOpenStoryGroup = { idx -> viewerInitialGroupIndex = idx },

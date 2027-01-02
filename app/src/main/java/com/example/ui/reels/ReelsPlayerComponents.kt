@@ -199,7 +199,10 @@ fun ReelsFeedView(
                     onDragEnd = {
                         if (swipeDragX >= 80f) {
                             swipeDragX = 0f
-                            if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                            if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA ||
+                                com.example.data.AppFeatureFlags.ENABLE_STORY ||
+                                com.example.data.AppFeatureFlags.ENABLE_REELS
+                            ) {
                                 if (isGuestMode) onRequireGoogleLogin() else onOpenStoryCamera()
                             }
                         } else {

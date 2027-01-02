@@ -476,6 +476,9 @@ data class StoryItem(
     val authorIsSundayVipWinner: Boolean = false,
     val storyType: String = "TEXT", // "PHOTO", "VIDEO", or "TEXT"
     val imageBase64: String? = null,
+    val imageUrl: String? = null,
+    val isAiGenerated: Boolean = false,
+    val aiStyleName: String? = null,
     val videoBase64: String? = null,
     val videoChunkCount: Long = 0L,
     val videoDurationMs: Long = 0L,

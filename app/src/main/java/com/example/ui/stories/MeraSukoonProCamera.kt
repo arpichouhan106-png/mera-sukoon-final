@@ -548,7 +548,10 @@ private fun MeraSukoonProCameraContent(
 
     LaunchedEffect(Unit) {
         prefetchDefaultItunesSongs()
-        if (initialEditorMedia == null && !hasCameraPermission) {
+        if (initialEditorMedia == null &&
+            com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA &&
+            !hasCameraPermission
+        ) {
             permissionLauncher.launch(
                 arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
             )

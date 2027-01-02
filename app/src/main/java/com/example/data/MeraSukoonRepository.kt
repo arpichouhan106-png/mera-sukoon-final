@@ -3671,6 +3671,9 @@ class MeraSukoonRepository(
         myProfile: UserPublicProfile,
         storyType: String,
         imageBase64: String? = null,
+        imageUrl: String? = null,
+        isAiGenerated: Boolean = false,
+        aiStyleName: String? = null,
         videoBase64: String? = null,
         videoChunks: List<String> = emptyList(),
         videoDurationMs: Long = 0L,
@@ -3723,10 +3726,10 @@ class MeraSukoonRepository(
             return Result.failure(IllegalArgumentException("Kripya apni shayari ya status text likhein."))
         }
         if (cleanType == "PHOTO") {
-            if (imageBase64.isNullOrBlank()) {
+            if (imageBase64.isNullOrBlank() && imageUrl.isNullOrBlank()) {
                 return Result.failure(IllegalArgumentException("Kripya ek photo select karein."))
             }
-            if (imageBase64.length > 750_000) {
+            if (!imageBase64.isNullOrBlank() && imageBase64.length > 750_000) {
                 return Result.failure(IllegalArgumentException("Story photo size limit se badi hai. Kripya doosri photo chunein."))
             }
         }
@@ -3779,6 +3782,9 @@ class MeraSukoonRepository(
                 authorIsSundayVipWinner = myProfile.isSundayVipWinner,
                 storyType = cleanType,
                 imageBase64 = if (cleanType == "PHOTO") imageBase64 else null,
+                imageUrl = if (cleanType == "PHOTO") imageUrl?.take(500) else null,
+                isAiGenerated = if (cleanType == "PHOTO") isAiGenerated else false,
+                aiStyleName = if (cleanType == "PHOTO" && isAiGenerated) aiStyleName?.take(60) else null,
                 videoBase64 = if (cleanType == "VIDEO") stitchedGuestVideo else null,
                 videoChunkCount = 0L,
                 videoDurationMs = safeDurationMs,
@@ -3885,8 +3891,19 @@ class MeraSukoonRepository(
             if (!myProfile.avatarBase64.isNullOrBlank() && myProfile.avatarBase64.length <= maxSafeAvatarChars) {
                 payload["authorAvatarBase64"] = myProfile.avatarBase64
             }
-            if (cleanType == "PHOTO" && !imageBase64.isNullOrBlank()) {
-                payload["imageBase64"] = imageBase64
+            if (cleanType == "PHOTO") {
+                if (!imageBase64.isNullOrBlank()) {
+                    payload["imageBase64"] = imageBase64
+                }
+                val cleanImageUrl = imageUrl?.trim()?.take(500)?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                if (cleanImageUrl != null) {
+                    payload["imageUrl"] = cleanImageUrl
+                }
+                if (isAiGenerated) {
+                    payload["isAiGenerated"] = true
+                    val cleanStyle = aiStyleName?.trim()?.take(60)?.takeIf { it.isNotEmpty() }
+                    if (cleanStyle != null) payload["aiStyleName"] = cleanStyle
+                }
             }
             if (cleanType == "VIDEO") {
                 payload["videoDurationMs"] = safeDurationMs

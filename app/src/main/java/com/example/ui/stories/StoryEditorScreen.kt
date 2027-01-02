@@ -89,6 +89,9 @@ import kotlin.math.roundToInt
 data class StoryPublishRequest(
     val storyType: String,
     val imageBase64: String? = null,
+    val imageUrl: String? = null,
+    val isAiGenerated: Boolean = false,
+    val aiStyleName: String? = null,
     val videoBase64: String? = null,
     val videoChunks: List<String> = emptyList(),
     val videoDurationMs: Long = 0L,

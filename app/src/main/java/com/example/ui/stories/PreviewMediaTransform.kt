@@ -45,14 +45,16 @@ suspend fun renderFramedFilteredBitmap(
     offsetY: Float,
     frameWidthPx: Float,
     frameHeightPx: Float,
-    maxOutputDim: Int = 1280
+    maxOutputDim: Int = 1280,
+    sourceBitmapOverride: Bitmap? = null
 ): Bitmap? = withContext(Dispatchers.IO) {
-    val rawSrc = loadFullHdStoryBitmap(context, uri) ?: return@withContext null
+    val ownsSource = sourceBitmapOverride == null
+    val rawSrc = sourceBitmapOverride ?: loadFullHdStoryBitmap(context, uri) ?: return@withContext null
     val filteredSrc = applyFilterAndStickersToBitmap(
         source = rawSrc,
         filter = filter,
         stickers = emptyList(),
-        recycleSource = true
+        recycleSource = ownsSource
     )
 
     val safeScale = scale.coerceIn(0.5f, 3.5f)

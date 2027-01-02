@@ -742,6 +742,7 @@ private fun AuthenticatedApp(
 
     val navController = rememberNavController()
     var requestedHomeTab by remember { mutableStateOf<Int?>(null) }
+    var pendingPickerStoryMedia by remember { mutableStateOf<Pair<String, Uri>?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -887,8 +888,14 @@ private fun AuthenticatedApp(
                 onSelectLanguage = onSelectLanguage,
                 requestedTab = requestedHomeTab,
                 onRequestedTabConsumed = { requestedHomeTab = null },
-                incomingSharedMedia = incomingSharedMedia,
-                onConsumeIncomingSharedMedia = onConsumeIncomingSharedMedia,
+                incomingSharedMedia = pendingPickerStoryMedia ?: incomingSharedMedia,
+                onConsumeIncomingSharedMedia = {
+                    if (pendingPickerStoryMedia != null) {
+                        pendingPickerStoryMedia = null
+                    } else {
+                        onConsumeIncomingSharedMedia()
+                    }
+                },
                 onOpenChatRoom = { roomId, roomTitle ->
                     val encodedTitle = Uri.encode(roomTitle)
                     navController.navigate("chat_room/$roomId/$encodedTitle")
@@ -1513,6 +1520,11 @@ private fun AuthenticatedApp(
                         hideId = hideId,
                         onResult = onResult
                     )
+                },
+                onOpenStoryWithMedia = { mediaType, uri ->
+                    pendingPickerStoryMedia = mediaType to uri
+                    requestedHomeTab = 0
+                    navController.popBackStack()
                 },
                 onBack = { navController.popBackStack() },
                 onPublished = {

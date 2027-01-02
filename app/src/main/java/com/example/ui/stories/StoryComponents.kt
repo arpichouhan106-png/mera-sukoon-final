@@ -65,8 +65,10 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
+import coil.compose.AsyncImage
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -412,7 +414,7 @@ fun StoriesBar(
                                     (myGroup != null && (myGroup.authorVipUntilMs > nowMs || myGroup.authorIsFoundingVip || myGroup.authorIsSundayVipWinner))
                             )
                         }
-                        if (com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
+                        if (com.example.data.AppFeatureFlags.ENABLE_STORY || com.example.data.AppFeatureFlags.ENABLE_IN_APP_CAMERA) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -1126,12 +1128,13 @@ fun StoryViewerDialog(
 
                 when (currentStory.storyType) {
                     "PHOTO" -> {
+                        val remoteUrl = currentStory.imageUrl?.takeIf { it.isNotBlank() }
                         val bmp = produceState<Bitmap?>(initialValue = null, currentStory.imageBase64) {
                             value = if (!currentStory.imageBase64.isNullOrBlank()) {
                                 withContext(Dispatchers.Default) { decodeBase64Bitmap(currentStory.imageBase64) }
                             } else null
                         }.value
-                        if (bmp != null) {
+                        if (remoteUrl != null || bmp != null) {
                             var zoomScale by remember(currentStory.id) { mutableFloatStateOf(1f) }
                             var panOffset by remember(currentStory.id) { mutableStateOf(Offset.Zero) }
 
@@ -1164,19 +1167,29 @@ fun StoryViewerDialog(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer(
-                                            scaleX = zoomScale,
-                                            scaleY = zoomScale,
-                                            translationX = panOffset.x,
-                                            translationY = panOffset.y
-                                        )
-                                )
+                                val photoMod = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(
+                                        scaleX = zoomScale,
+                                        scaleY = zoomScale,
+                                        translationX = panOffset.x,
+                                        translationY = panOffset.y
+                                    )
+                                if (remoteUrl != null) {
+                                    AsyncImage(
+                                        model = remoteUrl,
+                                        contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
+                                        contentScale = ContentScale.Fit,
+                                        modifier = photoMod
+                                    )
+                                } else if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = currentStory.caption.ifBlank { "Full HD Photo Story" },
+                                        contentScale = ContentScale.Fit,
+                                        modifier = photoMod
+                                    )
+                                }
                             }
                         } else {
                             Text("Image unavailable", color = Color.White)
@@ -1508,6 +1521,33 @@ fun StoryViewerDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1
                                 )
+                                if (currentStory.isAiGenerated) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color(0xCC581C87)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AutoFixHigh,
+                                                contentDescription = "AI Generated",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Text(
+                                                text = currentStory.aiStyleName?.takeIf { it.isNotBlank() }?.let { "AI • $it" } ?: "Label AI",
+                                                color = Color.White,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             if (currentStory.originalAuthorUsername.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(3.dp))
